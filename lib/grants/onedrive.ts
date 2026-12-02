@@ -127,6 +127,21 @@ export class GrantOneDrive {
           "Połączone konto Microsoft 365 wymaga ponownego logowania lub zgody na dostęp do plików OneDrive i zabezpieczania folderów SharePoint.",
           503,
         );
+      console.info(
+        "[grants-onedrive-access]",
+        JSON.stringify({
+          resource:
+            resource === "https://graph.microsoft.com" ? "Graph" : "SharePoint",
+          scopes:
+            typeof data.scope === "string"
+              ? data.scope
+                  .split(" ")
+                  .filter((scope: string) =>
+                    /^[a-zA-Z0-9_.-]{1,80}$/.test(scope),
+                  )
+              : [],
+        }),
+      );
       return data.access_token as string;
     }
     // Use the same connected account for file writes and SharePoint sharing.
