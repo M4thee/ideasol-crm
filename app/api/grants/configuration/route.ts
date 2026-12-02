@@ -42,7 +42,8 @@ export async function POST(request: Request) {
     drive = await GrantOneDrive.connect();
     const folder = await drive.createFolder(`test-${randomUUID()}`);
     id = folder.id;
-    await drive.protect(id, grantPassword());
+    const link = await drive.protect(id, grantPassword());
+    await drive.changeProtectedPassword(id, link.linkId, grantPassword());
     await drive.removeEmptyTestFolder(id);
     id = null;
     return Response.json(

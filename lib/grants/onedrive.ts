@@ -32,9 +32,11 @@ export async function oneDriveError(
   message: string,
 ) {
   const body = await response.json().catch(() => ({}));
-  const rawCode = object(object(body).error).code;
+  const rawCode = object(
+    object(body).error || object(body)["odata.error"],
+  ).code;
   const code =
-    typeof rawCode === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(rawCode)
+    typeof rawCode === "string" && /^[a-zA-Z0-9_., -]{1,100}$/.test(rawCode)
       ? rawCode
       : "unknown";
   // Never include provider messages, URLs, tokens, passwords or client details.
@@ -407,14 +409,24 @@ export class GrantOneDrive {
   async changeProtectedPassword(id: string, linkId: string, password: string) {
     // Preserve the ACL and documents; only an unsent legacy package may reach this operation.
     await this.verify(id, linkId);
-    return this.passwordLink(id, await this.spBase(id), password);
+    return this.passwordLink(id, await this.spBase(id), password, linkId);
   }
-  private async passwordLink(id: string, base: string, password: string) {
+  private async passwordLink(
+    id: string,
+    base: string,
+    password: string,
+    shareId?: string,
+  ) {
+    if (shareId && !/^[a-f0-9-]{36}$/i.test(shareId))
+      throw new GrantError(
+        "Niepoprawny identyfikator zabezpieczonego linku.",
+        503,
+      );
     const response = await this.sp(`${base}/ShareLink`, {
       method: "POST",
       body: JSON.stringify({
         request: {
-          createLink: true,
+          createLink: !shareId,
           emailData: null,
           settings: {
             allowAnonymousAccess: true,
@@ -424,6 +436,7 @@ export class GrantOneDrive {
             updatePassword: true,
             password,
             scope: 0,
+            ...(shareId ? { shareId } : {}),
           },
         },
       }),
