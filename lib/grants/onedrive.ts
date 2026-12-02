@@ -21,6 +21,35 @@ function unwrap(v: unknown) {
   const r = object(v);
   return object(r.d || r);
 }
+export async function oneDriveError(
+  response: Response,
+  stage: string,
+  message: string,
+) {
+  const body = await response.json().catch(() => ({}));
+  const rawCode = object(object(body).error).code;
+  const code =
+    typeof rawCode === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(rawCode)
+      ? rawCode
+      : "unknown";
+  // Never include provider messages, URLs, tokens, passwords or client details.
+  const requestId =
+    response.headers.get("request-id") || response.headers.get("sprequestguid");
+  console.warn(
+    "[grants-onedrive]",
+    JSON.stringify({
+      stage,
+      status: response.status,
+      code,
+      requestId:
+        requestId && /^[a-f0-9-]{36}$/i.test(requestId) ? requestId : undefined,
+    }),
+  );
+  return new GrantError(
+    `${message} (Microsoft: ${response.status}, ${code}; etap: ${stage}).`,
+    503,
+  );
+}
 export function verifyProtectedLink(
   value: unknown,
   origin: string,
@@ -114,9 +143,10 @@ export class GrantOneDrive {
       },
     );
     if (!r.ok)
-      throw new GrantError(
+      throw await oneDriveError(
+        r,
+        "root",
         "CRM nie ma dostępu do wskazanego folderu OneDrive. Sprawdź uprawnienia Microsoft 365.",
-        503,
       );
     const item = (await r.json()) as DriveItem;
     if (!item.folder || !item.parentReference?.driveId)
@@ -150,7 +180,11 @@ export class GrantOneDrive {
       `/items/${encodeURIComponent(id)}?$select=id,name,folder,parentReference,sharepointIds`,
     );
     if (!r.ok)
-      throw new GrantError("Nie udało się odczytać folderu klienta.", 503);
+      throw await oneDriveError(
+        r,
+        "read-folder",
+        "Nie udało się odczytać folderu klienta.",
+      );
     return (await r.json()) as DriveItem;
   }
   private async spBase(id: string) {
@@ -183,9 +217,10 @@ export class GrantOneDrive {
       signal: AbortSignal.timeout(25000),
     });
     if (!r.ok)
-      throw new GrantError(
+      throw await oneDriveError(
+        r,
+        url.split("/").at(-1)?.split("?")[0] || "sharepoint",
         "Microsoft 365 nie zezwolił na zabezpieczenie folderu. Sprawdź połączenie SharePoint i uprawnienia do udostępniania.",
-        503,
       );
     const body = await r.text();
     return body.trim() ? unwrap(JSON.parse(body)) : {};
@@ -213,7 +248,11 @@ export class GrantOneDrive {
       }
     }
     if (!r.ok)
-      throw new GrantError("Nie udało się utworzyć folderu klienta.", 503);
+      throw await oneDriveError(
+        r,
+        "create-folder",
+        "Nie udało się utworzyć folderu klienta.",
+      );
     return (await r.json()) as DriveItem;
   }
   async protect(id: string, password: string) {

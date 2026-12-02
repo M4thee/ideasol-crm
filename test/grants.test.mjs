@@ -576,3 +576,44 @@ test("za długie wartości zatrzymują generowanie zamiast wychodzić poza pole"
     /czytelnie zmieściła/,
   );
 });
+
+test("OneDrive diagnostics expose only status and a safe provider code", async () => {
+  const { oneDriveError } = await import("../lib/grants/onedrive.ts");
+  const warn = console.warn;
+  const logs = [];
+  console.warn = (...args) => logs.push(args.join(" "));
+  try {
+    const error = await oneDriveError(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "accessDenied",
+            message: "SECRET_CLIENT_DATA",
+            innerError: { token: "SECRET_TOKEN" },
+          },
+        }),
+        { status: 403 },
+      ),
+      "create-folder",
+      "Nie udało się utworzyć folderu.",
+    );
+    assert.match(error.message, /403, accessDenied/);
+    assert(!JSON.stringify(logs).includes("SECRET"));
+    const malformed = await oneDriveError(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "https://private.example/secret",
+          },
+        }),
+        { status: 400 },
+      ),
+      "create-folder",
+      "Błąd",
+    );
+    assert.match(malformed.message, /unknown/);
+    assert(!JSON.stringify(logs).includes("private.example"));
+  } finally {
+    console.warn = warn;
+  }
+});
