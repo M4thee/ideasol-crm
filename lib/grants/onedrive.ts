@@ -407,21 +407,83 @@ export class GrantOneDrive {
     return this.passwordLink(id, base, password);
   }
   async changeProtectedPassword(id: string, linkId: string, password: string) {
-    // Preserve the ACL and documents; only an unsent legacy package may reach this operation.
-    await this.verify(id, linkId);
-    return this.passwordLink(id, await this.spBase(id), password, linkId);
+    // Only unsent packages reach this operation. SharePoint can return an existing
+    // link without applying a changed password, so retire it before creating its
+    // replacement. The folder stays private between these steps.
+    const info = await this.protectedFolderLinks(id);
+    const anonymous = info.filter(
+      (x) => x.IsActive === true && x.AllowsAnonymousAccess === true,
+    );
+    if (anonymous.some((x) => x.ShareId !== linkId))
+      throw new GrantError(
+        "Folder ma inny link publiczny. Sprawdź jego zabezpieczenia.",
+        503,
+      );
+    const existing = anonymous.find((x) => x.ShareId === linkId);
+    if (existing) {
+      const link = verifyProtectedLink(existing, this.origin);
+      const response = await this.graph(
+        `/items/${encodeURIComponent(id)}/permissions`,
+      );
+      if (!response.ok)
+        throw await oneDriveError(
+          response,
+          "password-link-permissions",
+          "Nie udało się sprawdzić linku przed zmianą hasła.",
+        );
+      const permissions = await response.json();
+      if (!Array.isArray(permissions.value) || permissions["@odata.nextLink"])
+        throw new GrantError(
+          "Nie potwierdzono uprawnień linku. Zmiana została wstrzymana.",
+          503,
+        );
+      const matching = permissions.value.filter(
+        (p: Record<string, unknown>) => {
+          const l = object(p.link);
+          return (
+            l.scope === "anonymous" &&
+            l.type === "view" &&
+            typeof p.id === "string" &&
+            typeof l.webUrl === "string" &&
+            new URL(l.webUrl).origin === this.origin &&
+            new URL(l.webUrl).pathname === new URL(link.Url).pathname
+          );
+        },
+      );
+      if (matching.length !== 1)
+        throw new GrantError(
+          "Nie potwierdzono jednoznacznego linku do zmiany hasła.",
+          503,
+        );
+      const removed = await this.graph(
+        `/items/${encodeURIComponent(id)}/permissions/${encodeURIComponent(matching[0].id)}`,
+        { method: "DELETE" },
+      );
+      if (!removed.ok && removed.status !== 404)
+        throw await oneDriveError(
+          removed,
+          "retire-password-link",
+          "Nie udało się unieważnić poprzedniego linku.",
+        );
+    }
+    // A retry after retiring the old link may find no anonymous link at all.
+    const remaining = await this.protectedFolderLinks(id);
+    if (
+      remaining.some(
+        (x) => x.IsActive === true && x.AllowsAnonymousAccess === true,
+      )
+    )
+      throw new GrantError(
+        "Poprzedni link jest nadal aktywny. Zmiana hasła została wstrzymana.",
+        503,
+      );
+    return this.passwordLink(id, await this.spBase(id), password);
   }
   private async passwordLink(
     id: string,
     base: string,
     password: string,
-    shareId?: string,
   ) {
-    if (shareId && !/^[a-f0-9-]{36}$/i.test(shareId))
-      throw new GrantError(
-        "Niepoprawny identyfikator zabezpieczonego linku.",
-        503,
-      );
     const response = await this.sp(`${base}/ShareLink`, {
       method: "POST",
       body: JSON.stringify({
@@ -436,7 +498,6 @@ export class GrantOneDrive {
             updatePassword: true,
             password,
             scope: 0,
-            ...(shareId ? { shareId } : {}),
           },
         },
       }),
@@ -450,6 +511,24 @@ export class GrantOneDrive {
     return { url: link.Url, linkId: link.ShareId };
   }
   async verify(id: string, linkId: string) {
+    const info = await this.protectedFolderLinks(id);
+    const wanted = info.find((x) => x.ShareId === linkId);
+    const link = verifyProtectedLink(wanted, this.origin);
+    if (
+      info.some(
+        (x) =>
+          x.IsActive === true &&
+          x.AllowsAnonymousAccess === true &&
+          x.ShareId !== linkId,
+      )
+    )
+      throw new GrantError(
+        "Folder ma dodatkowy link publiczny. Wysyłka została wstrzymana.",
+        503,
+      );
+    return { url: link.Url, linkId: link.ShareId };
+  }
+  private async protectedFolderLinks(id: string) {
     await this.verifyPrivateRoot();
     const base = await this.spBase(id),
       isolated = await this.sp(`${base}?$select=HasUniqueRoleAssignments`);
@@ -474,24 +553,9 @@ export class GrantOneDrive {
         "Nie udało się sprawdzić ochrony linku OneDrive.",
         503,
       );
-    const info = links.map((x) =>
+    return links.map((x) =>
       object(object(x).linkDetails || object(x).LinkDetails || x),
     );
-    const wanted = info.find((x) => x.ShareId === linkId);
-    const link = verifyProtectedLink(wanted, this.origin);
-    if (
-      info.some(
-        (x) =>
-          x.IsActive === true &&
-          x.AllowsAnonymousAccess === true &&
-          x.ShareId !== linkId,
-      )
-    )
-      throw new GrantError(
-        "Folder ma dodatkowy link publiczny. Wysyłka została wstrzymana.",
-        503,
-      );
-    return { url: link.Url, linkId: link.ShareId };
   }
   async verifyPrivateRoot() {
     // Anonymous access must never enumerate PME2 or the enclosing document library.

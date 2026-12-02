@@ -879,12 +879,22 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     publicRoot = false,
     wrongParent = false,
     isolation = false,
-    shared = false;
+    shared = false,
+    replacing = false,
+    retired = false;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input);
     if (url.hostname === "login.microsoftonline.com")
       return Response.json({ access_token: "fixture" });
     if (url.hostname === "graph.microsoft.com") {
+      if (url.pathname.endsWith("/items/test/permissions/old-permission")) {
+        assert.equal(init.method, "DELETE");
+        retired = true;
+        shared = false;
+        return new Response(null, { status: 204 });
+      }
+      if (url.pathname.endsWith("/items/test/permissions"))
+        return Response.json({value: [{id: "old-permission", link: {scope: "anonymous", type: "view", webUrl: link.Url}}]});
       if (url.pathname.endsWith("/permissions"))
         return Response.json({
           value: publicRoot ? [{ link: { scope: "anonymous" } }] : [],
@@ -919,6 +929,12 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
       return Response.json({ HasUniqueRoleAssignments: isolation });
     if (url.pathname.endsWith("/ShareLink")) {
       assert(isolation);
+      if (replacing) {
+        assert(retired);
+        assert.equal(shared, false);
+        link.ShareId = "replacement-link";
+        link.Url = `${origin}/:f:/replacement`;
+      }
       const settings = JSON.parse(init.body).request.settings;
       assert.equal(settings.password, "Ab1234xy");
       assert.equal(settings.updatePassword, true);
@@ -927,11 +943,10 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     }
     assert(url.pathname.endsWith("/GetSharingInformation"));
     assert.equal(url.searchParams.get("$expand"), "permissionsInformation");
-    assert(shared);
     return Response.json({
       permissionsInformation: {
         links: [
-          { linkDetails: link },
+          ...(shared ? [{ linkDetails: link }] : []),
           ...(extra
             ? [
                 {
@@ -953,6 +968,11 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
       url: link.Url,
       linkId: link.ShareId,
     });
+    replacing = true;
+    const previousLinkId = link.ShareId;
+    const replacement = await drive.changeProtectedPassword("test", previousLinkId, "Ab1234xy");
+    assert.notEqual(replacement.linkId, previousLinkId);
+    assert(retired);
     extra = true;
     await assert.rejects(
       () => drive.verify("test", link.ShareId),
