@@ -136,6 +136,7 @@ export class GrantOneDrive {
             typeof data.scope === "string"
               ? data.scope
                   .split(" ")
+                  .map((scope: string) => scope.split("/").at(-1) || "")
                   .filter((scope: string) =>
                     /^[a-zA-Z0-9_.-]{1,80}$/.test(scope),
                   )
