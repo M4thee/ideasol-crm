@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { createHash } from "node:crypto";
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/"))
+      return next(
+        new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href,
+        context,
+      );
+    if (
+      specifier.startsWith(".") &&
+      context.parentURL?.endsWith(".ts") &&
+      !/\.[a-z]+$/i.test(specifier)
+    )
+      return next(specifier + ".ts", context);
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url.endsWith(".ts") && !url.includes("/node_modules/"))
+      return {
+        format: "module",
+        source: ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+          },
+        }).outputText,
+        shortCircuit: true,
+      };
+    return next(url, context);
+  },
+});
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
+process.env.GRANTS_SECRET_KEY = "12".repeat(32);
+
+const { prepareGrantFolder, grantPackageFingerprint, validatePreparedCase } = await import('../lib/grants/preparation.ts');
+const { supabaseAdmin } = await import('../lib/supabase/admin.ts');
+const { decryptGrantSecret } = await import('../lib/grants/secret.ts');
+const { GRANT_DELIVERY_PAUSED } = await import('../lib/grants/delivery-policy.ts');
+const bytes = Buffer.from('%PDF-1.7 synthetic preparation fixture');
+const hash = createHash('sha256').update(bytes).digest('hex');
+function grantCase() {
+  return { id: 'case', client_id: 'client', version: 1, generated_version: 1, supporting_revision: 0,
+    status: 'ready', data: { firstName: 'Jan', lastName: 'Testowy' },
+    documents: ['dnsh', 'protocol', 'attorney'].map(name => ({ path: `case/1/${name}.pdf`, fileName: `${name}.pdf`, mimeType: 'application/pdf', sha256: hash })), supporting_documents: [] };
+}
+function harness() {
+  let row = null, calls = [], failUpload = false;
+  const oldFrom = supabaseAdmin.from, oldStorage = supabaseAdmin.storage.from, oldFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('Unexpected network request (including SMS or email)'); };
+  supabaseAdmin.from = table => {
+    assert.equal(table, 'grant_deliveries');
+    let update = null;
+    return {
+      async upsert(value) { row ||= { ...value, email_state: 'new', sms_state: 'new', uploaded: false, uploaded_files: {} }; return { error: null }; },
+      select() { return this; }, eq() { return this; }, update(value) { update = value; return this; },
+      async single() { if (update) Object.assign(row, structuredClone(update)); return { data: structuredClone(row), error: null }; },
+    };
+  };
+  supabaseAdmin.storage.from = () => ({ async download() { return { data: new Blob([bytes]), error: null }; } });
+  const drive = {
+    driveId: 'drive',
+    async createFolder() { calls.push('create'); return { id: 'folder' }; },
+    async protect(id, password) { calls.push('protect'); assert.match(password, /[A-Z]/); assert.equal(password.length, 8); return { linkId: 'link', url: 'https://test.sharepoint.com/secret' }; },
+    async verify() { calls.push('verify'); },
+    async rename() { calls.push('rename'); return 'Testowy J'; },
+    async put(id, name) { calls.push(`put:${name}`); if (failUpload) { failUpload = false; throw new Error('upload interrupted'); } return { id: `file-${name}`, eTag: 'etag' }; },
+    async removePreparedDocument(folder, id, eTag) { assert.equal(folder, 'folder'); assert.equal(eTag, 'etag'); calls.push(`remove:${id}`); },
+  };
+  const actor = { db: { from: () => ({ select() { return this; }, eq() { return this; }, async single() { return { data: { public_id: 1 } }; } }) } };
+  return { drive, actor, calls, get row() { return row; }, failNextUpload() { failUpload = true; },
+    restore() { supabaseAdmin.from = oldFrom; supabaseAdmin.storage.from = oldStorage; globalThis.fetch = oldFetch; } };
+}
+test('preparation works while messages are paused; repeated preparation keeps folder, password and uploads', async () => {
+  const h = harness(), c = grantCase();
+  try {
+    assert.equal(GRANT_DELIVERY_PAUSED, true);
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const firstSecret = decryptGrantSecret(h.row.encrypted_secret, c.id);
+    assert.equal(h.row.uploaded, true);
+    assert.equal(h.row.prepared_fingerprint, grantPackageFingerprint(c));
+    assert.equal(h.row.email_state, 'new'); assert.equal(h.row.sms_state, 'new');
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(h.calls.filter(x => x === 'create').length, 1);
+    assert.equal(h.calls.filter(x => x === 'protect').length, 1);
+    assert.equal(h.calls.filter(x => x.startsWith('put:')).length, 4);
+    assert.deepEqual(decryptGrantSecret(h.row.encrypted_secret, c.id), firstSecret);
+  } finally { h.restore(); }
+});
+test('failed upload resumes with the same protected folder', async () => {
+  const h = harness(), c = grantCase();
+  try {
+    h.failNextUpload();
+    await assert.rejects(() => prepareGrantFolder(h.actor, c, h.drive));
+    const encrypted = h.row.encrypted_secret;
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(h.calls.filter(x => x === 'create').length, 1);
+    assert.equal(h.calls.filter(x => x === 'protect').length, 1);
+    assert.equal(h.row.encrypted_secret, encrypted);
+    assert.equal(h.row.uploaded, true);
+  } finally { h.restore(); }
+});
+test('new document revision refreshes files and removes only previously tracked removed attachments', async () => {
+  const h = harness(), c = grantCase();
+  try {
+    c.supporting_documents = [{ id: 'a', kind: 'invoices', path: 'case/invoices/a/file.pdf', fileName: '01-FAKTURA.pdf', sha256: hash }];
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const secret = h.row.encrypted_secret;
+    c.supporting_documents = []; c.supporting_revision++;
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert(h.calls.includes('remove:file-01-FAKTURA.pdf'));
+    c.version++; c.generated_version++;
+    c.documents = c.documents.map(d => ({ ...d, path: d.path.replace('/1/', '/2/') }));
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(h.row.version, 2);
+    assert.equal(h.row.encrypted_secret, secret);
+    h.row.email_state = 'sent'; c.supporting_revision++;
+    const count = h.calls.length;
+    await assert.rejects(() => prepareGrantFolder(h.actor, c, h.drive), /Wysyłka rozpoczęta/);
+    assert.equal(h.calls.length, count);
+  } finally { h.restore(); }
+});
+test('stale version or attachment revision is rejected before preparation', () => {
+  const c = grantCase();
+  assert.throws(() => validatePreparedCase(c, { version: 0, supportingRevision: 0 }), /aktualny/);
+  assert.throws(() => validatePreparedCase(c, { version: 1, supportingRevision: 1 }), /aktualny/);
+  assert.notEqual(grantPackageFingerprint(c), grantPackageFingerprint({ ...c, documents: c.documents.map(d => ({ ...d, sha256: 'changed' })) }));
+});

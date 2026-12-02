@@ -9,6 +9,7 @@ import {
 import { GrantOneDrive } from "./onedrive";
 import { saveGrantMicrosoftConnection } from "./microsoft-connection";
 
+import { GRANT_MICROSOFT_ACCOUNT } from "./microsoft-account";
 const escape = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -104,6 +105,14 @@ export async function grantMicrosoftCallback(request: NextRequest) {
     const label = String(
       account.userPrincipalName || account.displayName || "Microsoft 365",
     ).slice(0, 254);
+    if (
+      String(account.userPrincipalName || "").toLowerCase() !==
+      GRANT_MICROSOFT_ACCOUNT
+    )
+      throw new GrantError(
+        `Połącz konto ${GRANT_MICROSOFT_ACCOUNT}. Dotychczasowe połączenie nie zostało zmienione.`,
+        400,
+      );
     // Verify folder access before replacing a working connection. No files or messages are created here.
     await GrantOneDrive.connect(token.refresh_token);
     await saveGrantMicrosoftConnection(

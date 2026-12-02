@@ -1,10 +1,24 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { grantApi, secondary } from "./api";
+
+import { GRANT_MICROSOFT_ACCOUNT } from "@/lib/grants/microsoft-account";
 
 export default function GrantConnection() {
   const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [account, setAccount] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void grantApi<{ accountLabel: string | null }>("/connection", {
+      signal: controller.signal,
+    })
+      .then((result) => {
+        if (!controller.signal.aborted) setAccount(result.accountLabel);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
   const pending = useRef(false);
   async function connect() {
     if (pending.current) return;
@@ -50,14 +64,20 @@ export default function GrantConnection() {
     <div className="mt-5 rounded-2xl border border-slate-200 p-4">
       <h2 className="font-semibold">Połączenie z OneDrive</h2>
       <p className="mt-1 text-sm text-slate-500">
-        Połącz konto Microsoft właściciela wskazanego folderu OneDrive.
+        Połącz konto {GRANT_MICROSOFT_ACCOUNT} z dostępem do folderu PME2 i
+        zarządzania jego udostępnianiem.
       </p>
+      {account && (
+        <p className="mt-2 text-sm">
+          Połączone konto: <strong>{account}</strong>
+        </p>
+      )}
       <button
         disabled={busy}
         className={`${secondary} mt-3 mr-3`}
         onClick={() => void connect()}
       >
-        Połącz konto OneDrive
+        Połącz {GRANT_MICROSOFT_ACCOUNT}
       </button>
       <p className="mt-3 text-sm text-slate-500">
         Sprawdzenie utworzy i usunie pusty folder testowy. Nie wysyła wiadomości

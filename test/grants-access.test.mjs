@@ -237,11 +237,12 @@ test("view-only account (even an admin) is refused by every sensitive route befo
       ["../app/api/grants/[id]/progress/route.ts", "PATCH"],
       ["../app/api/grants/[id]/generate/route.ts", "POST"],
       ["../app/api/grants/[id]/send/route.ts", "POST"],
+      ["../app/api/grants/[id]/prepare/route.ts", "POST"],
       ["../app/api/grants/[id]/documents/[documentId]/route.ts", "GET"],
     ];
     for (const [path, method] of routes) {
-      const module = await import(path),
-        response = await module[method](request(), context);
+      const routeModule = await import(path),
+        response = await routeModule[method](request(), context);
       assert.equal(response.status, 403, `${method} ${path}`);
       assert.deepEqual(Object.keys(await response.json()), ["error"]);
     }

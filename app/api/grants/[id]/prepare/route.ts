@@ -1,0 +1,115 @@
+import { randomUUID } from "node:crypto";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import {
+  grantActor,
+  accessibleCase,
+  grantJson,
+  GrantError,
+  grantErrorResponse,
+} from "@/lib/grants/auth";
+import { GrantOneDrive } from "@/lib/grants/onedrive";
+import {
+  prepareGrantFolder,
+  validatePreparedCase,
+} from "@/lib/grants/preparation";
+export const runtime = "nodejs";
+export const maxDuration = 300;
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  let caseId: string | null = null,
+    lock: string | null = null,
+    claimed = false,
+    editable = false;
+  try {
+    const actor = await grantActor(request);
+    const c = await accessibleCase(actor, (await context.params).id);
+    validatePreparedCase(c, await grantJson(request));
+    caseId = c.id;
+    lock = randomUUID();
+    const claim = await supabaseAdmin
+      .from("grant_cases")
+      .update({
+        lock_id: lock,
+        lock_until: new Date(Date.now() + 600000).toISOString(),
+      })
+      .eq("id", c.id)
+      .eq("version", c.version)
+      .eq("supporting_revision", c.supporting_revision)
+      .in("status", ["ready", "attention"])
+      .or(`lock_id.is.null,lock_until.lt.${new Date().toISOString()}`)
+      .select("id")
+      .maybeSingle();
+    if (claim.error || !claim.data)
+      throw new GrantError(
+        "Inna operacja jest w toku lub pakiet został już wysłany. Odśwież status.",
+        409,
+      );
+    claimed = true;
+    const delivery = await supabaseAdmin
+      .from("grant_deliveries")
+      .select("email_state,sms_state")
+      .eq("case_id", c.id)
+      .maybeSingle();
+    if (delivery.error)
+      throw new GrantError("Nie udało się sprawdzić stanu pakietu.", 503);
+    if (
+      delivery.data &&
+      [delivery.data.email_state, delivery.data.sms_state].some(
+        (state) => state !== "new",
+      )
+    )
+      throw new GrantError(
+        "Wysyłka już rozpoczęta. Sprawdź jej status przed zmianą folderu.",
+        409,
+      );
+    editable = true;
+    const drive = await GrantOneDrive.connect();
+    await prepareGrantFolder(actor, c, drive);
+    const done = await supabaseAdmin
+      .from("grant_cases")
+      .update({
+        status: "ready",
+        updated_by: actor.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", c.id)
+      .eq("lock_id", lock)
+      .select("id")
+      .single();
+    if (done.error)
+      throw new GrantError("Folder przygotowany. Odśwież status sprawy.", 503);
+    return Response.json(
+      { prepared: true },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    if (claimed && caseId) {
+      if (editable)
+        await supabaseAdmin
+          .from("grant_cases")
+          .update({ status: "ready" })
+          .eq("id", caseId)
+          .eq("lock_id", lock);
+      await supabaseAdmin
+        .from("grant_deliveries")
+        .update({
+          last_error:
+            e instanceof GrantError
+              ? e.message
+              : "Nie udało się przygotować folderu. Możesz ponowić próbę.",
+        })
+        .eq("case_id", caseId);
+    }
+    return grantErrorResponse(e);
+  } finally {
+    if (claimed && caseId)
+      await supabaseAdmin
+        .from("grant_cases")
+        .update({ lock_id: null, lock_until: null })
+        .eq("id", caseId)
+        .eq("lock_id", lock);
+  }
+}

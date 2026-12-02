@@ -1,6 +1,5 @@
+import { instructionPdf } from "./instruction";
 import nodemailer from "nodemailer";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { resolveSmsDelivery, sendSmsApiMessage } from "@/lib/smsapi";
 import { GrantError } from "./auth";
 import { type GrantData } from "./pme2";
@@ -18,11 +17,6 @@ import {
 function assertDeliveryEnabled() {
   if (GRANT_DELIVERY_PAUSED)
     throw new GrantError(GRANT_DELIVERY_PAUSED_MESSAGE, 409);
-}
-export async function instructionPdf() {
-  return readFile(
-    path.join(process.cwd(), "assets/grants/pme2/04-Instrukcja-podpisania.pdf"),
-  );
 }
 export function grantMessenger(data: GrantData, caseId: string) {
   assertDeliveryEnabled();

@@ -7,6 +7,7 @@ import {
   GrantError,
 } from "@/lib/grants/auth";
 import { normalizeGrantData, validateGrantData } from "@/lib/grants/pme2";
+import { grantPackageFingerprint } from "@/lib/grants/preparation";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: Context) {
   try {
@@ -15,12 +16,28 @@ export async function GET(request: Request, context: Context) {
     const { data: d } = await supabaseAdmin
       .from("grant_deliveries")
       .select(
-        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error",
+        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint",
       )
       .eq("case_id", c.id)
       .maybeSingle();
     return Response.json(
-      { case: c, delivery: d },
+      {
+        case: c,
+        delivery: d
+          ? {
+              folder_name: d.folder_name,
+              email_state: d.email_state,
+              sms_state: d.sms_state,
+              email_sent_at: d.email_sent_at,
+              sms_sent_at: d.sms_sent_at,
+              last_error: d.last_error,
+              prepared_at: d.prepared_at,
+              folder_ready:
+                d.uploaded &&
+                d.prepared_fingerprint === grantPackageFingerprint(c),
+            }
+          : null,
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (e) {

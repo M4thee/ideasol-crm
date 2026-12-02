@@ -4,8 +4,6 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "next/server") return next("next/server.js", context);
@@ -81,7 +79,7 @@ test("connection routes refuse unauthorized users before token or state access",
 });
 test("callback consumes state once, rechecks permission, encrypts token and never renders secrets", async () => {
   const oldFrom = supabaseAdmin.from, oldFetch = globalThis.fetch, oldConnect = GrantOneDrive.connect;
-  let attemptExists = true, canEdit = true, saved, requests = 0;
+  let attemptExists = true, canEdit = true, saved, requests = 0, account = "crm@ideasol.pl";
   const state = createGrantOAuthState("actor", "/clients");
   supabaseAdmin.from = table => ({
     delete() { return this; }, eq() { return this; }, gt() { return this; }, select() { return this; },
@@ -99,7 +97,7 @@ test("callback consumes state once, rechecks permission, encrypts token and neve
       return Response.json({ access_token: "SECRET_ACCESS", refresh_token: "SECRET_REFRESH" });
     }
     assert.equal(String(url), "https://graph.microsoft.com/v1.0/me?$select=id,displayName,userPrincipalName");
-    return Response.json({ id: "ms-user", userPrincipalName: "owner@example.invalid" });
+    return Response.json({ id: "ms-user", userPrincipalName: account });
   };
   GrantOneDrive.connect = async token => { assert.equal(token, "SECRET_REFRESH"); return {}; };
   const request = () => new NextRequest(`https://crm.ideasol.pl/api/microsoft/oauth/callback?state=${state.state}&code=test`, { headers: { cookie: `${grantOAuthCookie}=${state.cookie}` } });
@@ -107,7 +105,7 @@ test("callback consumes state once, rechecks permission, encrypts token and neve
     const response = await grantMicrosoftCallback(request());
     const body = await response.text();
     assert.equal(response.status, 200);
-    assert(body.includes("owner@example.invalid"));
+    assert(body.includes("crm@ideasol.pl"));
     assert(!body.includes("SECRET"));
     assert.equal(decryptGrantSecret(saved.encrypted_refresh_token, "grants-microsoft-onedrive-v1"), "SECRET_REFRESH");
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
@@ -115,8 +113,15 @@ test("callback consumes state once, rechecks permission, encrypts token and neve
     const count = requests;
     assert.equal((await grantMicrosoftCallback(request())).status, 400);
     assert.equal(requests, count);
+    attemptExists = true; account = "other@example.invalid";
+    const previousSaved = saved;
+    const wrongAccount = await grantMicrosoftCallback(request());
+    assert.equal(wrongAccount.status, 400);
+    assert((await wrongAccount.text()).includes("crm@ideasol.pl"));
+    assert.equal(saved, previousSaved);
+    const afterWrongAccount = requests;
     attemptExists = true; canEdit = false;
     assert.equal((await grantMicrosoftCallback(request())).status, 400);
-    assert.equal(requests, count);
+    assert.equal(requests, afterWrongAccount);
   } finally { supabaseAdmin.from = oldFrom; globalThis.fetch = oldFetch; GrantOneDrive.connect = oldConnect; }
 });

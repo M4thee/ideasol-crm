@@ -59,6 +59,8 @@ export type GrantCase = {
   supporting_revision?: number;
 };
 export type Delivery = {
+  folder_ready: boolean;
+  prepared_at: string | null;
   folder_name: string | null;
   email_state: string;
   sms_state: string;

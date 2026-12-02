@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   grantActor,
@@ -7,28 +7,16 @@ import {
   GrantError,
   grantErrorResponse,
 } from "@/lib/grants/auth";
-import {
-  normalizeGrantData,
-  validateGrantData,
-  grantFolderName,
-} from "@/lib/grants/pme2";
-import {
-  grantsKey,
-  encryptGrantSecret,
-  decryptGrantSecret,
-  grantPassword,
-} from "@/lib/grants/secret";
+import { normalizeGrantData, validateGrantData } from "@/lib/grants/pme2";
+import { grantsKey } from "@/lib/grants/secret";
 import { GrantOneDrive } from "@/lib/grants/onedrive";
-import { grantMessenger, instructionPdf } from "@/lib/grants/messages";
+import { grantMessenger } from "@/lib/grants/messages";
+import { instructionPdf } from "@/lib/grants/instruction";
+import { prepareGrantFolder } from "@/lib/grants/preparation";
 import {
   confirmGrantDelivery,
   grantEmailHistory,
 } from "@/lib/grants/delivery-history";
-import {
-  ATTACHMENT_BUCKET,
-  attachmentSection,
-  type GrantAttachment,
-} from "@/lib/grants/attachment-spec";
 import {
   GRANT_DELIVERY_PAUSED,
   GRANT_DELIVERY_PAUSED_MESSAGE,
@@ -40,7 +28,6 @@ import {
 } from "@/lib/grants/delivery";
 export const runtime = "nodejs";
 export const maxDuration = 300;
-type Secret = { password: string; url?: string; linkId?: string };
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -112,143 +99,11 @@ export async function POST(
     if (claim.error || !claim.data)
       throw new GrantError("Inna wysyłka jest już w toku.", 409);
     claimed = true;
-    const inserted = await supabaseAdmin
-      .from("grant_deliveries")
-      .upsert(
-        { case_id: c.id, version: c.version },
-        { onConflict: "case_id", ignoreDuplicates: true },
-      );
-    if (inserted.error)
-      throw new GrantError("Nie udało się zapisać stanu wysyłki.", 503);
-    const loaded = await supabaseAdmin
-      .from("grant_deliveries")
-      .select("*")
-      .eq("case_id", c.id)
-      .single();
-    const d = loaded.data;
-    if (loaded.error || !d || d.version !== c.version)
-      throw new GrantError("Stan pakietu wymaga sprawdzenia.", 409);
-    if (
-      [d.email_state, d.sms_state].some(
-        (s) => s === "pending" || s === "uncertain",
-      )
-    )
-      throw new GrantError(
-        "Poprzednia próba wymaga sprawdzenia u dostawcy poczty lub SMS. Nie powtarzamy niepotwierdzonych wiadomości.",
-        409,
-      );
-    async function save(values: Record<string, unknown>) {
-      const r = await supabaseAdmin
-        .from("grant_deliveries")
-        .update({ ...values, updated_at: new Date().toISOString() })
-        .eq("case_id", c.id)
-        .eq("version", c.version)
-        .select("case_id")
-        .single();
-      if (r.error)
-        throw new GrantError("Nie udało się zapisać etapu wysyłki.", 503);
-      Object.assign(d, values);
-    }
-    const secret = d.encrypted_secret
-      ? decryptGrantSecret<Secret>(d.encrypted_secret, c.id)
-      : { password: grantPassword() };
-    if (!d.encrypted_secret)
-      await save({ encrypted_secret: encryptGrantSecret(secret, c.id) });
-    if (!d.folder_id) {
-      const folder = await drive.createFolder(c.id);
-      await save({ drive_id: drive.driveId, folder_id: folder.id });
-    }
-    if (d.drive_id !== drive.driveId)
-      throw new GrantError(
-        "Zmieniono dysk OneDrive. Nie można kontynuować poprzedniej wysyłki.",
-        409,
-      );
-    if (!secret.linkId) {
-      const link = await drive.protect(d.folder_id, secret.password);
-      Object.assign(secret, link);
-      await save({
-        link_id: link.linkId,
-        encrypted_secret: encryptGrantSecret(secret, c.id),
-      });
-    }
-    await drive.verify(d.folder_id, secret.linkId!);
-    if (!d.folder_name) {
-      const client = await actor.db
-        .from("clients")
-        .select("public_id")
-        .eq("id", c.client_id)
-        .single();
-      const name = await drive.rename(
-        d.folder_id,
-        grantFolderName(data),
-        String(client.data?.public_id || c.client_id.slice(0, 8)),
-      );
-      await save({ folder_name: name });
-    }
-    if (!d.uploaded) {
-      for (const doc of c.documents as {
-        path: string;
-        fileName: string;
-        mimeType: string;
-        sha256: string;
-      }[]) {
-        if (!doc.path.startsWith(`${c.id}/${c.version}/`))
-          throw new GrantError("Nieprawidłowy plik pakietu.", 409);
-        const stored = await supabaseAdmin.storage
-          .from("grant-documents")
-          .download(doc.path);
-        if (stored.error || !stored.data)
-          throw new GrantError(
-            "Nie udało się pobrać gotowych dokumentów.",
-            503,
-          );
-        const bytes = Buffer.from(await stored.data.arrayBuffer());
-        if (createHash("sha256").update(bytes).digest("hex") !== doc.sha256)
-          throw new GrantError("Dokument zmienił się po wygenerowaniu.", 409);
-        if (
-          doc.mimeType !== "application/pdf" ||
-          !doc.fileName.endsWith(".pdf") ||
-          !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))
-        )
-          throw new GrantError(
-            "Wygeneruj ponownie pakiet w formacie PDF przed wysłaniem.",
-            409,
-          );
-        await drive.put(d.folder_id, doc.fileName, bytes, "application/pdf");
-      }
-      for (const doc of (c.supporting_documents || []) as GrantAttachment[]) {
-        const section = attachmentSection(doc.kind);
-        if (
-          !section ||
-          doc.fileName !== section.fileName ||
-          !doc.path.startsWith(`${c.id}/${doc.kind}/${doc.id}/`)
-        )
-          throw new GrantError("Nieprawidłowy załącznik pakietu.", 409);
-        const stored = await supabaseAdmin.storage
-          .from(ATTACHMENT_BUCKET)
-          .download(doc.path);
-        if (stored.error || !stored.data)
-          throw new GrantError(
-            "Nie udało się pobrać dodatkowych dokumentów.",
-            503,
-          );
-        const bytes = Buffer.from(await stored.data.arrayBuffer());
-        if (
-          createHash("sha256").update(bytes).digest("hex") !== doc.sha256 ||
-          bytes.subarray(0, 5).toString() !== "%PDF-"
-        )
-          throw new GrantError("Załącznik zmienił się po przygotowaniu.", 409);
-        await drive.put(d.folder_id, doc.fileName, bytes, "application/pdf");
-      }
-      await drive.put(
-        d.folder_id,
-        "04-Instrukcja-podpisania.pdf",
-        await instructionPdf(),
-        "application/pdf",
-      );
-      await save({ uploaded: true });
-    }
-    await drive.verify(d.folder_id, secret.linkId!);
+    const {
+      delivery: d,
+      secret,
+      save,
+    } = await prepareGrantFolder(actor, c, drive);
     await deliverGrantOnce({
       state: {
         email: d.email_state as DeliveryState,

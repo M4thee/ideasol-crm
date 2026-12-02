@@ -6,6 +6,7 @@ import {
 export type DriveItem = {
   id: string;
   name: string;
+  eTag?: string;
   folder?: unknown;
   parentReference?: { driveId: string };
   sharepointIds?: { siteUrl: string; listId: string; listItemId: string };
@@ -470,12 +471,21 @@ export class GrantOneDrive {
       503,
     );
   }
-  async put(id: string, name: string, bytes: Uint8Array, mimeType: string) {
+  async put(
+    id: string,
+    name: string,
+    bytes: Uint8Array,
+    mimeType: string,
+    eTag?: string,
+  ) {
     const r = await this.graph(
       `/items/${encodeURIComponent(id)}:/${encodeURIComponent(name)}:/content`,
       {
         method: "PUT",
-        headers: { "Content-Type": mimeType },
+        headers: {
+          "Content-Type": mimeType,
+          ...(eTag ? { "If-Match": eTag } : {}),
+        },
         body: new Uint8Array(bytes),
       },
     );
@@ -485,6 +495,31 @@ export class GrantOneDrive {
         503,
       );
     return (await r.json()) as DriveItem;
+  }
+  async removePreparedDocument(folderId: string, id: string, eTag: string) {
+    if (!eTag)
+      throw new GrantError(
+        "Nie można potwierdzić wersji pliku w OneDrive.",
+        409,
+      );
+    const item = await this.graph(
+      `/items/${encodeURIComponent(id)}?$select=id,parentReference`,
+    );
+    if (item.status === 404) return;
+    if (!item.ok || (await item.json()).parentReference?.id !== folderId)
+      throw new GrantError(
+        "Plik przeniesiono w OneDrive. Sprawdź folder przed aktualizacją.",
+        409,
+      );
+    const r = await this.graph(`/items/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { "If-Match": eTag },
+    });
+    if (!r.ok && r.status !== 404)
+      throw new GrantError(
+        "Nie można usunąć poprzedniej wersji załącznika. Sprawdź, czy plik zmieniono w OneDrive.",
+        409,
+      );
   }
   async pdf(itemId: string) {
     const r = await this.graph(

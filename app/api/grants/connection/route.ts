@@ -12,6 +12,7 @@ import {
   hashOAuthState,
 } from "@/lib/grants/microsoft-oauth-state";
 import { readGrantMicrosoftConnection } from "@/lib/grants/microsoft-connection";
+import { GRANT_MICROSOFT_ACCOUNT } from "@/lib/grants/microsoft-account";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
   try {
@@ -66,6 +67,7 @@ export async function POST(request: Request) {
       scope:
         "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite",
       prompt: "select_account",
+      login_hint: GRANT_MICROSOFT_ACCOUNT,
       state: state.state,
       code_challenge: state.challenge,
       code_challenge_method: "S256",

@@ -105,6 +105,7 @@ export default function GrantEditor({
       body: JSON.stringify({ version: saved.version, data }),
     });
     accept(result.case);
+    setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
     setFields({});
     return result.case;
   }
@@ -121,6 +122,7 @@ export default function GrantEditor({
       body: JSON.stringify({ version: current.version }),
     });
     accept(r.case);
+    setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
     setNotice(
       "Pakiet PDF jest gotowy. Pobierz i sprawdź dokumenty przed wysyłką.",
     );
@@ -387,6 +389,7 @@ export default function GrantEditor({
         run={run}
         onChange={(c) => {
           setSaved(c);
+          setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
           onChange(c);
           setConfirmed(false);
           setNotice("Zaktualizowano załączniki.");
@@ -421,7 +424,14 @@ export default function GrantEditor({
           <div>
             <p className="text-xs uppercase text-slate-500">Folder klienta</p>
             <p className="mt-1 break-words font-semibold">
-              {delivery?.folder_name || grantFolderName(data) || "—"}
+              {delivery?.folder_name || "Folder nie został jeszcze utworzony"}
+            </p>
+            <p className="mt-1 text-sm text-slate-500">
+              {delivery?.folder_ready && ready
+                ? "Dokumenty aktualne · ochrona hasłem sprawdzona"
+                : delivery?.folder_name
+                  ? "Dokumenty wymagają przygotowania lub sprawdzenia"
+                  : `Planowana nazwa: ${grantFolderName(data) || "—"}`}
             </p>
           </div>
           <div>
@@ -437,7 +447,48 @@ export default function GrantEditor({
             <p className="mt-1">{saved.data.phone || "—"}</p>
           </div>
         </div>
-        <GrantPassword key={saved.id} caseId={saved.id} />
+        {saved.status !== "sent" && (
+          <div className="my-5">
+            <button
+              className={button}
+              disabled={
+                !!busy ||
+                !ready ||
+                !["ready", "attention"].includes(saved.status)
+              }
+              onClick={() =>
+                void run("Przygotowuję folder i dokumenty…", async () => {
+                  try {
+                    await grantApi(`/${saved.id}/prepare`, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        version: saved.version,
+                        supportingRevision: saved.supporting_revision || 0,
+                      }),
+                    });
+                    setNotice(
+                      "Folder klienta został przygotowany i zabezpieczony hasłem. Dokumenty są na OneDrive. Nie wysłano e-maila ani SMS-a.",
+                    );
+                  } finally {
+                    await refresh();
+                  }
+                })
+              }
+            >
+              {busy ||
+                (delivery?.folder_name
+                  ? "Zaktualizuj folder i dokumenty"
+                  : "Przygotuj folder i dokumenty")}
+            </button>
+            <p className="mt-2 text-sm text-slate-500">
+              Zapisuje pliki na OneDrive bez wysyłania e-maila i SMS-a.
+            </p>
+          </div>
+        )}
+        <GrantPassword
+          key={`${saved.id}-${delivery?.prepared_at || ""}`}
+          caseId={saved.id}
+        />
         {delivery && (
           <div className="my-4 space-y-2 text-sm">
             <p>
