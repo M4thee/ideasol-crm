@@ -148,10 +148,10 @@ export default function GrantEditor({
               onBack();
           }}
         >
-          ← Wszystkie sprawy
+          ← Powrót do wniosku
         </button>
         <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-900">
-          PME2 · {statusLabel[saved.status]}
+          Pakiet dokumentów · {statusLabel[saved.status]}
         </span>
       </div>
       <div className={panel}>

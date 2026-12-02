@@ -74,8 +74,9 @@ export const statusLabel: Record<string, string> = {
   sent: "Wysłano",
   attention: "Wymaga sprawdzenia",
 };
-export const panel = "rounded-3xl border border-slate-200 bg-white p-5 sm:p-7";
+export const panel =
+  "rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
 export const button =
   "rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50";
 export const secondary =
-  "rounded-xl border border-slate-300 px-4 py-3 font-medium hover:bg-slate-100 disabled:opacity-50";
+  "rounded-xl border border-slate-300 px-4 py-3 font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800";

@@ -1,3 +1,4 @@
+import { PROGRESS_FIELDS } from "@/lib/grants/progress";
 import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
@@ -12,24 +13,28 @@ import { grantSource } from "@/lib/grants/source";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
   try {
-    const actor = await grantActor(request);
+    const actor = await grantActor(request, "view");
+    const clientId = new URL(request.url).searchParams.get("clientId") || "";
+    if (!uuid(clientId))
+      throw new GrantError("Otwórz Dotacje na karcie klienta.");
+    const client = await actor.db
+      .from("clients")
+      .select("id")
+      .eq("id", clientId)
+      .maybeSingle();
+    if (client.error || !client.data)
+      throw new GrantError("Nie masz dostępu do tego klienta.", 403);
     const { data, error } = await actor.db
-      .from("grant_cases")
-      .select(
-        "id,client_id,program,status,version,generated_version,updated_at,data",
-      )
-      .order("updated_at", { ascending: false })
-      .limit(150);
+      .from("grant_case_progress")
+      .select(PROGRESS_FIELDS)
+      .eq("client_id", clientId)
+      .order("created_at", { ascending: false });
     if (error)
       throw new GrantError("Nie udało się pobrać spraw dotacyjnych.", 503);
     return Response.json(
       {
-        cases: (data || []).map((c) => ({
-          ...c,
-          data: undefined,
-          clientName:
-            `${c.data.firstName || ""} ${c.data.lastName || ""}`.trim(),
-        })),
+        cases: data || [],
+        canEdit: actor.canEdit,
         isAdmin: actor.isAdmin,
       },
       { headers: { "Cache-Control": "no-store" } },

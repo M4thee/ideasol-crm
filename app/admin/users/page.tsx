@@ -46,6 +46,7 @@ type Profile = {
   custom_mode_access: boolean;
   arimr_calculator_access: boolean;
   grants_access: boolean;
+  grants_view_access: boolean;
   incognito_sales_access: boolean;
   ideasol_access: boolean;
   ideatermo_access: boolean;
@@ -767,7 +768,7 @@ export default function AdminUsersPage() {
 
     const { data: permissionsData, error: permissionsError } = await supabase
       .from("user_permissions")
-      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales, grants");
+      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales, grants, grants_view");
 
     const { data: businessAreaData, error: businessAreaError } = await supabase
       .from("user_permissions")
@@ -798,6 +799,7 @@ export default function AdminUsersPage() {
         Boolean(permission.custom_mode),
       ])
     );
+    const grantsViewByUserId = new Map((permissionsData || []).map(p => [p.user_id, p.grants_view === true]));
     const grantsByUserId = new Map((permissionsData || []).map(p => [p.user_id, p.grants === true]));
     const arimrCalculatorByUserId = new Map(
       (permissionsData || []).map((permission) => [
@@ -845,6 +847,7 @@ export default function AdminUsersPage() {
         ideasign_send_access: ideaSignSendByUserId.get(profile.id) || false,
         custom_mode_access: customModeByUserId.get(profile.id) || false,
         arimr_calculator_access: arimrCalculatorByUserId.get(profile.id) || false,
+        grants_view_access: grantsViewByUserId.get(profile.id) || false,
         grants_access: grantsByUserId.get(profile.id) || false,
         incognito_sales_access: incognitoSalesByUserId.get(profile.id) || false,
         ideasol_access: ideaSolByUserId.get(profile.id) ?? true,
@@ -868,6 +871,7 @@ export default function AdminUsersPage() {
       custom_mode_access: customModeAccess,
       arimr_calculator_access: arimrCalculatorAccess,
       grants_access: grantsAccess,
+      grants_view_access: grantsViewAccess,
       incognito_sales_access: incognitoSalesAccess,
       ideasol_access: ideaSolAccess,
       ideatermo_access: ideaTermoAccess,
@@ -913,6 +917,7 @@ export default function AdminUsersPage() {
       customModeAccess !== undefined ||
       arimrCalculatorAccess !== undefined
       || grantsAccess !== undefined
+      || grantsViewAccess !== undefined
       || incognitoSalesAccess !== undefined
       || ideaSolAccess !== undefined
       || ideaTermoAccess !== undefined
@@ -946,6 +951,7 @@ export default function AdminUsersPage() {
               arimrCalculatorAccess ??
               currentProfile?.arimr_calculator_access ??
               false,
+            grants_view: grantsViewAccess ?? currentProfile?.grants_view_access ?? false,
             grants: grantsAccess ?? currentProfile?.grants_access ?? false,
             incognito_sales:
               incognitoSalesAccess ?? currentProfile?.incognito_sales_access ?? false,
@@ -1565,7 +1571,8 @@ export default function AdminUsersPage() {
         }`
       );
     }
-    if (changes.grants_access !== undefined && changes.grants_access !== profile.grants_access) changeLines.push(`Dotacje: ${profile.grants_access ? "Tak" : "Nie"} → ${changes.grants_access ? "Tak" : "Nie"}`);
+    if (changes.grants_view_access !== undefined && changes.grants_view_access !== profile.grants_view_access) changeLines.push(`Dotacje — podgląd: ${profile.grants_view_access ? "Tak" : "Nie"} → ${changes.grants_view_access ? "Tak" : "Nie"}`);
+    if (changes.grants_access !== undefined && changes.grants_access !== profile.grants_access) changeLines.push(`Dotacje — edycja: ${profile.grants_access ? "Tak" : "Nie"} → ${changes.grants_access ? "Tak" : "Nie"}`);
     const confirmed = window.confirm(
       `Czy na pewno chcesz zapisać zmiany?\n\n${changeLines.join("\n")}`
     );
@@ -2659,10 +2666,16 @@ export default function AdminUsersPage() {
                         </td>
 
                         <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">
-                            <input type="checkbox" aria-label={`Dotacje — ${profile.display_name || profile.email}`} checked={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
-                            {(editedProfile.grants_access ?? profile.grants_access) ? "Tak" : "Nie"}
-                          </label>
+                          <div className="flex flex-col items-start gap-2 whitespace-nowrap">
+                            <label className="inline-flex items-center gap-2 text-sm">
+                              <input type="checkbox" aria-label={`Dotacje — podgląd — ${profile.display_name || profile.email}`} checked={(editedProfile.grants_view_access ?? profile.grants_view_access) || (editedProfile.grants_access ?? profile.grants_access)} disabled={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_view_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
+                              Podgląd
+                            </label>
+                            <label className="inline-flex items-center gap-2 text-sm">
+                              <input type="checkbox" aria-label={`Dotacje — edycja — ${profile.display_name || profile.email}`} checked={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
+                              Edycja
+                            </label>
+                          </div>
                         </td>
                         <td className="px-4 py-4 text-center">
                           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-[#102a43]">

@@ -1,3 +1,4 @@
+import { grantAccess } from "./progress";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 export class GrantError extends Error {
@@ -9,7 +10,10 @@ export class GrantError extends Error {
     super(message);
   }
 }
-export async function grantActor(request: Request) {
+export async function grantActor(
+  request: Request,
+  access: "view" | "edit" = "edit",
+) {
   const token = request.headers
     .get("authorization")
     ?.match(/^Bearer (.+)$/)?.[1];
@@ -27,18 +31,24 @@ export async function grantActor(request: Request) {
       .maybeSingle(),
     supabaseAdmin
       .from("user_permissions")
-      .select("grants")
+      .select("grants,grants_view")
       .eq("user_id", user.id)
       .maybeSingle(),
   ]);
+  const permissions = grantAccess(r.data);
   if (
     p.error ||
     r.error ||
     !p.data ||
     p.data.is_active === false ||
-    !r.data?.grants
+    !(access === "edit" ? permissions.canEdit : permissions.canView)
   )
-    throw new GrantError("Nie masz uprawnienia Dotacje.", 403);
+    throw new GrantError(
+      access === "edit"
+        ? "Wymagane uprawnienie Dotacje — edycja."
+        : "Nie masz uprawnienia Dotacje — podgląd.",
+      403,
+    );
   const db = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -47,7 +57,7 @@ export async function grantActor(request: Request) {
       auth: { persistSession: false, autoRefreshToken: false },
     },
   );
-  return { id: user.id, isAdmin: p.data.role === "admin", db };
+  return { id: user.id, isAdmin: p.data.role === "admin", ...permissions, db };
 }
 export type GrantActor = Awaited<ReturnType<typeof grantActor>>;
 export const uuid = (value: string) =>

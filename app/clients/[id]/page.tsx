@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import dynamic from "next/dynamic";
+const ClientGrants = dynamic(() => import("@/components/grants/ClientGrants"));
 import SaleSmsPanel from "@/components/sms/SaleSmsPanel";
 import ClientSmsPanel from "@/components/sms/ClientSmsPanel";
 import ManualSmsComposer from "@/components/sms/ManualSmsComposer";
@@ -264,7 +266,7 @@ const contactChannelStyles: Record<
   },
 };
 
-type ActiveTab = "dashboard" | "sales" | "offers" | "meetings" | "sms" | "profit";
+type ActiveTab = "dashboard" | "sales" | "offers" | "meetings" | "sms" | "profit" | "grants";
 
 const tabs: { id: ActiveTab; label: string }[] = [
   { id: "dashboard", label: "Pulpit" },
@@ -273,6 +275,7 @@ const tabs: { id: ActiveTab; label: string }[] = [
   { id: "meetings", label: "Spotkania" },
   { id: "sms", label: "Moduł SMS" },
   { id: "profit", label: "PROFIT" },
+  { id: "grants", label: "Dotacje" },
 ];
 
 export default function ClientPage() {
@@ -306,6 +309,7 @@ export default function ClientPage() {
   const [savingActivity, setSavingActivity] = useState(false);
   const [showAllActivities, setShowAllActivities] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [hasGrantsAccess, setHasGrantsAccess] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
   const [hasSmsAccess, setHasSmsAccess] = useState(false);
   const [profitAccount, setProfitAccount] = useState<ClientProfitAccount | null>(null);
@@ -416,7 +420,7 @@ export default function ClientPage() {
 
     const { data: permissionData, error: permissionError } = await supabase
       .from("user_permissions")
-      .select("sms")
+      .select("sms,grants,grants_view")
       .eq("user_id", user.id)
       .maybeSingle();
 
@@ -424,6 +428,7 @@ export default function ClientPage() {
       console.error("Błąd ładowania uprawnienia SMS:", permissionError);
     }
     setHasSmsAccess(Boolean(permissionData?.sms));
+    setHasGrantsAccess(permissionData?.grants === true || permissionData?.grants_view === true);
 
     const normalizedRole = String(role || "seller").toLowerCase();
     const canViewAllClients = ["owner", "admin", "cc"].includes(normalizedRole);
@@ -1852,6 +1857,7 @@ export default function ClientPage() {
   const isB2B = clientType === "B2B";
   const isIdeaTermoClient = client.business_area === "ideatermo";
   const visibleTabs = tabs.filter((tab) => {
+    if (tab.id === "grants") return hasGrantsAccess;
     if (tab.id === "sms") return hasSmsAccess;
     if (!isIdeaTermoClient) return true;
     return tab.id === "dashboard" || tab.id === "meetings" || tab.id === "offers";
@@ -2196,6 +2202,7 @@ export default function ClientPage() {
           </div>
 
           <div className="p-6">
+            {activeTab === "grants" && hasGrantsAccess && <ClientGrants key={clientId} clientId={clientId} />}
             {activeTab === "profit" && (
               <ClientProfitPanel
                 clientId={clientId}
