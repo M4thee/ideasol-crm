@@ -497,6 +497,12 @@ export function normalizeGrantData(input: unknown): GrantData {
     ...GRANT_CONTRACTOR,
   };
 }
+export function hasGrantDataChanges(saved: unknown, current: GrantData) {
+  // JSONB may return keys in a different order than the form. Compare values
+  // against the same normalized baseline used when opening or saving it.
+  const baseline = normalizeGrantData(saved);
+  return PME2_FIELDS.some(({ key }) => baseline[key] !== current[key]);
+}
 export function storageSerials(data: GrantData) {
   return (data.storageSerials || "")
     .split(/\r?\n/)

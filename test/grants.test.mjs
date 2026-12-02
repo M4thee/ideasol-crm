@@ -38,9 +38,12 @@ registerHooks({
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
 process.env.GRANTS_SECRET_KEY = "12".repeat(32);
-const { normalizeGrantData, validateGrantData, grantFolderName } = await import(
-  "../lib/grants/pme2.ts"
-);
+const {
+  normalizeGrantData,
+  hasGrantDataChanges,
+  validateGrantData,
+  grantFolderName,
+} = await import("../lib/grants/pme2.ts");
 const { prefillGrant, mergeMissingGrantData } = await import(
   "../lib/grants/prefill.ts"
 );
@@ -126,6 +129,59 @@ const fixture = normalizeGrantData({
   attorneyEmployer: "IdeaSol Sp. z o.o.",
   signingCity: "Kielce",
   signingDate: "2026-12-02",
+});
+test("zapis i ponowne otwarcie sprawy nie zgłaszają zmian po przestawieniu kluczy JSONB", () => {
+  const stored = JSON.parse(
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(fixture).sort(
+          ([a], [b]) => a.length - b.length || a.localeCompare(b),
+        ),
+      ),
+    ),
+  );
+  const reopened = normalizeGrantData(stored);
+  assert.notEqual(JSON.stringify(stored), JSON.stringify(reopened));
+  assert.equal(hasGrantDataChanges(stored, reopened), false);
+
+  const edited = { ...reopened, storageCapacity: "30.72" };
+  assert.equal(hasGrantDataChanges(stored, edited), true);
+  assert.equal(
+    hasGrantDataChanges(stored, {
+      ...edited,
+      storageCapacity: reopened.storageCapacity,
+    }),
+    false,
+  );
+  const savedAgain = Object.fromEntries(Object.entries(edited).reverse());
+  assert.equal(
+    hasGrantDataChanges(savedAgain, normalizeGrantData(savedAgain)),
+    false,
+  );
+});
+test("starszy zapis używa tych samych domyślnych wartości co formularz, a edycje pozostają wykrywalne", () => {
+  const stored = {
+    firstName: " Jan ",
+    lastName: "Testowy",
+    legacyField: "ignored",
+  };
+  const reopened = normalizeGrantData(stored);
+  assert.equal(hasGrantDataChanges(stored, reopened), false);
+  for (const [key, value] of Object.entries({
+    firstName: "Anna",
+    email: "anna@example.invalid",
+    storageType: "storage",
+    storageSerials: "TEST-001\nTEST-002",
+    signingDate: "2026-12-03",
+  })) {
+    assert.equal(
+      hasGrantDataChanges(stored, { ...reopened, [key]: value }),
+      true,
+      key,
+    );
+  }
+  assert.equal(hasGrantDataChanges(stored, { ...reopened, firstName: "Jan " }), true);
+  assert.equal(hasGrantDataChanges(stored, { ...reopened, lastName: "" }), true);
 });
 test("kompletny pakiet, draft i błędne dane", () => {
   assert.deepEqual(validateGrantData(fixture), {});

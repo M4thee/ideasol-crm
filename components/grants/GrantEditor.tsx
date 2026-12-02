@@ -13,6 +13,7 @@ import {
   grantFolderName,
   type GrantData,
   normalizeGrantData,
+  hasGrantDataChanges,
 } from "@/lib/grants/pme2";
 import {
   grantApi,
@@ -50,7 +51,7 @@ export default function GrantEditor({
     [confirmed, setConfirmed] = useState(false);
   const operation = useRef(false),
     formRef = useRef<HTMLFormElement>(null);
-  const dirty = JSON.stringify(saved.data) !== JSON.stringify(data),
+  const dirty = hasGrantDataChanges(saved.data, data),
     locked = !["draft", "ready"].includes(saved.status);
   const ready =
     saved.generated_version === saved.version &&
