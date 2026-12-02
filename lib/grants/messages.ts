@@ -5,6 +5,13 @@ import { resolveSmsDelivery, sendSmsApiMessage } from "@/lib/smsapi";
 import { GrantError } from "./auth";
 import { type GrantData } from "./pme2";
 import {
+  grantMailbox,
+  grantMailText,
+  grantMailHtml,
+  grantMailSubject,
+  grantSmsText,
+} from "./message-content";
+import {
   GRANT_DELIVERY_PAUSED,
   GRANT_DELIVERY_PAUSED_MESSAGE,
 } from "./delivery-policy";
@@ -17,9 +24,6 @@ export async function instructionPdf() {
     path.join(process.cwd(), "assets/grants/pme2/04-Instrukcja-podpisania.pdf"),
   );
 }
-export function grantMailText(firstName: string, url: string) {
-  return `Dzień dobry ${firstName},\n\nprzygotowaliśmy dokumenty do programu Przydomowe Magazyny Energii — część 2:\n• oświadczenie DNSH,\n• protokół odbioru,\n• pełnomocnictwo.\n\nPobierz dokumenty z firmowego folderu OneDrive:\n${url}\n\nHasło do otwarcia linku otrzymasz osobnym SMS-em. W folderze i w załączniku znajdziesz instrukcję podpisania. Sprawdź dane przed podpisaniem wszystkich trzech dokumentów.\n\nPodpisane dokumenty prześlij na dotacje@ideasol.pl. Dołącz potwierdzenie, że rachunek bankowy należy do Ciebie, oraz zaświadczenie OSD o przyłączeniu magazynu energii. Szczegóły podpisu elektronicznego i własnoręcznego znajdują się w instrukcji.\n\nPozdrawiamy,\nZespół IdeaSol\ndotacje@ideasol.pl`;
-}
 export function grantMessenger(data: GrantData, caseId: string) {
   assertDeliveryEnabled();
   const host = process.env.SMTP_HOST,
@@ -27,12 +31,11 @@ export function grantMessenger(data: GrantData, caseId: string) {
     user =
       process.env.SMTP_USER || process.env.MAIL_FROM || process.env.SMTP_FROM,
     pass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD;
-  const from = process.env.MAIL_FROM || process.env.SMTP_FROM || user;
+  const from = { name: "IdeaSol — Dotacje", address: grantMailbox };
   if (
     !host ||
     !user ||
     !pass ||
-    !from ||
     !Number.isInteger(port) ||
     !process.env.SMSAPI_TOKEN
   )
@@ -66,9 +69,10 @@ export function grantMessenger(data: GrantData, caseId: string) {
       const result = await transport.sendMail({
         from,
         to: data.email,
-        replyTo: "dotacje@ideasol.pl",
-        subject: "IdeaSol — dokumenty do dotacji PME2",
-        text: grantMailText(data.firstName, url),
+        replyTo: grantMailbox,
+        subject: grantMailSubject,
+        text: grantMailText(url),
+        html: grantMailHtml(url),
         messageId: `<pme2-${caseId}@ideasol.pl>`,
         attachments: [
           {
@@ -86,7 +90,7 @@ export function grantMessenger(data: GrantData, caseId: string) {
       assertDeliveryEnabled();
       const result = await sendSmsApiMessage({
         to: data.phone,
-        message: `IdeaSol PME2: haslo do folderu z dokumentami: ${password}. Link i instrukcja zostaly wyslane e-mailem.`,
+        message: grantSmsText(password),
       });
       if (
         !result.providerMessageId ||

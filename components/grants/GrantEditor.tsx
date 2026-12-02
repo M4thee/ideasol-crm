@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import GrantPassword from "./GrantPassword";
 import { useEffect, useRef, useState } from "react";
 import {
   GRANT_DELIVERY_PAUSED,
@@ -420,6 +421,7 @@ export default function GrantEditor({
             <p className="mt-1">{saved.data.phone || "—"}</p>
           </div>
         </div>
+        <GrantPassword key={saved.id} caseId={saved.id} />
         {delivery && (
           <div className="my-4 space-y-2 text-sm">
             <p>

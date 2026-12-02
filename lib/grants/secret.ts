@@ -1,4 +1,9 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  randomInt,
+} from "node:crypto";
 export function grantsKey() {
   const key = process.env.GRANTS_SECRET_KEY || "";
   if (!/^[a-f0-9]{64}$/i.test(key))
@@ -32,5 +37,19 @@ export function decryptGrantSecret<T>(value: string, caseId: string): T {
   ) as T;
 }
 export function grantPassword() {
-  return randomBytes(15).toString("base64url");
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  // Rejection sampling preserves a uniform distribution among valid passwords.
+  for (;;) {
+    const password = Array.from(
+      { length: 8 },
+      () => alphabet[randomInt(alphabet.length)],
+    ).join("");
+    if (
+      /[A-Z]/.test(password) &&
+      /[a-z]/.test(password) &&
+      /[0-9]/.test(password)
+    )
+      return password;
+  }
 }

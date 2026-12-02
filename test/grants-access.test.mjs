@@ -230,6 +230,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
       ["../app/api/grants/configuration/route.ts", "GET"],
       ["../app/api/grants/configuration/route.ts", "POST"],
       ["../app/api/grants/[id]/route.ts", "GET"],
+      ["../app/api/grants/[id]/password/route.ts", "GET"],
       ["../app/api/grants/[id]/route.ts", "PATCH"],
       ["../app/api/grants/[id]/progress/route.ts", "PATCH"],
       ["../app/api/grants/[id]/generate/route.ts", "POST"],

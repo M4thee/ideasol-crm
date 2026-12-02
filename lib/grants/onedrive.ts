@@ -345,10 +345,11 @@ export class GrantOneDrive {
         "Folder odziedziczył inne uprawnienia. Wysyłka została wstrzymana.",
         503,
       );
-    const response = await this.sp(`${base}/GetSharingInformation`, {
-      method: "POST",
-      body: "{}",
-    });
+    // SharePoint does not include permissionsInformation unless explicitly expanded.
+    const response = await this.sp(
+      `${base}/GetSharingInformation?$select=permissionsInformation&$expand=permissionsInformation`,
+      { method: "POST", body: "{}" },
+    );
     const result = object(response.GetSharingInformation || response),
       permissions = object(
         result.permissionsInformation || result.PermissionsInformation,

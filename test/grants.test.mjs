@@ -51,6 +51,25 @@ const { encryptGrantSecret, decryptGrantSecret, grantPassword } = await import(
   "../lib/grants/secret.ts"
 );
 const { verifyProtectedLink } = await import("../lib/grants/onedrive.ts");
+const { grantMailbox, grantSmsText, grantMailText, grantMailHtml } =
+  await import("../lib/grants/message-content.ts");
+test("wiadomości Dotacji używają folderu danego klienta i nie łączą hasła z linkiem", () => {
+  const url =
+    "https://ideasolpv-my.sharepoint.com/:f:/g/test-client?e=abc&download=1";
+  assert.equal(grantMailbox, "dotacje@ideasol.pl");
+  assert.equal(
+    grantSmsText("Ab1234xy"),
+    "Haslo do otwarcia dokumentow dotacyjnych wyslanych na adres e-mail: Ab1234xy",
+  );
+  assert(!grantSmsText("Ab1234xy").includes("https:"));
+  assert(grantMailText(url).includes(url));
+  assert(grantMailText(url).includes("Złota 23/101"));
+  assert(!grantMailText(url).includes("Ab1234xy"));
+  assert(grantMailHtml(url).includes("e=abc&amp;download=1"));
+  assert(grantMailHtml(url).includes("<strong>pod tym adresem.</strong>"));
+  assert.throws(() => grantMailHtml("javascript:alert(1)"));
+  assert.throws(() => grantMailText("https://example.invalid/client"));
+});
 const fixture = normalizeGrantData({
   firstName: "Jan",
   lastName: "Żółkiewski",
@@ -396,6 +415,13 @@ test("hasło i link szyfrowane, związane z konkretną sprawą", () => {
   assert.deepEqual(decryptGrantSecret(encrypted, "case1"), secret);
   assert.throws(() => decryptGrantSecret(encrypted, "case2"));
   assert.notEqual(grantPassword(), grantPassword());
+  for (let i = 0; i < 1000; i++) {
+    const password = grantPassword();
+    assert.match(password, /^[A-Za-z0-9]{8}$/);
+    assert.match(password, /[a-z]/);
+    assert.match(password, /[A-Z]/);
+    assert.match(password, /[0-9]/);
+  }
 });
 function transport(initial = { email: "new", sms: "new" }, failChannel = null) {
   const state = { ...initial },
@@ -677,5 +703,99 @@ test("OneDrive writes use the connected account, matching SharePoint protection"
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link", async () => {
+  const { GrantOneDrive } = await import("../lib/grants/onedrive.ts");
+  const originalFetch = globalThis.fetch;
+  const originalRoot = process.env.GRANTS_ONEDRIVE_ROOT_URL;
+  const origin = "https://example-my.sharepoint.com";
+  process.env.GRANTS_ONEDRIVE_ROOT_URL = `${origin}/:f:/test`;
+  const link = {
+    RequiresPassword: true,
+    IsActive: true,
+    AllowsAnonymousAccess: true,
+    IsEditLink: false,
+    Url: `${origin}/:f:/protected`,
+    ShareId: "protected-link",
+  };
+  let extra = false,
+    isolation = false,
+    shared = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "login.microsoftonline.com")
+      return Response.json({ access_token: "fixture" });
+    if (url.hostname === "graph.microsoft.com") {
+      if (url.pathname.includes("/shares/"))
+        return Response.json({
+          id: "root",
+          name: "PME2",
+          folder: {},
+          parentReference: { driveId: "drive" },
+        });
+      return Response.json({
+        id: "test",
+        name: "_CRM-PME2-test-fixture",
+        folder: {},
+        sharepointIds: {
+          siteUrl: `${origin}/personal/test`,
+          listId: "00000000-0000-4000-8000-000000000001",
+          listItemId: "1",
+        },
+      });
+    }
+    if (url.pathname.includes("breakroleinheritance")) {
+      isolation = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.searchParams.get("$select") === "HasUniqueRoleAssignments")
+      return Response.json({ HasUniqueRoleAssignments: isolation });
+    if (url.pathname.endsWith("/ShareLink")) {
+      assert(isolation);
+      const settings = JSON.parse(init.body).request.settings;
+      assert.equal(settings.password, "Ab1234xy");
+      assert.equal(settings.updatePassword, true);
+      shared = true;
+      return Response.json({ sharingLinkInfo: link });
+    }
+    assert(url.pathname.endsWith("/GetSharingInformation"));
+    assert.equal(url.searchParams.get("$expand"), "permissionsInformation");
+    assert(shared);
+    return Response.json({
+      permissionsInformation: {
+        links: [
+          { linkDetails: link },
+          ...(extra
+            ? [
+                {
+                  linkDetails: {
+                    ...link,
+                    ShareId: "other-public-link",
+                    RequiresPassword: false,
+                  },
+                },
+              ]
+            : []),
+        ],
+      },
+    });
+  };
+  try {
+    const drive = await GrantOneDrive.connect("fixture-refresh");
+    assert.deepEqual(await drive.protect("test", "Ab1234xy"), {
+      url: link.Url,
+      linkId: link.ShareId,
+    });
+    extra = true;
+    await assert.rejects(
+      () => drive.verify("test", link.ShareId),
+      /dodatkowy link publiczny/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalRoot === undefined) delete process.env.GRANTS_ONEDRIVE_ROOT_URL;
+    else process.env.GRANTS_ONEDRIVE_ROOT_URL = originalRoot;
   }
 });
