@@ -658,6 +658,11 @@ export default function ClientPage() {
 
       setNotes(notesWithAuthors as ClientNote[]);
     }
+    await loadContactHistory();
+    setLoading(false);
+  }
+
+  async function loadContactHistory() {
     const { data: activitiesData, error: activitiesError } = await supabase
       .from("client_activities")
       .select(
@@ -708,7 +713,6 @@ export default function ClientPage() {
 
       setActivities(activitiesWithAuthors as ClientActivity[]);
     }
-    setLoading(false);
   }
   async function loadClientTags() {
     const { data, error } = await supabase.rpc("get_client_tags_for_card", {
@@ -2202,7 +2206,7 @@ export default function ClientPage() {
           </div>
 
           <div className="p-6">
-            {activeTab === "grants" && hasGrantsAccess && <ClientGrants key={clientId} clientId={clientId} />}
+            {activeTab === "grants" && hasGrantsAccess && <ClientGrants key={clientId} clientId={clientId} onHistoryChange={loadContactHistory} />}
             {activeTab === "profit" && (
               <ClientProfitPanel
                 clientId={clientId}

@@ -205,6 +205,79 @@ export class GrantOneDrive {
   private base() {
     return `https://graph.microsoft.com/v1.0/drives/${encodeURIComponent(this.driveId)}`;
   }
+  async catalogPdf(rawUrl: string) {
+    const tenant = new URL(this.origin).hostname.replace(
+      /-my\.sharepoint\.com$/,
+      ".sharepoint.com",
+    );
+    const allowed = (raw: string) => {
+      const u = new URL(raw);
+      if (
+        u.protocol !== "https:" ||
+        u.username ||
+        u.password ||
+        u.port ||
+        ![
+          tenant,
+          tenant.replace(".sharepoint.com", "-my.sharepoint.com"),
+        ].includes(u.hostname)
+      )
+        throw new GrantError(
+          "Karta produktu musi pochodzić z firmowego SharePoint lub OneDrive.",
+          422,
+        );
+      return u.href;
+    };
+    const url = allowed(rawUrl);
+    const shareId = "u!" + Buffer.from(url).toString("base64url");
+    let response = await fetch(
+      `https://graph.microsoft.com/v1.0/shares/${shareId}/driveItem/content`,
+      {
+        headers: { Authorization: `Bearer ${this.graphToken}` },
+        redirect: "manual",
+        cache: "no-store",
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    for (
+      let i = 0;
+      response.status >= 300 && response.status < 400 && i < 3;
+      i++
+    ) {
+      const location = response.headers.get("location");
+      if (!location) break;
+      // The Graph credential must never be forwarded to the download host.
+      response = await fetch(allowed(new URL(location, response.url).href), {
+        redirect: "manual",
+        cache: "no-store",
+        signal: AbortSignal.timeout(30000),
+      });
+    }
+    if (!response.ok || !response.body)
+      throw new GrantError(
+        "Nie udało się pobrać karty produktu z OneDrive.",
+        503,
+      );
+    const limit = 20 * 1024 * 1024;
+    if (Number(response.headers.get("content-length")) > limit) {
+      await response.body.cancel();
+      throw new GrantError("Karta produktu przekracza 20 MB.", 413);
+    }
+    const reader = response.body.getReader(),
+      chunks: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        throw new GrantError("Karta produktu przekracza 20 MB.", 413);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  }
   private async graph(path: string, init: RequestInit = {}) {
     const r = await fetch(this.base() + path, {
       ...init,

@@ -21,6 +21,15 @@ import {
 import { GrantOneDrive } from "@/lib/grants/onedrive";
 import { grantMessenger, instructionPdf } from "@/lib/grants/messages";
 import {
+  confirmGrantDelivery,
+  grantEmailHistory,
+} from "@/lib/grants/delivery-history";
+import {
+  ATTACHMENT_BUCKET,
+  attachmentSection,
+  type GrantAttachment,
+} from "@/lib/grants/attachment-spec";
+import {
   GRANT_DELIVERY_PAUSED,
   GRANT_DELIVERY_PAUSED_MESSAGE,
 } from "@/lib/grants/delivery-policy";
@@ -50,6 +59,7 @@ export async function POST(
       throw new GrantError("Potwierdź sprawdzenie danych i dokumentów.");
     if (
       body.version !== c.version ||
+      body.supportingRevision !== c.supporting_revision ||
       c.generated_version !== c.version ||
       c.documents.length !== 3
     )
@@ -94,6 +104,7 @@ export async function POST(
       })
       .eq("id", c.id)
       .eq("version", c.version)
+      .eq("supporting_revision", c.supporting_revision)
       .in("status", ["ready", "sending", "attention"])
       .or(`lock_id.is.null,lock_until.lt.${new Date().toISOString()}`)
       .select("id")
@@ -205,6 +216,30 @@ export async function POST(
           );
         await drive.put(d.folder_id, doc.fileName, bytes, "application/pdf");
       }
+      for (const doc of (c.supporting_documents || []) as GrantAttachment[]) {
+        const section = attachmentSection(doc.kind);
+        if (
+          !section ||
+          doc.fileName !== section.fileName ||
+          !doc.path.startsWith(`${c.id}/${doc.kind}/${doc.id}/`)
+        )
+          throw new GrantError("Nieprawidłowy załącznik pakietu.", 409);
+        const stored = await supabaseAdmin.storage
+          .from(ATTACHMENT_BUCKET)
+          .download(doc.path);
+        if (stored.error || !stored.data)
+          throw new GrantError(
+            "Nie udało się pobrać dodatkowych dokumentów.",
+            503,
+          );
+        const bytes = Buffer.from(await stored.data.arrayBuffer());
+        if (
+          createHash("sha256").update(bytes).digest("hex") !== doc.sha256 ||
+          bytes.subarray(0, 5).toString() !== "%PDF-"
+        )
+          throw new GrantError("Załącznik zmienił się po przygotowaniu.", 409);
+        await drive.put(d.folder_id, doc.fileName, bytes, "application/pdf");
+      }
       await drive.put(
         d.folder_id,
         "04-Instrukcja-podpisania.pdf",
@@ -237,13 +272,27 @@ export async function POST(
         channel === "email"
           ? messenger.email(secret.url!)
           : messenger.sms(secret.password),
-      sent: (channel, id) =>
-        save({
+      sent: async (channel, id) => {
+        const sentAt = new Date().toISOString();
+        await confirmGrantDelivery({
+          caseId: c.id,
+          version: c.version,
+          channel,
+          providerId: id,
+          actorId: actor.id,
+          sentAt,
+          description:
+            channel === "email"
+              ? grantEmailHistory(data.email, secret.url!)
+              : "",
+        });
+        Object.assign(d, {
           [`${channel}_state`]: "sent",
           [`${channel}_provider_id`]: id,
-          [`${channel}_sent_at`]: new Date().toISOString(),
+          [`${channel}_sent_at`]: sentAt,
           last_error: null,
-        }),
+        });
+      },
       uncertain: (channel) =>
         save({
           [`${channel}_state`]: "uncertain",

@@ -63,6 +63,8 @@ test("wiadomości Dotacji używają folderu danego klienta i nie łączą hasła
   );
   assert(!grantSmsText("Ab1234xy").includes("https:"));
   assert(grantMailText(url).includes(url));
+  assert(grantMailHtml(url).includes("Helvetica Neue Light"));
+  assert(grantMailHtml(url).includes("font-size:10px;font-weight:300"));
   assert(grantMailText(url).includes("Złota 23/101"));
   assert(!grantMailText(url).includes("Ab1234xy"));
   assert(grantMailHtml(url).includes("e=abc&amp;download=1"));

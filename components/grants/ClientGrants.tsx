@@ -28,7 +28,13 @@ type Source = {
     sale_date: string | null;
   }[];
 };
-export default function ClientGrants({ clientId }: { clientId: string }) {
+export default function ClientGrants({
+  clientId,
+  onHistoryChange,
+}: {
+  clientId: string;
+  onHistoryChange?: () => Promise<void>;
+}) {
   const [listing, setListing] = useState<Listing | null>(null),
     [source, setSource] = useState<Source | null>(null),
     [saleId, setSaleId] = useState("");
@@ -177,6 +183,7 @@ export default function ClientGrants({ clientId }: { clientId: string }) {
               key={active.id}
               initial={active}
               delivery={delivery}
+              onHistoryChange={onHistoryChange}
               onChange={(c) => setActive(c)}
               onBack={() => {
                 setActive(null);

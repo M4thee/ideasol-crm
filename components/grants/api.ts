@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import type { GrantAttachment } from "@/lib/grants/attachment-spec";
 export class GrantApiError extends Error {
   constructor(
     message: string,
@@ -54,6 +55,8 @@ export type GrantCase = {
   status: string;
   updated_at: string;
   documents: { id: string; name: string; fileName: string }[];
+  supporting_documents?: GrantAttachment[];
+  supporting_revision?: number;
 };
 export type Delivery = {
   folder_name: string | null;

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import GrantPassword from "./GrantPassword";
+import GrantAttachments from "./GrantAttachments";
 import { useEffect, useRef, useState } from "react";
 import {
   GRANT_DELIVERY_PAUSED,
@@ -29,11 +30,13 @@ export default function GrantEditor({
   delivery: initialDelivery,
   onBack,
   onChange,
+  onHistoryChange,
 }: {
   initial: GrantCase;
   delivery: Delivery | null;
   onBack: () => void;
   onChange: (c: GrantCase) => void;
+  onHistoryChange?: () => Promise<void>;
 }) {
   const [saved, setSaved] = useState(initial),
     [data, setData] = useState<GrantData>(() =>
@@ -376,6 +379,18 @@ export default function GrantEditor({
           )}
         </form>
       </div>
+      <GrantAttachments
+        c={saved}
+        busy={!!busy}
+        locked={locked}
+        run={run}
+        onChange={(c) => {
+          setSaved(c);
+          onChange(c);
+          setConfirmed(false);
+          setNotice("Zaktualizowano załączniki.");
+        }}
+      />
       <section className={panel}>
         <h3 className="text-xl font-bold">Dokumenty i wysyłka</h3>
         <p className="mt-2 text-slate-500">
@@ -477,6 +492,7 @@ export default function GrantEditor({
                       method: "POST",
                       body: JSON.stringify({
                         version: saved.version,
+                        supportingRevision: saved.supporting_revision || 0,
                         confirmed: true,
                       }),
                     });
@@ -484,6 +500,7 @@ export default function GrantEditor({
                       "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
                     );
                   } finally {
+                    await onHistoryChange?.();
                     await refresh();
                   }
                 })

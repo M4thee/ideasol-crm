@@ -27,5 +27,8 @@ export function grantMailHtml(url: string) {
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
-  return `<p>Dzień dobry,</p><p>${intro}</p><p>Dokumenty można pobrać <a href="${href}"><strong>pod tym adresem.</strong></a> ${passwordInfo}</p><p>${returnInfo}</p><p>IdeaSol Sp. z o.o.<br>ul. Złota 23/101<br>25-015 Kielce</p><p>Z pozdrowieniami<br>Zespół IdeaSol</p>`;
+  const font =
+    "font-family:'Helvetica Neue Light','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:10px;font-weight:300;line-height:15px;";
+  const paragraph = `style="${font}margin:0 0 15px;"`;
+  return `<div style="${font}"><p ${paragraph}>Dzień dobry,</p><p ${paragraph}>${intro}</p><p ${paragraph}>Dokumenty można pobrać <a href="${href}" style="${font}color:#007a5c;"><strong>pod tym adresem.</strong></a> ${passwordInfo}</p><p ${paragraph}>${returnInfo}</p><p ${paragraph}>IdeaSol Sp. z o.o.<br>ul. Złota 23/101<br>25-015 Kielce</p><p ${paragraph}>Z pozdrowieniami<br>Zespół IdeaSol</p></div>`;
 }
