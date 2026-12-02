@@ -665,8 +665,8 @@ test("OneDrive writes use the connected account, matching SharePoint protection"
     await drive.createFolder("test-fixture");
     assert(created);
     assert.deepEqual(resources.sort(), [
-      "https://example-my.sharepoint.com/.default",
-      "https://graph.microsoft.com/.default",
+      "https://example-my.sharepoint.com/AllSites.FullControl",
+      "https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read",
     ]);
   } finally {
     globalThis.fetch = previousFetch;

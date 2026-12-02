@@ -115,7 +115,12 @@ export class GrantOneDrive {
             client_secret: process.env.MICROSOFT_CLIENT_SECRET || "",
             grant_type: "refresh_token",
             refresh_token: refresh!,
-            scope: `${resource}/.default`,
+            // Explicit resource scopes prevent a refresh from retaining the old
+            // Teams audience when the account gains access to a second API.
+            scope:
+              resource === "https://graph.microsoft.com"
+                ? `${resource}/Files.ReadWrite ${resource}/User.Read`
+                : `${resource}/AllSites.FullControl`,
           }),
           signal: AbortSignal.timeout(20000),
           cache: "no-store",
