@@ -2,6 +2,10 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+  GRANT_DELIVERY_PAUSED,
+  GRANT_DELIVERY_PAUSED_MESSAGE,
+} from "@/lib/grants/delivery-policy";
+import {
   PME2_SECTIONS,
   validateGrantData,
   grantFolderName,
@@ -441,11 +445,19 @@ export default function GrantEditor({
         )}
         {saved.status !== "sent" && (
           <>
+            {GRANT_DELIVERY_PAUSED && (
+              <p
+                role="status"
+                className="my-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
+              >
+                {GRANT_DELIVERY_PAUSED_MESSAGE}
+              </p>
+            )}
             <label className="my-5 flex items-start gap-3">
               <input
                 type="checkbox"
                 checked={confirmed}
-                disabled={!ready || !!busy}
+                disabled={GRANT_DELIVERY_PAUSED || !ready || !!busy}
                 onChange={(e) => setConfirmed(e.target.checked)}
                 className="mt-1 h-5 w-5 accent-emerald-700"
               />
@@ -455,7 +467,7 @@ export default function GrantEditor({
             </label>
             <button
               className={button}
-              disabled={!ready || !confirmed || !!busy}
+              disabled={GRANT_DELIVERY_PAUSED || !ready || !confirmed || !!busy}
               onClick={() =>
                 void run("Przygotowuję folder i wysyłam…", async () => {
                   try {
@@ -475,7 +487,9 @@ export default function GrantEditor({
                 })
               }
             >
-              {busy || "Wyślij do klienta"}
+              {GRANT_DELIVERY_PAUSED
+                ? "Wysyłka wstrzymana"
+                : busy || "Wyślij do klienta"}
             </button>
           </>
         )}

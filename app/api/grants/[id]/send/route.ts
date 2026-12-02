@@ -21,6 +21,10 @@ import {
 import { GrantOneDrive } from "@/lib/grants/onedrive";
 import { grantMessenger, instructionPdf } from "@/lib/grants/messages";
 import {
+  GRANT_DELIVERY_PAUSED,
+  GRANT_DELIVERY_PAUSED_MESSAGE,
+} from "@/lib/grants/delivery-policy";
+import {
   deliverGrantOnce,
   DeliveryUncertainError,
   type DeliveryState,
@@ -36,8 +40,10 @@ export async function POST(
     caseId: string | null = null,
     claimed = false;
   try {
-    const actor = await grantActor(request),
-      c = await accessibleCase(actor, (await context.params).id),
+    const actor = await grantActor(request);
+    if (GRANT_DELIVERY_PAUSED)
+      throw new GrantError(GRANT_DELIVERY_PAUSED_MESSAGE, 409);
+    const c = await accessibleCase(actor, (await context.params).id),
       body = await grantJson(request);
     caseId = c.id;
     if (body.confirmed !== true)

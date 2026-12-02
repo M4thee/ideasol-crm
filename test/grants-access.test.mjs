@@ -256,6 +256,30 @@ test("view-only account (even an admin) is refused by every sensitive route befo
     );
     permissions = { grants: true, grants_view: false };
     assert.equal((await grantActor(request())).canEdit, true);
+    // An authorized editor must also be stopped before reading a real case,
+    // creating a folder, claiming a delivery or contacting either provider.
+    const { POST: send } = await import("../app/api/grants/[id]/send/route.ts");
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = () => {
+      assert.fail("Paused grant delivery must not contact external services");
+    };
+    try {
+      const response = await send(request(), context);
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, /tymczasowo wstrzymana/);
+      const { grantMessenger } = await import("../lib/grants/messages.ts");
+      assert.throws(
+        () =>
+          grantMessenger(
+            { phone: "500100200", email: "test@example.invalid" },
+            "test-case",
+          ),
+        (error) =>
+          error.status === 409 && /tymczasowo wstrzymana/.test(error.message),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   } finally {
     supabaseAdmin.auth.getUser = previousUser;
     supabaseAdmin.from = previousFrom;
