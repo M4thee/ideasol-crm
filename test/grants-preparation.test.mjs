@@ -42,7 +42,8 @@ process.env.GRANTS_SECRET_KEY = "12".repeat(32);
 const { prepareGrantFolder, grantPackageFingerprint, validatePreparedCase } =
   await import("../lib/grants/preparation.ts");
 const { supabaseAdmin } = await import("../lib/supabase/admin.ts");
-const { decryptGrantSecret } = await import("../lib/grants/secret.ts");
+const { decryptGrantSecret, encryptGrantSecret, validGrantPassword } =
+  await import("../lib/grants/secret.ts");
 const { GRANT_DELIVERY_PAUSED } = await import(
   "../lib/grants/delivery-policy.ts"
 );
@@ -336,6 +337,42 @@ test("failed isolation verification prevents every document upload", async () =>
       /inherited/,
     );
     assert.equal(h.calls.filter((x) => x.startsWith("put:")).length, 0);
+  } finally {
+    h.restore();
+  }
+});
+
+test("legacy passwords rotate only before any message; each case uses its own random password", async () => {
+  const h = harness(),
+    c = grantCase();
+  try {
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const first = decryptGrantSecret(h.row.encrypted_secret, c.id);
+    assert(validGrantPassword(first.password));
+    const legacy = { ...first, password: "LegacyTwentyCharsA12" };
+    h.row.encrypted_secret = encryptGrantSecret(legacy, c.id);
+    let rotations = 0;
+    h.drive.changeProtectedPassword = async (id, linkId, password) => {
+      assert.equal(id, "folder");
+      assert.equal(linkId, first.linkId);
+      assert(validGrantPassword(password));
+      rotations++;
+      return { url: first.url, linkId: first.linkId };
+    };
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const updated = decryptGrantSecret(h.row.encrypted_secret, c.id);
+    assert(validGrantPassword(updated.password));
+    assert.notEqual(updated.password, first.password);
+    assert.equal(rotations, 1);
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(rotations, 1);
+    h.row.encrypted_secret = encryptGrantSecret(legacy, c.id);
+    h.row.sms_state = "sent";
+    await assert.rejects(
+      () => prepareGrantFolder(h.actor, c, h.drive),
+      /Nie zmieniamy hasła/,
+    );
+    assert.equal(rotations, 1);
   } finally {
     h.restore();
   }

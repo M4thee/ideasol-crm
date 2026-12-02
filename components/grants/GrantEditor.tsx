@@ -706,6 +706,36 @@ export default function GrantEditor({
           key={`${saved.id}-${delivery?.prepared_at || ""}`}
           caseId={saved.id}
         />
+        {delivery?.folder_name &&
+          dirty &&
+          saved.generated_version === saved.version &&
+          saved.status === "ready" && (
+            <button
+              type="button"
+              className={`${secondary} mt-3`}
+              disabled={!!busy}
+              onClick={() =>
+                void run("Sprawdzam zabezpieczenia…", async () => {
+                  await grantApi(`/${saved.id}/prepare`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      version: saved.version,
+                      supportingRevision: saved.supporting_revision || 0,
+                    }),
+                  });
+                  const result = await grantApi<{ delivery: Delivery | null }>(
+                    `/${saved.id}`,
+                  );
+                  setDelivery(result.delivery);
+                  setNotice(
+                    "Zabezpieczenia zapisanego pakietu zostały sprawdzone. Niezapisane zmiany formularza nie zostały przeniesione do dokumentów. Nie wysłano wiadomości.",
+                  );
+                })
+              }
+            >
+              Sprawdź zabezpieczenia zapisanego pakietu
+            </button>
+          )}
         {delivery && (
           <div className="my-4 space-y-2 text-sm">
             <p>

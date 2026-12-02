@@ -6,6 +6,7 @@ import {
   encryptGrantSecret,
   decryptGrantSecret,
   grantPassword,
+  validGrantPassword,
 } from "./secret";
 import { GrantOneDrive } from "./onedrive";
 import { instructionPdf } from "./instruction";
@@ -174,6 +175,27 @@ export async function prepareGrantFolder(
       "Zmieniono dysk OneDrive. Nie można kontynuować poprzedniej wysyłki.",
       409,
     );
+  if (!validGrantPassword(secret.password)) {
+    if (messagesStarted)
+      throw new GrantError(
+        "Hasło udostępnionego pakietu wymaga indywidualnej zmiany. Nie zmieniamy hasła wysłanego klientowi automatycznie.",
+        409,
+      );
+    const password = grantPassword();
+    const link =
+      secret.linkId && d.folder_id
+        ? await drive.changeProtectedPassword(
+            d.folder_id,
+            secret.linkId,
+            password,
+          )
+        : {};
+    Object.assign(secret, link, { password });
+    await save({
+      encrypted_secret: encryptGrantSecret(secret, c.id),
+      ...(secret.linkId ? { link_id: secret.linkId } : {}),
+    });
+  }
   if (!secret.linkId) {
     const link = await drive.protect(d.folder_id, secret.password);
     Object.assign(secret, link);

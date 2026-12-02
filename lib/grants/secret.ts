@@ -53,3 +53,11 @@ export function grantPassword() {
       return password;
   }
 }
+export function validGrantPassword(value: string) {
+  return (
+    /^[A-Za-z0-9]{8}$/.test(value) &&
+    /[A-Z]/.test(value) &&
+    /[a-z]/.test(value) &&
+    /[0-9]/.test(value)
+  );
+}

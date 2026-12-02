@@ -402,6 +402,14 @@ export class GrantOneDrive {
         "Nie potwierdzono osobnych uprawnień folderu klienta.",
         503,
       );
+    return this.passwordLink(id, base, password);
+  }
+  async changeProtectedPassword(id: string, linkId: string, password: string) {
+    // Preserve the ACL and documents; only an unsent legacy package may reach this operation.
+    await this.verify(id, linkId);
+    return this.passwordLink(id, await this.spBase(id), password);
+  }
+  private async passwordLink(id: string, base: string, password: string) {
     const response = await this.sp(`${base}/ShareLink`, {
       method: "POST",
       body: JSON.stringify({
