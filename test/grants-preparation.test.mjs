@@ -377,3 +377,28 @@ test("legacy passwords rotate only before any message; each case uses its own ra
     h.restore();
   }
 });
+
+test("an unsent password is applied before recording its version, and a failed update is retryable", async () => {
+  const h = harness(), c = grantCase();
+  try {
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const saved = decryptGrantSecret(h.row.encrypted_secret, c.id);
+    delete saved.passwordAppliedVersion;
+    h.row.encrypted_secret = encryptGrantSecret(saved, c.id);
+    let failed = true, attempts = 0;
+    h.drive.changeProtectedPassword = async (_id, linkId, password) => {
+      attempts++;
+      assert.equal(password, saved.password);
+      assert.equal(linkId, saved.linkId);
+      if (failed) throw new Error("provider refused update");
+      return { url: saved.url, linkId };
+    };
+    await assert.rejects(() => prepareGrantFolder(h.actor, c, h.drive), /provider refused/);
+    assert.equal(decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion, undefined);
+    failed = false;
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion, 1);
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(attempts, 2);
+  } finally { h.restore(); }
+});
