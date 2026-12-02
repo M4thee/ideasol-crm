@@ -311,7 +311,13 @@ test("folder: nazwisko, inicjał i bez znaków ścieżki", () => {
   );
 });
 test("pakiet zachowuje wszystkie części wzorów poza uzupełnianymi polami", async () => {
-  const docs = await generateGrantDocuments(fixture);
+  const docs = ["dnsh", "protokol", "pelnomocnictwo"].map((id) => ({
+    id,
+    bytes: fillGrantTemplate(
+      readFileSync(`assets/grants/pme2/${id}.docx`),
+      fixture,
+    ),
+  }));
   mkdirSync("tmp/dotacje/sample", { recursive: true });
   writeFileSync("tmp/dotacje/sample/data.json", JSON.stringify(fixture));
   for (const doc of docs) {
@@ -444,4 +450,129 @@ test("wznowienie przed wysłaniem SMS nie duplikuje maila", async () => {
   const t = transport({ email: "sent", sms: "new" });
   await deliverGrantOnce(t.options);
   assert.deepEqual(t.calls, ["sms"]);
+});
+
+test("dokumenty powstają bezpośrednio jako PDF", async () => {
+  const docs = await generateGrantDocuments(fixture);
+  mkdirSync("tmp/dotacje/pdf-sample", { recursive: true });
+  for (const doc of docs) {
+    assert.equal(doc.mimeType, "application/pdf");
+    assert(doc.fileName.endsWith(".pdf"));
+    assert.equal(doc.bytes.subarray(0, 5).toString(), "%PDF-");
+    writeFileSync(`tmp/dotacje/pdf-sample/${doc.fileName}`, doc.bytes);
+  }
+});
+
+test("dane wykonawcy są stałe także dla wcześniej zapisanych spraw", () => {
+  const data = normalizeGrantData({
+    ...fixture,
+    contractorName: "Inna firma",
+    contractorAddress: "Złota 23/11",
+    contractorNip: "1234567890",
+  });
+  assert.equal(
+    data.contractorName,
+    "IDEASOL SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+  );
+  assert.equal(data.contractorAddress, "ZŁOTA 23/101, 25-015 KIELCE");
+  assert.equal(data.contractorNip, "9592095104");
+});
+test("PDF obsługuje trzydzieści modułów i montaż samodzielny", async () => {
+  const { PDFDocument, PDFName, PDFRawStream } = await import("pdf-lib");
+  for (const storageType of ["set", "storage"]) {
+    const data = {
+      ...fixture,
+      storageType,
+      moduleCount: "30",
+      storageSerials: Array.from(
+        { length: 30 },
+        (_, i) => `MODUL-${String(i + 1).padStart(2, "0")}`,
+      ).join("\n"),
+      heatIncluded: "yes",
+      heatType: "7",
+      heatCost: "5000",
+      heatCapacity: "250",
+      heatPower: "2",
+      heatClass: "A+",
+      heatManufacturer: "Producent ciepła",
+      heatCountry: "Polska",
+      heatModel: "CWU-250",
+      heatSerial: "CIEPLO-001",
+      heatInstallDate: "2026-11-16",
+      heatAutoconsumption: "yes",
+      islandMode: "no",
+      emsInverter: "no",
+      emsController: "yes",
+      emsExternal: "yes",
+      emsManufacturer: "Sterownik",
+      emsName: "Sterowanie domem",
+      cyberInformed: "no",
+      etsiInformed: "no",
+    };
+    const docs = await generateGrantDocuments(data);
+    const protocol = docs.find((d) => d.id === "protokol");
+    writeFileSync(
+      `tmp/dotacje/pdf-sample/protokol-${storageType}-30.pdf`,
+      protocol.bytes,
+    );
+    const pdf = await PDFDocument.load(protocol.bytes);
+    assert(pdf.getPageCount() >= 7);
+    const images = pdf.context
+      .enumerateIndirectObjects()
+      .map(([, object]) => object)
+      .filter(
+        (object) =>
+          object instanceof PDFRawStream &&
+          object.dict.get(PDFName.of("Subtype"))?.toString() === "/Image",
+      );
+    assert(
+      images.some(
+        (image) => image.dict.get(PDFName.of("Width"))?.toString() === "504",
+      ),
+    );
+    assert(
+      images.some(
+        (image) => image.dict.get(PDFName.of("Width"))?.toString() === "508",
+      ),
+    );
+    if (storageType === "storage") {
+      const heatOnly = await generateGrantDocuments({
+        ...data,
+        storageType: "none",
+      });
+      writeFileSync(
+        "tmp/dotacje/pdf-sample/protokol-heat-only.pdf",
+        heatOnly.find((d) => d.id === "protokol").bytes,
+      );
+    }
+  }
+  const docs = await generateGrantDocuments({
+    ...fixture,
+    selfInstallation: "yes",
+  });
+  const selfPdf = await PDFDocument.load(
+    docs.find((d) => d.id === "protokol").bytes,
+  );
+  for (const [, object] of selfPdf.context.enumerateIndirectObjects()) {
+    if (
+      object instanceof PDFRawStream &&
+      object.dict.get(PDFName.of("Subtype"))?.toString() === "/Image"
+    )
+      assert(
+        !["504", "508"].includes(
+          object.dict.get(PDFName.of("Width"))?.toString(),
+        ),
+      );
+  }
+
+  writeFileSync(
+    "tmp/dotacje/pdf-sample/protokol-self.pdf",
+    docs.find((d) => d.id === "protokol").bytes,
+  );
+});
+test("za długie wartości zatrzymują generowanie zamiast wychodzić poza pole", async () => {
+  await assert.rejects(
+    generateGrantDocuments({ ...fixture, storageModel: "X".repeat(100) }),
+    /czytelnie zmieściła/,
+  );
 });

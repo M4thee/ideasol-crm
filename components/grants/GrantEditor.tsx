@@ -6,6 +6,7 @@ import {
   validateGrantData,
   grantFolderName,
   type GrantData,
+  normalizeGrantData,
 } from "@/lib/grants/pme2";
 import {
   grantApi,
@@ -30,7 +31,9 @@ export default function GrantEditor({
   onChange: (c: GrantCase) => void;
 }) {
   const [saved, setSaved] = useState(initial),
-    [data, setData] = useState<GrantData>(initial.data),
+    [data, setData] = useState<GrantData>(() =>
+      normalizeGrantData(initial.data),
+    ),
     [delivery, setDelivery] = useState(initialDelivery);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
@@ -44,6 +47,7 @@ export default function GrantEditor({
   const ready =
     saved.generated_version === saved.version &&
     saved.documents.length === 3 &&
+    saved.documents.every((d) => d.fileName.endsWith(".pdf")) &&
     !dirty;
   useEffect(() => {
     if (!dirty) return;
@@ -55,7 +59,7 @@ export default function GrantEditor({
   }, [dirty]);
   function accept(c: GrantCase) {
     setSaved(c);
-    setData(c.data);
+    setData(normalizeGrantData(c.data));
     onChange(c);
   }
   function errors(e: unknown) {
@@ -108,7 +112,9 @@ export default function GrantEditor({
       body: JSON.stringify({ version: current.version }),
     });
     accept(r.case);
-    setNotice("Pakiet jest gotowy. Pobierz i sprawdź dokumenty przed wysyłką.");
+    setNotice(
+      "Pakiet PDF jest gotowy. Pobierz i sprawdź dokumenty przed wysyłką.",
+    );
   }
   async function refresh() {
     const r = await grantApi<{ case: GrantCase; delivery: Delivery | null }>(
@@ -256,7 +262,7 @@ export default function GrantEditor({
                     id: `grant-${f.key}`,
                     name: f.key,
                     value: data[f.key] || "",
-                    disabled: locked || !!busy,
+                    disabled: locked || !!busy || !!f.readonly,
                     "aria-invalid": !!fields[f.key],
                     "aria-describedby": fields[f.key]
                       ? `error-${f.key}`

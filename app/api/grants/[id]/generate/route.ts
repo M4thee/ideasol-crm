@@ -7,6 +7,7 @@ import {
   grantErrorResponse,
   GrantError,
 } from "@/lib/grants/auth";
+import { GrantPdfLayoutError } from "@/lib/grants/pdf";
 import { generateGrantDocuments } from "@/lib/grants/documents";
 import { validateGrantData, normalizeGrantData } from "@/lib/grants/pme2";
 export const runtime = "nodejs";
@@ -92,6 +93,8 @@ export async function POST(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (e) {
+    if (e instanceof GrantPdfLayoutError)
+      return grantErrorResponse(new GrantError(e.message, 422));
     return grantErrorResponse(e);
   } finally {
     if (lock && caseId)

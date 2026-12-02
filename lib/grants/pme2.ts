@@ -6,12 +6,18 @@ export const GRANT_PROGRAMS = [
       "Przydomowe Magazyny Energii — część 2 (Fundusz Modernizacyjny)",
   },
 ] as const;
+export const GRANT_CONTRACTOR = {
+  contractorName: "IDEASOL SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+  contractorAddress: "ZŁOTA 23/101, 25-015 KIELCE",
+  contractorNip: "9592095104",
+} as const;
 export type GrantData = Record<string, string>;
 export type GrantField = {
   key: string;
   label: string;
   type?: "text" | "email" | "tel" | "date" | "number" | "textarea" | "select";
   required?: boolean;
+  readonly?: boolean;
   options?: readonly (readonly [string, string])[];
   hint?: string;
   when?: (data: GrantData) => boolean;
@@ -227,6 +233,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorName",
+        readonly: true,
         label: "Pełna nazwa wykonawcy",
         required: true,
         when: contractor,
@@ -234,6 +241,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorAddress",
+        readonly: true,
         label: "Adres wykonawcy",
         required: true,
         when: contractor,
@@ -241,6 +249,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorNip",
+        readonly: true,
         label: "NIP wykonawcy",
         required: true,
         when: contractor,
@@ -478,12 +487,15 @@ export function normalizeGrantData(input: unknown): GrantData {
     input && typeof input === "object" && !Array.isArray(input)
       ? (input as Record<string, unknown>)
       : {};
-  return Object.fromEntries(
-    PME2_FIELDS.map((f) => [
-      f.key,
-      typeof obj[f.key] === "string" ? (obj[f.key] as string).trim() : "",
-    ]),
-  );
+  return {
+    ...Object.fromEntries(
+      PME2_FIELDS.map((f) => [
+        f.key,
+        typeof obj[f.key] === "string" ? (obj[f.key] as string).trim() : "",
+      ]),
+    ),
+    ...GRANT_CONTRACTOR,
+  };
 }
 export function storageSerials(data: GrantData) {
   return (data.storageSerials || "")

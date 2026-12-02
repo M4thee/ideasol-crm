@@ -56,6 +56,17 @@ export async function POST(
         { sent: true },
         { headers: { "Cache-Control": "no-store" } },
       );
+    if (
+      !Array.isArray(c.documents) ||
+      c.documents.some(
+        (doc: { mimeType?: string; fileName?: string }) =>
+          doc.mimeType !== "application/pdf" || !doc.fileName?.endsWith(".pdf"),
+      )
+    )
+      throw new GrantError(
+        "Wygeneruj ponownie pakiet w formacie PDF przed wysłaniem.",
+        409,
+      );
     const data = normalizeGrantData(c.data),
       fields = validateGrantData(data);
     if (Object.keys(fields).length)
@@ -177,20 +188,16 @@ export async function POST(
         const bytes = Buffer.from(await stored.data.arrayBuffer());
         if (createHash("sha256").update(bytes).digest("hex") !== doc.sha256)
           throw new GrantError("Dokument zmienił się po wygenerowaniu.", 409);
-        const temporary = await drive.put(
-            d.folder_id,
-            doc.fileName,
-            bytes,
-            doc.mimeType,
-          ),
-          pdf = await drive.pdf(temporary.id);
-        await drive.put(
-          d.folder_id,
-          doc.fileName.replace(/\.docx$/, ".pdf"),
-          pdf,
-          "application/pdf",
-        );
-        await drive.removeTemporaryDocument(temporary.id);
+        if (
+          doc.mimeType !== "application/pdf" ||
+          !doc.fileName.endsWith(".pdf") ||
+          !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))
+        )
+          throw new GrantError(
+            "Wygeneruj ponownie pakiet w formacie PDF przed wysłaniem.",
+            409,
+          );
+        await drive.put(d.folder_id, doc.fileName, bytes, "application/pdf");
       }
       await drive.put(
         d.folder_id,

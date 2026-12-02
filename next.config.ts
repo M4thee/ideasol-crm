@@ -1,7 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  outputFileTracingIncludes: { "/api/grants/**": ["./assets/grants/pme2/*.docx", "./assets/grants/pme2/*.pdf"] },
+  outputFileTracingIncludes: {
+    "/api/grants/**": [
+      "./assets/grants/pme2/*.pdf",
+      "./assets/grants/pme2/*.json",
+      "./assets/grants/pme2/*.png",
+      "./assets/grants/pme2/*.ttf",
+    ],
+  },
   allowedDevOrigins: ["127.0.0.1", "192.168.50.17"],
   images: {
     remotePatterns: [

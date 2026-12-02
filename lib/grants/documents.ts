@@ -1,19 +1,23 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
-import { storageSerials, validateGrantData, type GrantData } from "./pme2";
+import { fillGrantPdf } from "./pdf";
+import {
+  storageSerials,
+  validateGrantData,
+  normalizeGrantData,
+  type GrantData,
+} from "./pme2";
 
 export const GRANT_DOCUMENTS = [
-  { id: "dnsh", name: "Oświadczenie DNSH", fileName: "01-DNSH.docx" },
+  { id: "dnsh", name: "Oświadczenie DNSH", fileName: "01-DNSH.pdf" },
   {
     id: "protokol",
     name: "Protokół odbioru",
-    fileName: "02-Protokol-odbioru.docx",
+    fileName: "02-Protokol-odbioru.pdf",
   },
   {
     id: "pelnomocnictwo",
     name: "Pełnomocnictwo",
-    fileName: "03-Pelnomocnictwo.docx",
+    fileName: "03-Pelnomocnictwo.pdf",
   },
 ] as const;
 export type GrantDocument = {
@@ -40,7 +44,8 @@ function yesNo(value: string) {
   return value === "yes" ? "TAK" : value === "no" ? "NIE" : "";
 }
 
-export function grantDocumentValues(d: GrantData) {
+export function grantDocumentValues(input: GrantData) {
+  const d = normalizeGrantData(input);
   const v: Record<string, string> = { ...d };
   const set = d.storageType === "set",
     storage = d.storageType === "storage",
@@ -173,19 +178,14 @@ export function fillGrantTemplate(template: Uint8Array, data: GrantData) {
 export async function generateGrantDocuments(
   data: GrantData,
 ): Promise<GrantDocument[]> {
+  data = normalizeGrantData(data);
   if (Object.keys(validateGrantData(data)).length)
     throw new Error("Uzupełnij poprawnie dane przed generowaniem dokumentów.");
   return Promise.all(
     GRANT_DOCUMENTS.map(async (d) => ({
       ...d,
-      bytes: fillGrantTemplate(
-        await readFile(
-          path.join(process.cwd(), "assets/grants/pme2", `${d.id}.docx`),
-        ),
-        data,
-      ),
-      mimeType:
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytes: await fillGrantPdf(d.id, grantDocumentValues(data), data),
+      mimeType: "application/pdf",
     })),
   );
 }
