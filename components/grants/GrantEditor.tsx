@@ -795,7 +795,7 @@ export default function GrantEditor({
                         </span>
                         <span className="mt-1 block text-sm">
                           {count
-                            ? `Do sprawdzenia: ${count} pól →`
+                            ? `Pola do sprawdzenia: ${count} →`
                             : "✓ Dane kompletne · sprawdź"}
                         </span>
                       </button>
