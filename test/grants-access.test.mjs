@@ -226,6 +226,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
     const routes = [
       ["../app/api/grants/attorneys/route.ts", "GET"],
       ["../app/api/grants/[id]/attachments/route.ts", "POST"],
+      ["../app/api/grants/[id]/invoice-amounts/route.ts", "POST"],
       ["../app/api/grants/[id]/attachments/[kind]/route.ts", "GET"],
       ["../app/api/grants/route.ts", "POST"],
       ["../app/api/grants/clients/route.ts", "GET"],

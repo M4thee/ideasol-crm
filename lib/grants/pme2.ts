@@ -274,6 +274,15 @@ export const PME2_SECTIONS: {
     id: "storage",
     title: "Magazyn energii",
     fields: [
+      {
+        key: "storageCostMode",
+        label: "Źródło kwoty",
+        hidden: true,
+        options: [
+          ["contract", "Z umowy"],
+          ["manual", "Ręcznie zatwierdzona"],
+        ],
+      },
       ...[
         ["storageCost", "Koszt kwalifikowany brutto (zł)"],
         ["storageCapacity", "Pojemność nominalna (kWh)"],
@@ -581,6 +590,12 @@ export function validateGrantData(data: GrantData, complete = true) {
       errors[f.key] = "Podaj liczbę większą od zera.";
     if (f.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
       errors[f.key] = "Podaj poprawny adres e-mail.";
+    if (
+      ["storageCost", "heatCost"].includes(f.key) &&
+      !/^\d+(?:[.,]\d{1,2})?$/.test(value)
+    )
+      errors[f.key] =
+        "Podaj kwotę brutto z dokładnością do dwóch miejsc po przecinku.";
     if (
       f.type === "date" &&
       (!/^\d{4}-\d{2}-\d{2}$/.test(value) ||

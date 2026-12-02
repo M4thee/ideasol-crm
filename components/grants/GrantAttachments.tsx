@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
   ATTACHMENT_BUCKET,
@@ -24,6 +24,7 @@ type Props = {
   locked: boolean;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
   onChange: (c: GrantCase) => void;
+  onPendingChange?: (pending: boolean) => void;
 };
 export default function GrantAttachments({
   c,
@@ -31,6 +32,7 @@ export default function GrantAttachments({
   locked,
   run,
   onChange,
+  onPendingChange,
 }: Props) {
   const [files, setFiles] = useState<Partial<Record<AttachmentKind, File[]>>>(
     {},
@@ -39,6 +41,10 @@ export default function GrantAttachments({
     {},
   );
   const [progress, setProgress] = useState("");
+  const pending = Object.values(files).some((list) => !!list?.length);
+  useEffect(() => {
+    onPendingChange?.(pending);
+  }, [pending, onPendingChange]);
   function select(kind: AttachmentKind, selected: File[]) {
     const next = [...(files[kind] || []), ...selected];
     const invalid =
@@ -130,31 +136,43 @@ export default function GrantAttachments({
     <section className={panel} aria-labelledby="grant-attachments-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 id="grant-attachments-title" className="text-xl font-bold">
-          Pozostałe dokumenty
+          Faktury i załączniki
         </h3>
         <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
           Gotowe: {documents.length} / 6
         </span>
       </div>
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-        Dodaj pliki w odpowiednich sekcjach. Ustawiona kolejność będzie
-        kolejnością stron w PDF. Gotowe dokumenty trafią do folderu klienta po
-        kliknięciu „Przygotuj folder i dokumenty”.
+        Możesz dodać dokumenty przed uzupełnieniem danych. Ustawiona kolejność
+        będzie kolejnością stron w PDF. Gotowe dokumenty trafią do folderu
+        klienta po kliknięciu „Przygotuj folder i dokumenty”.
       </p>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
         PDF, JPG, PNG lub WebP · do 30 plików w sekcji · 20 MB na plik · 80 MB
         łącznie
       </p>
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
+      <div className="mt-5 space-y-3">
         {ATTACHMENT_SECTIONS.map((s) => {
           const doc = documents.find((d) => d.kind === s.id),
             selected = files[s.id] || [];
           return (
-            <article
+            <details
+              open={s.id === "invoices" ? true : undefined}
               key={s.id}
               className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900"
             >
-              <h4 className="font-bold">{s.title}</h4>
+              <summary className="cursor-pointer text-base font-semibold marker:text-emerald-700">
+                {s.title}
+                <span
+                  className={`ml-3 text-xs font-medium ${doc ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500"}`}
+                >
+                  {doc
+                    ? "✓ Gotowe"
+                    : selected.length
+                      ? `${selected.length} do zapisania`
+                      : "Dodaj dokument"}
+                </span>
+              </summary>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                 {s.description}
               </p>
@@ -321,7 +339,7 @@ export default function GrantAttachments({
                   )}
                 </>
               )}
-            </article>
+            </details>
           );
         })}
       </div>

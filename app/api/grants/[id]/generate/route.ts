@@ -35,7 +35,7 @@ export async function POST(
     if (Object.keys(fields).length)
       throw new GrantError("Uzupełnij zaznaczone pola.", 422, fields);
     await assertCurrentAttorney(data);
-    if (c.source_sale_id) {
+    if (c.source_sale_id && data.storageCostMode !== "manual") {
       const source = await grantSource(actor, c.client_id, c.source_sale_id);
       const cost = grantContractCost(
         data.storageType,

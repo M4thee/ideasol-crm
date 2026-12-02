@@ -83,6 +83,7 @@ export function applyGrantContractCost(
   data: GrantData,
   costs?: GrantContractCosts | null,
 ): GrantData {
+  if (data.storageCostMode === "manual") return data;
   const cost = grantContractCost(data.storageType, costs);
   return cost === null ? data : { ...data, storageCost: cost };
 }

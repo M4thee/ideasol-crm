@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type GrantProgress } from "@/lib/grants/progress";
 import GrantProgressPanel from "./GrantProgressPanel";
 import GrantEditor from "./GrantEditor";
-import GrantConnection from "./GrantConnection";
 import {
   grantApi,
   GrantApiError,
@@ -279,7 +278,6 @@ export default function ClientGrants({
               )}
             </section>
           )}
-          {listing.canCheckConnection && <GrantConnection />}
         </>
       )}
     </div>

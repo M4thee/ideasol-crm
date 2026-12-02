@@ -894,7 +894,14 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
         return new Response(null, { status: 204 });
       }
       if (url.pathname.endsWith("/items/test/permissions"))
-        return Response.json({value: [{id: "old-permission", link: {scope: "anonymous", type: "view", webUrl: link.Url}}]});
+        return Response.json({
+          value: [
+            {
+              id: "old-permission",
+              link: { scope: "anonymous", type: "view", webUrl: link.Url },
+            },
+          ],
+        });
       if (url.pathname.endsWith("/permissions"))
         return Response.json({
           value: publicRoot ? [{ link: { scope: "anonymous" } }] : [],
@@ -970,7 +977,11 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     });
     replacing = true;
     const previousLinkId = link.ShareId;
-    const replacement = await drive.changeProtectedPassword("test", previousLinkId, "Ab1234xy");
+    const replacement = await drive.changeProtectedPassword(
+      "test",
+      previousLinkId,
+      "Ab1234xy",
+    );
     assert.notEqual(replacement.linkId, previousLinkId);
     assert(retired);
     extra = true;
@@ -1000,5 +1011,171 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     globalThis.fetch = originalFetch;
     if (originalRoot === undefined) delete process.env.GRANTS_ONEDRIVE_ROOT_URL;
     else process.env.GRANTS_ONEDRIVE_ROOT_URL = originalRoot;
+  }
+});
+
+test("ręczna korekta kosztu przetrwa zapis, ponowne pobranie umowy i zmianę zakresu", () => {
+  const data = normalizeGrantData({
+    ...fixture,
+    storageCost: "19345,67",
+    storageCostMode: "manual",
+  });
+  const costs = {
+    installationCount: 1,
+    storageGross: "20000",
+    inverterGross: "5000",
+  };
+  assert.equal(applyGrantContractCost(data, costs).storageCost, "19345,67");
+  assert.equal(
+    applyGrantContractCost(
+      normalizeGrantData(JSON.parse(JSON.stringify(data))),
+      { ...costs, storageGross: "" },
+    ).storageCost,
+    "19345,67",
+  );
+  assert.equal(
+    applyGrantContractCost({ ...data, storageType: "set" }, costs).storageCost,
+    "19345,67",
+  );
+  assert.equal(
+    applyGrantContractCost(
+      { ...data, storageCostMode: "contract", storageType: "set" },
+      costs,
+    ).storageCost,
+    "25000",
+  );
+  assert(
+    hasGrantDataChanges(fixture, { ...fixture, storageCostMode: "manual" }),
+  );
+  for (const storageCost of ["-1", "0", "NaN", "123.456"])
+    assert(validateGrantData({ ...data, storageCost }).storageCost);
+  assert(!validateGrantData(data).storageCost);
+  assert(
+    validateGrantData({ ...data, storageCostMode: "other" }).storageCostMode,
+  );
+});
+test("kreator kieruje do właściwego kroku i ignoruje pola nieaktywnego zakresu", async () => {
+  const { grantStepForField, grantStepErrors } = await import(
+    "../lib/grants/wizard.ts"
+  );
+  assert.equal(grantStepForField("storageCost"), 3);
+  assert.equal(grantStepForField("connectionDate"), 2);
+  assert.equal(grantStepForField("attorneyId"), 4);
+  assert.deepEqual(grantStepErrors(normalizeGrantData({}), 0), {});
+  const errors = grantStepErrors(
+    { ...fixture, storageType: "storage", inverterModel: "", storageCost: "" },
+    3,
+  );
+  assert(errors.storageCost);
+  assert(!errors.inverterModel);
+  assert(!errors.firstName);
+});
+test("OCR nie proponuje zaliczek, walut obcych ani niejednoznacznych kwot", async () => {
+  const { invoiceAmounts, invoiceEligibleCost } = await import(
+    "../lib/grants/invoice-amounts.ts"
+  );
+  const raw = {
+    documentType: "final",
+    currency: "PLN",
+    unambiguous: true,
+    storageGross: "20 000,55",
+    inverterGross: "5000.16",
+    invoiceNumber: "F/1",
+    evidence: "str. 1",
+    notes: "",
+  };
+  const result = invoiceAmounts(raw, "doc-1");
+  assert.equal(invoiceEligibleCost(result, "set"), "25000.71");
+  assert.equal(invoiceEligibleCost(result, "storage"), "20000.55");
+  for (const change of [
+    { documentType: "advance" },
+    { currency: "EUR" },
+    { unambiguous: false },
+    { unambiguous: "true" },
+  ])
+    assert.equal(
+      invoiceEligibleCost(invoiceAmounts({ ...raw, ...change }, "doc"), "set"),
+      "",
+    );
+  for (const storageGross of [
+    "-100",
+    "0",
+    "2.345",
+    "1e8",
+    null,
+    20000,
+    "99999999999",
+  ])
+    assert.equal(
+      invoiceAmounts({ ...raw, storageGross }, "doc").storageGross,
+      "",
+    );
+  assert.equal(
+    invoiceEligibleCost(
+      invoiceAmounts({ ...raw, inverterGross: null }, "doc"),
+      "set",
+    ),
+    "",
+  );
+  assert.equal(
+    invoiceEligibleCost(
+      invoiceAmounts({ ...raw, inverterGross: null }, "doc"),
+      "storage",
+    ),
+    "20000.55",
+  );
+});
+
+test("OCR sends only the saved PDF, disables response storage and fails closed on incomplete output", async () => {
+  const { readInvoiceAmounts } = await import("../lib/grants/invoice-ocr.ts");
+  const oldFetch = globalThis.fetch;
+  const oldKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "local-test-key";
+  let mode = "completed";
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.openai.com/v1/responses");
+    const request = JSON.parse(init.body);
+    assert.equal(request.store, false);
+    assert.equal(request.text.format.strict, true);
+    assert.equal(request.input[0].content[1].type, "input_file");
+    assert.equal(
+      request.input[0].content[1].file_data,
+      "data:application/pdf;base64,cGRmLXRlc3Q=",
+    );
+    return Response.json({
+      id: "local-test",
+      object: "response",
+      status: mode,
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [
+            {
+              type: "output_text",
+              text: JSON.stringify({
+                storageGross: "1000",
+                inverterGross: null,
+              }),
+            },
+          ],
+        },
+      ],
+    });
+  };
+  try {
+    assert.deepEqual(await readInvoiceAmounts(Buffer.from("pdf-test")), {
+      storageGross: "1000",
+      inverterGross: null,
+    });
+    mode = "incomplete";
+    await assert.rejects(
+      () => readInvoiceAmounts(Buffer.from("pdf-test")),
+      (e) => e.status === 503,
+    );
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldKey;
   }
 });
