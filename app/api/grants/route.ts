@@ -1,0 +1,102 @@
+import { randomUUID } from "node:crypto";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import {
+  grantActor,
+  grantErrorResponse,
+  grantJson,
+  GrantError,
+  uuid,
+} from "@/lib/grants/auth";
+import { normalizeGrantData } from "@/lib/grants/pme2";
+import { grantSource } from "@/lib/grants/source";
+export const runtime = "nodejs";
+export async function GET(request: Request) {
+  try {
+    const actor = await grantActor(request);
+    const { data, error } = await actor.db
+      .from("grant_cases")
+      .select(
+        "id,client_id,program,status,version,generated_version,updated_at,data",
+      )
+      .order("updated_at", { ascending: false })
+      .limit(150);
+    if (error)
+      throw new GrantError("Nie udało się pobrać spraw dotacyjnych.", 503);
+    return Response.json(
+      {
+        cases: (data || []).map((c) => ({
+          ...c,
+          data: undefined,
+          clientName:
+            `${c.data.firstName || ""} ${c.data.lastName || ""}`.trim(),
+        })),
+        isAdmin: actor.isAdmin,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return grantErrorResponse(e);
+  }
+}
+export async function POST(request: Request) {
+  try {
+    const actor = await grantActor(request),
+      body = await grantJson(request);
+    if (
+      body.program !== "pme2" ||
+      typeof body.clientId !== "string" ||
+      !uuid(body.clientId)
+    )
+      throw new GrantError("Wybierz program i klienta.");
+    const c = await actor.db
+      .from("clients")
+      .select("id")
+      .eq("id", body.clientId)
+      .maybeSingle();
+    if (c.error || !c.data)
+      throw new GrantError("Nie masz dostępu do tego klienta.", 403);
+    const source = await grantSource(
+      actor,
+      body.clientId,
+      typeof body.saleId === "string" ? body.saleId : null,
+    );
+    const data = normalizeGrantData(source.data);
+    const result = await supabaseAdmin
+      .from("grant_cases")
+      .insert({
+        id: randomUUID(),
+        client_id: body.clientId,
+        source_sale_id: source.source.saleId || null,
+        source_meta: { ...source.source, warnings: source.warnings },
+        program: body.program,
+        data,
+        created_by: actor.id,
+        updated_by: actor.id,
+      })
+      .select("*")
+      .single();
+    if (result.error?.code === "23505") {
+      const existing = await actor.db
+        .from("grant_cases")
+        .select("id")
+        .eq("client_id", body.clientId)
+        .eq("program", body.program)
+        .maybeSingle();
+      return Response.json(
+        {
+          error: "Dla tego klienta istnieje już sprawa PME2.",
+          existingId: existing.data?.id,
+        },
+        { status: 409 },
+      );
+    }
+    if (result.error)
+      throw new GrantError("Nie udało się zapisać sprawy.", 503);
+    return Response.json(
+      { case: result.data },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return grantErrorResponse(e);
+  }
+}

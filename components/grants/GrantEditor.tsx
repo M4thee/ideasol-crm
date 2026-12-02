@@ -1,0 +1,488 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import {
+  PME2_SECTIONS,
+  validateGrantData,
+  grantFolderName,
+  type GrantData,
+} from "@/lib/grants/pme2";
+import {
+  grantApi,
+  grantFetch,
+  GrantApiError,
+  statusLabel,
+  panel,
+  button,
+  secondary,
+  type GrantCase,
+  type Delivery,
+} from "./api";
+export default function GrantEditor({
+  initial,
+  delivery: initialDelivery,
+  onBack,
+  onChange,
+}: {
+  initial: GrantCase;
+  delivery: Delivery | null;
+  onBack: () => void;
+  onChange: (c: GrantCase) => void;
+}) {
+  const [saved, setSaved] = useState(initial),
+    [data, setData] = useState<GrantData>(initial.data),
+    [delivery, setDelivery] = useState(initialDelivery);
+  const [busy, setBusy] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [fields, setFields] = useState<Record<string, string>>({}),
+    [confirmed, setConfirmed] = useState(false);
+  const operation = useRef(false),
+    formRef = useRef<HTMLFormElement>(null);
+  const dirty = JSON.stringify(saved.data) !== JSON.stringify(data),
+    locked = !["draft", "ready"].includes(saved.status);
+  const ready =
+    saved.generated_version === saved.version &&
+    saved.documents.length === 3 &&
+    !dirty;
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+  function accept(c: GrantCase) {
+    setSaved(c);
+    setData(c.data);
+    onChange(c);
+  }
+  function errors(e: unknown) {
+    setError(
+      e instanceof Error ? e.message : "Nie udało się wykonać operacji.",
+    );
+    if (e instanceof GrantApiError) {
+      setFields(e.fields || {});
+      const key = Object.keys(e.fields || {})[0];
+      if (key)
+        requestAnimationFrame(() =>
+          document.getElementById(`grant-${key}`)?.focus(),
+        );
+    }
+  }
+  async function run(label: string, action: () => Promise<void>) {
+    if (operation.current) return;
+    operation.current = true;
+    setBusy(label);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (e) {
+      errors(e);
+    } finally {
+      operation.current = false;
+      setBusy("");
+    }
+  }
+  async function save() {
+    const result = await grantApi<{ case: GrantCase }>(`/${saved.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ version: saved.version, data }),
+    });
+    accept(result.case);
+    setFields({});
+    return result.case;
+  }
+  async function generate() {
+    const invalid = validateGrantData(data);
+    if (Object.keys(invalid).length)
+      throw new GrantApiError(
+        "Uzupełnij zaznaczone pola przed generowaniem.",
+        invalid,
+      );
+    const current = dirty ? await save() : saved;
+    const r = await grantApi<{ case: GrantCase }>(`/${saved.id}/generate`, {
+      method: "POST",
+      body: JSON.stringify({ version: current.version }),
+    });
+    accept(r.case);
+    setNotice("Pakiet jest gotowy. Pobierz i sprawdź dokumenty przed wysyłką.");
+  }
+  async function refresh() {
+    const r = await grantApi<{ case: GrantCase; delivery: Delivery | null }>(
+      `/${saved.id}`,
+    );
+    accept(r.case);
+    setDelivery(r.delivery);
+  }
+  async function download(id: string, fileName: string) {
+    const r = await grantFetch(`/${saved.id}/documents/${id}`);
+    if (!r.ok) {
+      const e = await r.json();
+      throw new Error(e.error);
+    }
+    const url = URL.createObjectURL(await r.blob()),
+      a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const visible = PME2_SECTIONS.map((s) => ({
+    ...s,
+    fields: s.fields.filter((f) => !f.when || f.when(data)),
+  })).filter((s) => s.fields.length);
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          className={secondary}
+          disabled={!!busy}
+          onClick={() => {
+            if (
+              !dirty ||
+              window.confirm("Masz niezapisane zmiany. Opuścić formularz?")
+            )
+              onBack();
+          }}
+        >
+          ← Wszystkie sprawy
+        </button>
+        <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-900">
+          PME2 · {statusLabel[saved.status]}
+        </span>
+      </div>
+      <div className={panel}>
+        <h2 className="text-2xl font-bold">
+          {data.firstName} {data.lastName || "Nowa sprawa"}
+        </h2>
+        <p className="mt-2 text-slate-500">
+          Wypełnij dane z dokumentów klienta i instalacji. Pola oznaczone * są
+          wymagane do wygenerowania pakietu.
+        </p>
+        <Link
+          className="mt-3 inline-block font-semibold text-emerald-700"
+          href={`/clients/${saved.client_id}`}
+        >
+          Otwórz kartę klienta ↗
+        </Link>
+        {saved.source_sale_id && (
+          <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+            <p>
+              Pobrano {saved.source_meta?.copiedFields?.length || 0} pól z CRM
+              dla sprzedaży{" "}
+              <Link
+                className="underline"
+                href={`/sales/${saved.source_sale_id}`}
+              >
+                {saved.source_meta?.saleNumber || "Otwórz sprzedaż"} ↗
+              </Link>
+              . Sprawdź dane przed wygenerowaniem dokumentów.
+            </p>
+            {saved.source_meta?.warnings?.map((w) => (
+              <p className="mt-2" key={w}>
+                {w}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+      <div role="alert" aria-live="assertive">
+        {error && (
+          <p className="rounded-2xl border border-red-300 bg-red-50 p-4 text-red-800 dark:bg-red-950 dark:text-red-200">
+            {error}
+          </p>
+        )}
+      </div>
+      {notice && (
+        <p
+          role="status"
+          className="rounded-2xl bg-emerald-100 p-4 text-emerald-900"
+        >
+          {notice}
+        </p>
+      )}
+      <div className="grid items-start gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
+        <nav
+          aria-label="Sekcje formularza"
+          className={`${panel} lg:sticky lg:top-24`}
+        >
+          <ol className="flex flex-wrap gap-2 lg:block lg:space-y-3">
+            {visible.map((s, i) => (
+              <li key={s.id}>
+                <a
+                  href={`#section-${s.id}`}
+                  className="text-sm hover:text-emerald-700"
+                >
+                  {String(i + 1).padStart(2, "0")} · {s.title}
+                  {s.fields.some((f) => fields[f.key]) ? (
+                    <span className="ml-2 text-red-600">!</span>
+                  ) : null}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+        <form
+          ref={formRef}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run("Zapisuję…", async () => {
+              await save();
+              setNotice("Zapisano roboczą wersję sprawy.");
+            });
+          }}
+          noValidate
+          className="min-w-0 space-y-5"
+        >
+          {visible.map((s, i) => (
+            <section
+              id={`section-${s.id}`}
+              key={s.id}
+              className={`${panel} scroll-mt-24`}
+            >
+              <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
+                Sekcja {i + 1}
+              </p>
+              <h3 className="mb-5 mt-1 text-xl font-bold">{s.title}</h3>
+              {s.description && (
+                <p className="mb-5 text-sm text-slate-500">{s.description}</p>
+              )}
+              <div className="grid gap-5 md:grid-cols-2">
+                {s.fields.map((f) => {
+                  const props = {
+                    id: `grant-${f.key}`,
+                    name: f.key,
+                    value: data[f.key] || "",
+                    disabled: locked || !!busy,
+                    "aria-invalid": !!fields[f.key],
+                    "aria-describedby": fields[f.key]
+                      ? `error-${f.key}`
+                      : f.hint
+                        ? `hint-${f.key}`
+                        : undefined,
+                    onChange: (
+                      e: React.ChangeEvent<
+                        | HTMLInputElement
+                        | HTMLSelectElement
+                        | HTMLTextAreaElement
+                      >,
+                    ) => {
+                      setData((d) => ({ ...d, [f.key]: e.target.value }));
+                      setFields((prev) => ({ ...prev, [f.key]: "" }));
+                      setConfirmed(false);
+                    },
+                    className: `mt-2 min-h-12 w-full rounded-xl border bg-slate-50 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-emerald-600 dark:bg-slate-950 ${fields[f.key] ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"}`,
+                  };
+                  return (
+                    <div
+                      key={f.key}
+                      className={f.type === "textarea" ? "md:col-span-2" : ""}
+                    >
+                      <label
+                        htmlFor={props.id}
+                        className="text-sm font-semibold"
+                      >
+                        {f.label}
+                        {f.required ? " *" : ""}
+                        {saved.source_meta?.copiedFields?.includes(f.key) ? (
+                          <span className="ml-2 text-xs font-normal text-emerald-700">
+                            z CRM
+                          </span>
+                        ) : null}
+                      </label>
+                      {f.type === "select" ? (
+                        <select {...props}>
+                          <option value="">Wybierz…</option>
+                          {f.options?.map(([v, l]) => (
+                            <option key={v} value={v}>
+                              {l}
+                            </option>
+                          ))}
+                        </select>
+                      ) : f.type === "textarea" ? (
+                        <textarea
+                          {...props}
+                          rows={5}
+                          maxLength={f.max || 4000}
+                        />
+                      ) : (
+                        <input
+                          {...props}
+                          type={f.type === "number" ? "text" : f.type || "text"}
+                          inputMode={
+                            f.type === "number" ? "decimal" : undefined
+                          }
+                          maxLength={f.max || 200}
+                          autoComplete="off"
+                        />
+                      )}
+                      {f.hint && (
+                        <p
+                          id={`hint-${f.key}`}
+                          className="mt-1 text-xs text-slate-500"
+                        >
+                          {f.hint}
+                        </p>
+                      )}
+                      {fields[f.key] && (
+                        <p
+                          id={`error-${f.key}`}
+                          className="mt-1 text-sm font-medium text-red-600 dark:text-red-300"
+                        >
+                          {fields[f.key]}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+          {!locked && (
+            <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-lg">
+              <button
+                type="submit"
+                disabled={!!busy || !dirty}
+                className={secondary}
+              >
+                Zapisz roboczo
+              </button>
+              <button
+                type="button"
+                className={button}
+                disabled={!!busy}
+                onClick={() => void run("Generuję dokumenty…", generate)}
+              >
+                Generuj dokumenty
+              </button>
+              <span role="status" className="text-sm text-slate-500">
+                {busy || (dirty ? "Niezapisane zmiany" : "Zapisano")}
+              </span>
+            </div>
+          )}
+        </form>
+      </div>
+      <section className={panel}>
+        <h3 className="text-xl font-bold">Dokumenty i wysyłka</h3>
+        <p className="mt-2 text-slate-500">
+          DNSH, protokół odbioru i pełnomocnictwo. Po wysłaniu klient otrzyma
+          pliki PDF oraz instrukcję podpisania.
+        </p>
+        <div className="my-5 flex flex-wrap gap-3">
+          {saved.documents.map((d) => (
+            <button
+              key={d.id}
+              className={secondary}
+              disabled={!!busy || !ready}
+              onClick={() =>
+                void run("Pobieram…", () => download(d.id, d.fileName))
+              }
+            >
+              ↓ {d.name}
+            </button>
+          ))}
+        </div>
+        {dirty && (
+          <p className="mb-4 text-amber-700 dark:text-amber-300">
+            Dane zostały zmienione. Zapisz je i wygeneruj dokumenty ponownie.
+          </p>
+        )}
+        <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-3">
+          <div>
+            <p className="text-xs uppercase text-slate-500">Folder klienta</p>
+            <p className="mt-1 break-words font-semibold">
+              {delivery?.folder_name || grantFolderName(data) || "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs uppercase text-slate-500">
+              Link i instrukcja — e-mail
+            </p>
+            <p className="mt-1 break-all">{saved.data.email || "—"}</p>
+          </div>
+          <div>
+            <p className="text-xs uppercase text-slate-500">
+              Hasło do OneDrive — SMS
+            </p>
+            <p className="mt-1">{saved.data.phone || "—"}</p>
+          </div>
+        </div>
+        {delivery && (
+          <div className="my-4 space-y-2 text-sm">
+            <p>
+              E-mail:{" "}
+              {delivery.email_state === "sent"
+                ? "wysłano"
+                : delivery.email_state === "new"
+                  ? "oczekuje"
+                  : "wymaga sprawdzenia"}{" "}
+              · SMS:{" "}
+              {delivery.sms_state === "sent"
+                ? "wysłano"
+                : delivery.sms_state === "new"
+                  ? "oczekuje"
+                  : "wymaga sprawdzenia"}
+            </p>
+            {delivery.last_error && (
+              <p className="text-amber-700 dark:text-amber-300">
+                {delivery.last_error}
+              </p>
+            )}
+          </div>
+        )}
+        {saved.status !== "sent" && (
+          <>
+            <label className="my-5 flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                disabled={!ready || !!busy}
+                onChange={(e) => setConfirmed(e.target.checked)}
+                className="mt-1 h-5 w-5 accent-emerald-700"
+              />
+              <span>
+                Sprawdziłem dokumenty, adres e-mail i numer telefonu klienta.
+              </span>
+            </label>
+            <button
+              className={button}
+              disabled={!ready || !confirmed || !!busy}
+              onClick={() =>
+                void run("Przygotowuję folder i wysyłam…", async () => {
+                  try {
+                    await grantApi(`/${saved.id}/send`, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        version: saved.version,
+                        confirmed: true,
+                      }),
+                    });
+                    setNotice(
+                      "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
+                    );
+                  } finally {
+                    await refresh();
+                  }
+                })
+              }
+            >
+              {busy || "Wyślij do klienta"}
+            </button>
+          </>
+        )}
+        {locked && (
+          <button
+            className={`${secondary} ml-3`}
+            disabled={!!busy}
+            onClick={() => void run("Odświeżam…", refresh)}
+          >
+            Odśwież status
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}

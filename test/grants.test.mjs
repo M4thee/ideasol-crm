@@ -1,0 +1,447 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+import { unzipSync, strFromU8 } from "fflate";
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/"))
+      return next(
+        new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href,
+        context,
+      );
+    if (
+      specifier.startsWith(".") &&
+      context.parentURL?.endsWith(".ts") &&
+      !/\.[a-z]+$/i.test(specifier)
+    )
+      return next(specifier + ".ts", context);
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url.endsWith(".ts") && !url.includes("/node_modules/"))
+      return {
+        format: "module",
+        source: ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+          },
+        }).outputText,
+        shortCircuit: true,
+      };
+    return next(url, context);
+  },
+});
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
+process.env.GRANTS_SECRET_KEY = "12".repeat(32);
+const { normalizeGrantData, validateGrantData, grantFolderName } = await import(
+  "../lib/grants/pme2.ts"
+);
+const { prefillGrant, mergeMissingGrantData } = await import(
+  "../lib/grants/prefill.ts"
+);
+const { generateGrantDocuments, fillGrantTemplate, grantDocumentValues } =
+  await import("../lib/grants/documents.ts");
+const { deliverGrantOnce } = await import("../lib/grants/delivery.ts");
+const { encryptGrantSecret, decryptGrantSecret, grantPassword } = await import(
+  "../lib/grants/secret.ts"
+);
+const { verifyProtectedLink } = await import("../lib/grants/onedrive.ts");
+const fixture = normalizeGrantData({
+  firstName: "Jan",
+  lastName: "Żółkiewski",
+  identityType: "pesel",
+  identityNumber: "44051401458",
+  email: "jan@example.invalid",
+  phone: "500100200",
+  bankAccount: "61109010140000071219812874",
+  province: "świętokrzyskie",
+  county: "kielecki",
+  commune: "Morawica",
+  city: "Bilcza",
+  noStreet: "no",
+  street: "Długa",
+  noBuilding: "no",
+  buildingNumber: "12",
+  noApartment: "yes",
+  postalCode: "26-026",
+  postOffice: "Morawica",
+  osdName: "PGE Dystrybucja",
+  ppe: "590543500000000005",
+  osdDocumentDate: "2026-11-18",
+  connectionDate: "2026-11-17",
+  storageType: "set",
+  heatIncluded: "no",
+  selfInstallation: "no",
+  contractorName: "Wykonawca Testowy Sp. z o.o.",
+  contractorAddress: "Przykładowa 1, 25-015 Kielce",
+  contractorNip: "1234567890",
+  storageCost: "24000",
+  storageCapacity: "20.48",
+  storagePower: "10",
+  moduleCount: "4",
+  storageInstallDate: "2026-11-16",
+  storageCountry: "Chiny",
+  storageManufacturer: "Producent Testowy",
+  storageModel: "ME-5.12",
+  storageSerials: "TEST-SN-001\nTEST-SN-002\nTEST-SN-003\nTEST-SN-004",
+  islandMode: "yes",
+  inverterCountry: "Chiny",
+  inverterManufacturer: "Producent Testowy",
+  inverterModel: "HYB-10K",
+  inverterSerial: "TEST-INV-001",
+  oldInverterSerial: "TEST-OLD-001",
+  emsInverter: "yes",
+  emsController: "no",
+  emsExternal: "no",
+  cyberInformed: "yes",
+  etsiInformed: "yes",
+  attorneyName: "Anna Testowa",
+  attorneyPesel: "44051401458",
+  attorneyEmployer: "IdeaSol Sp. z o.o.",
+  signingCity: "Kielce",
+  signingDate: "2026-12-02",
+});
+test("kompletny pakiet, draft i błędne dane", () => {
+  assert.deepEqual(validateGrantData(fixture), {});
+  assert.deepEqual(validateGrantData(normalizeGrantData({}), false), {});
+  assert.ok(
+    validateGrantData({ ...fixture, identityNumber: "12345678901" })
+      .identityNumber,
+  );
+  assert.ok(
+    validateGrantData({ ...fixture, bankAccount: "0".repeat(26) }).bankAccount,
+  );
+  assert.ok(
+    validateGrantData({ ...fixture, osdDocumentDate: "2026-02-31" })
+      .osdDocumentDate,
+  );
+  assert.ok(
+    validateGrantData({ ...fixture, storageSerials: "A\nA\nC\nD" })
+      .storageSerials,
+  );
+  assert.ok(validateGrantData({ ...fixture, moduleCount: "31" }).moduleCount);
+  assert.ok(
+    validateGrantData({ ...fixture, storageSerials: "A" }).storageSerials,
+  );
+  assert.equal(
+    validateGrantData({ ...fixture, storageSerials: "A" }, false)
+      .storageSerials,
+    undefined,
+  );
+});
+test("pobieranie danych sprzedaży ma pierwszeństwo, a adres montażu jest osobny", () => {
+  const { data } = prefillGrant(
+    {
+      full_name: "Stary Klient",
+      street: "Stara",
+      city: "Kielce",
+      phone: "111111111",
+      pesel: "stary",
+    },
+    {
+      customer_pesel: "kolumna",
+      customer_data: {
+        full_name: "Jan Nowak-Kowalski",
+        pesel: "44051401458",
+        phone: "500100200",
+        email: "test@example.invalid",
+        contract_street: "Domowa",
+        contract_building_number: "1",
+        contract_postal_code: "25-001",
+        contract_city: "Kielce",
+        installation_same_as_contract: false,
+        installation_street: "Montażowa",
+        installation_building_number: "22/3",
+        installation_postal_code: "26-026",
+        installation_city: "Bilcza",
+        ppe_number: "590543500000000005",
+        osd_operator: "pge",
+      },
+    },
+  );
+  assert.equal(data.firstName, "Jan");
+  assert.equal(data.lastName, "Nowak-Kowalski");
+  assert.equal(data.identityNumber, "44051401458");
+  assert.equal(data.street, "Montażowa");
+  assert.equal(data.buildingNumber, "22");
+  assert.equal(data.apartmentNumber, "3");
+  assert.equal(data.city, "Bilcza");
+  assert.match(data.clientAddress, /Domowa 1/);
+  assert.equal(data.ppe, "590543500000000005");
+  assert.equal(data.osdName, "PGE Dystrybucja");
+  assert.equal(data.bankAccount, "");
+});
+test("nie miesza brakujących części adresu montażu z adresem klienta", () => {
+  const { data } = prefillGrant(
+    {
+      full_name: "Jan Test",
+      street: "Dom",
+      building_number: "9",
+      city: "Kielce",
+    },
+    { installation_same_as_contract: false, installation_city: "Kraków" },
+  );
+  assert.equal(data.city, "Kraków");
+  assert.equal(data.street, "");
+  assert.equal(data.buildingNumber, "");
+  assert.equal(data.province, "");
+});
+test("adres identyczny i historyczny pełny adres", () => {
+  const base = {
+    full_name: "Jan Test",
+    street: "Dom",
+    building_number: "9",
+    postal_code: "25-015",
+    city: "Kielce",
+  };
+  assert.equal(
+    prefillGrant(base, { installation_same_as_contract: true }).data.street,
+    "Dom",
+  );
+  assert.equal(
+    prefillGrant(
+      {},
+      {
+        customer_data: { installation_address: "Złota 23/101, 25-015 Kielce" },
+      },
+    ).data.apartmentNumber,
+    "101",
+  );
+});
+test("adres poprawiony w umowie zastępuje starsze kolumny i nie miesza części", () => {
+  const client = {
+    street: "Stara",
+    building_number: "1",
+    city: "Kraków",
+    postal_code: "30-001",
+  };
+  const sale = {
+    installation_same_as_contract: true,
+    installation_street: "Stara",
+    customer_data: { contract_address: "Nowa 4, 25-015 Kielce" },
+  };
+  assert.equal(prefillGrant(client, sale).data.street, "Nowa");
+  assert.equal(prefillGrant(client, sale).data.city, "Kielce");
+  sale.customer_data.installation_address = "Montażowa 5, 26-026 Bilcza";
+  assert.equal(prefillGrant(client, sale).data.city, "Bilcza");
+  sale.customer_data.installation_address = "Działka 125, obręb Bilcza";
+  const result = prefillGrant(client, sale);
+  assert.equal(result.data.street, "");
+  assert.equal(result.data.city, "");
+  assert.match(result.warnings[0], /jednym polu/);
+});
+test("kwoty z umowy obsługują przecinki i spacje bez NaN", () => {
+  const sale = {
+    customer_data: {
+      contract_storage_gross_after_discount: "20 000,50",
+      contract_inverter_gross_after_discount: "5 000,10",
+    },
+    offer_snapshot: {
+      result: { energyStorage: "Magazyn", inverter: "Falownik" },
+    },
+  };
+  assert.equal(prefillGrant({}, sale).data.storageCost, "25000.6");
+  sale.customer_data.contract_storage_gross_after_discount = "do ustalenia";
+  assert.equal(prefillGrant({}, sale).data.storageCost, "");
+});
+test("nie przenosi danych drugiego klienta ani terminu planowanego do daty odbioru", () => {
+  const r = prefillGrant(
+    { full_name: "Jan Test" },
+    {
+      installation_date: "2026-12-24",
+      customer_data: {
+        second_client_name: "Anna Test",
+        second_client_pesel: "44051401458",
+      },
+    },
+  );
+  assert.equal(r.data.identityNumber, "");
+  assert.equal(r.data.storageInstallDate, "");
+  assert.equal(r.source.plannedInstallationDate, "2026-12-24");
+  assert.equal(r.warnings.length, 1);
+});
+test("kilka instalacji nie wykorzystuje sum zbiorczych", () => {
+  const r = prefillGrant(
+    {},
+    {
+      customer_data: { installation_count: 3, contract_storage_gross: 90000 },
+      offer_snapshot: {
+        result: {
+          energyStorage: "Magazyn",
+          storageCapacityKwh: 60,
+          inverter: "HYB",
+        },
+      },
+    },
+  );
+  assert.equal(r.data.storageCapacity, "");
+  assert.equal(r.data.storageCost, "");
+  assert.equal(r.warnings.length, 1);
+});
+test("brak deklaracji w źródle nie oznacza automatycznej zgody", () => {
+  const r = prefillGrant({ full_name: "Jan Nowak" });
+  for (const key of [
+    "cyberInformed",
+    "etsiInformed",
+    "selfInstallation",
+    "islandMode",
+    "emsExternal",
+  ])
+    assert.equal(r.data[key], "");
+});
+test("odświeżanie tylko pustych pól nie nadpisuje poprawki użytkownika", () => {
+  assert.deepEqual(
+    mergeMissingGrantData(
+      { city: "Bilcza", ppe: "" },
+      { city: "Kielce", ppe: "123" },
+    ),
+    { city: "Bilcza", ppe: "123" },
+  );
+});
+test("folder: nazwisko, inicjał i bez znaków ścieżki", () => {
+  assert.equal(grantFolderName(fixture), "Żółkiewski J");
+  assert.equal(
+    grantFolderName({ ...fixture, lastName: "Nowak/Kowalski" }),
+    "Nowak Kowalski J",
+  );
+});
+test("pakiet zachowuje wszystkie części wzorów poza uzupełnianymi polami", async () => {
+  const docs = await generateGrantDocuments(fixture);
+  mkdirSync("tmp/dotacje/sample", { recursive: true });
+  writeFileSync("tmp/dotacje/sample/data.json", JSON.stringify(fixture));
+  for (const doc of docs) {
+    writeFileSync(`tmp/dotacje/sample/${doc.id}.docx`, doc.bytes);
+    const src = unzipSync(
+        readFileSync(`assets/grants/pme2/${doc.id}-source.docx`),
+      ),
+      out = unzipSync(doc.bytes);
+    for (const part of Object.keys(src))
+      if (part !== "word/document.xml")
+        assert.deepEqual(out[part], src[part], `${doc.id}:${part}`);
+    const xml = strFromU8(out["word/document.xml"]);
+    assert.doesNotMatch(xml, /\{\{/);
+    assert.match(xml, /Żółkiewski/);
+    assert.match(xml, /Jan/);
+  }
+});
+test("pola nieaktywnego wariantu są puste, znaki XML bezpieczne, dodatkowe numery seryjne zachowane", () => {
+  const data = {
+    ...fixture,
+    storageType: "storage",
+    moduleCount: "12",
+    storageSerials: Array.from({ length: 12 }, (_, i) => "SN-" + (i + 1)).join(
+      "\n",
+    ),
+    storageModel: "A&B <test>",
+  };
+  const values = grantDocumentValues(data);
+  assert.equal(values.setCost, "");
+  assert.equal(values.inverterModel, "");
+  assert.equal(values.storageCost, "24000");
+  const xml = strFromU8(
+    unzipSync(
+      fillGrantTemplate(readFileSync("assets/grants/pme2/protokol.docx"), data),
+    )["word/document.xml"],
+  );
+  assert.match(xml, /SN-11/);
+  assert.match(xml, /SN-12/);
+  assert.match(xml, /A&amp;B &lt;test&gt;/);
+  assert.doesNotMatch(xml, /\{\{/);
+});
+test("ochrona linku musi być jednoznacznie potwierdzona", () => {
+  const good = {
+    RequiresPassword: true,
+    IsActive: true,
+    AllowsAnonymousAccess: true,
+    IsEditLink: false,
+    Url: "https://tenant-my.sharepoint.com/link",
+    ShareId: "id",
+  };
+  assert.equal(
+    verifyProtectedLink(good, "https://tenant-my.sharepoint.com").ShareId,
+    "id",
+  );
+  for (const patch of [
+    { RequiresPassword: false },
+    { RequiresPassword: undefined },
+    { IsEditLink: true },
+    { IsActive: false },
+    { Url: "https://evil.example/link" },
+  ])
+    assert.throws(() =>
+      verifyProtectedLink(
+        { ...good, ...patch },
+        "https://tenant-my.sharepoint.com",
+      ),
+    );
+});
+test("hasło i link szyfrowane, związane z konkretną sprawą", () => {
+  const secret = {
+      password: grantPassword(),
+      url: "https://tenant-my.sharepoint.com/link",
+    },
+    encrypted = encryptGrantSecret(secret, "case1");
+  assert.ok(!encrypted.includes(secret.password));
+  assert.deepEqual(decryptGrantSecret(encrypted, "case1"), secret);
+  assert.throws(() => decryptGrantSecret(encrypted, "case2"));
+  assert.notEqual(grantPassword(), grantPassword());
+});
+function transport(initial = { email: "new", sms: "new" }, failChannel = null) {
+  const state = { ...initial },
+    calls = [];
+  return {
+    state,
+    calls,
+    options: {
+      state,
+      claim: async (c) => {
+        if (state[c] !== "new") return false;
+        state[c] = "pending";
+        return true;
+      },
+      send: async (c) => {
+        calls.push(c);
+        if (c === failChannel) throw Error();
+        return "receipt";
+      },
+      sent: async (c) => {
+        state[c] = "sent";
+      },
+      uncertain: async (c) => {
+        state[c] = "uncertain";
+      },
+    },
+  };
+}
+test("powtórne kliknięcie nie wysyła ponownie maila ani SMS", async () => {
+  const t = transport();
+  await deliverGrantOnce(t.options);
+  await deliverGrantOnce(t.options);
+  assert.deepEqual(t.calls, ["email", "sms"]);
+});
+test("równoległe wysyłki mają tylko jednego zwycięzcę", async () => {
+  const t = transport();
+  await Promise.allSettled([
+    deliverGrantOnce(t.options),
+    deliverGrantOnce(t.options),
+  ]);
+  assert.deepEqual(t.calls, ["email", "sms"]);
+});
+test("brak potwierdzenia po wysłaniu blokuje ponowienie", async () => {
+  const t = transport(undefined, "sms");
+  await assert.rejects(deliverGrantOnce(t.options));
+  assert.equal(t.state.email, "sent");
+  assert.equal(t.state.sms, "uncertain");
+  await assert.rejects(deliverGrantOnce(t.options));
+  assert.deepEqual(t.calls, ["email", "sms"]);
+});
+test("wznowienie przed wysłaniem SMS nie duplikuje maila", async () => {
+  const t = transport({ email: "sent", sms: "new" });
+  await deliverGrantOnce(t.options);
+  assert.deepEqual(t.calls, ["sms"]);
+});

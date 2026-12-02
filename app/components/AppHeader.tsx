@@ -33,6 +33,7 @@ const navItems = [
   { href: "/tasks", label: "Zadania", area: "shared" },
   { href: "/sales", label: "Sprzedaże", area: "ideasol" },
   { href: "/reports", label: "Raporty", area: "ideasol" },
+  { href: "/grants", label: "Dotacje", area: "grants" },
   { href: "/calculator", label: "Kalkulator", area: "ideasol" },
   { href: "/ideatermo/preaudyt", label: "Preaudyt", area: "ideatermo" },
 ];
@@ -61,6 +62,7 @@ type HeaderProfile = {
   display_name: string | null;
   role: string | null;
   business_areas: BusinessAreaPermissions;
+  grants: boolean;
 };
 
 type SearchResult = {
@@ -241,11 +243,12 @@ export default function AppHeader({ currentUser }: AppHeaderProps) {
   const visibleNavItems = useMemo(
     () =>
       navItems.filter((item) => {
+        if (item.area === "grants") return profile?.grants === true;
         if (item.area === "shared") return true;
         if (item.area === "ideatermo") return profile?.business_areas.ideatermo === true;
         return profile?.business_areas.ideasol !== false;
       }),
-    [profile?.business_areas.ideasol, profile?.business_areas.ideatermo]
+    [profile?.business_areas.ideasol, profile?.business_areas.ideatermo, profile?.grants]
   );
 
   const visibleInfobars = infobars.filter(
@@ -977,7 +980,7 @@ export default function AppHeader({ currentUser }: AppHeaderProps) {
 
         const { data: businessAreaData, error: businessAreaError } = await supabase
           .from("user_permissions")
-          .select("ideasol, ideatermo")
+          .select("ideasol, ideatermo, grants")
           .eq("user_id", session.user.id)
           .maybeSingle();
 
@@ -995,9 +998,10 @@ export default function AppHeader({ currentUser }: AppHeaderProps) {
         setProfile(
           profileData
             ? {
-                ...(profileData as Omit<HeaderProfile, "email" | "business_areas">),
+                ...(profileData as Omit<HeaderProfile, "email" | "business_areas" | "grants">),
                 email: session.user.email || null,
                 business_areas: businessAreas,
+                grants: businessAreaData?.grants === true,
               }
             : {
                 id: session.user.id,
@@ -1010,6 +1014,7 @@ export default function AppHeader({ currentUser }: AppHeaderProps) {
                 role:
                   session.user.user_metadata?.role || null,
                 business_areas: businessAreas,
+                grants: businessAreaData?.grants === true,
               }
         );
       } catch (error) {

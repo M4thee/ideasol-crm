@@ -1,0 +1,81 @@
+import { supabase } from "@/lib/supabase";
+export class GrantApiError extends Error {
+  constructor(
+    message: string,
+    public fields: Record<string, string> = {},
+    public existingId?: string,
+  ) {
+    super(message);
+  }
+}
+export async function grantFetch(path: string, init: RequestInit = {}) {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) throw new GrantApiError("Zaloguj się, aby otworzyć Dotacje.");
+  return fetch(`/api/grants${path}`, {
+    ...init,
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.access_token}`,
+      ...init.headers,
+    },
+  });
+}
+export async function grantApi<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await grantFetch(path, init);
+  const body = await response.json();
+  if (!response.ok)
+    throw new GrantApiError(
+      body.error || "Nie udało się wykonać operacji.",
+      body.fields,
+      body.existingId,
+    );
+  return body as T;
+}
+export type GrantCase = {
+  id: string;
+  client_id: string;
+  program: string;
+  data: Record<string, string>;
+  source_sale_id?: string | null;
+  source_meta?: {
+    saleNumber?: string;
+    copiedFields?: string[];
+    warnings?: string[];
+    plannedInstallationDate?: string;
+  };
+  version: number;
+  generated_version: number | null;
+  status: string;
+  updated_at: string;
+  documents: { id: string; name: string; fileName: string }[];
+};
+export type Delivery = {
+  folder_name: string | null;
+  email_state: string;
+  sms_state: string;
+  last_error: string | null;
+  email_sent_at: string | null;
+  sms_sent_at: string | null;
+};
+export type CaseSummary = Pick<
+  GrantCase,
+  "id" | "program" | "status" | "updated_at"
+> & { clientName: string };
+export const statusLabel: Record<string, string> = {
+  draft: "W przygotowaniu",
+  ready: "Dokumenty gotowe",
+  sending: "Wysyłka w toku",
+  sent: "Wysłano",
+  attention: "Wymaga sprawdzenia",
+};
+export const panel = "rounded-3xl border border-slate-200 bg-white p-5 sm:p-7";
+export const button =
+  "rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50";
+export const secondary =
+  "rounded-xl border border-slate-300 px-4 py-3 font-medium hover:bg-slate-100 disabled:opacity-50";

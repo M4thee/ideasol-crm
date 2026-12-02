@@ -1,0 +1,80 @@
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import {
+  grantActor,
+  accessibleCase,
+  grantJson,
+  grantErrorResponse,
+  GrantError,
+} from "@/lib/grants/auth";
+import { normalizeGrantData, validateGrantData } from "@/lib/grants/pme2";
+type Context = { params: Promise<{ id: string }> };
+export async function GET(request: Request, context: Context) {
+  try {
+    const actor = await grantActor(request),
+      c = await accessibleCase(actor, (await context.params).id);
+    const { data: d } = await supabaseAdmin
+      .from("grant_deliveries")
+      .select(
+        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error",
+      )
+      .eq("case_id", c.id)
+      .maybeSingle();
+    return Response.json(
+      { case: c, delivery: d },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return grantErrorResponse(e);
+  }
+}
+export async function PATCH(request: Request, context: Context) {
+  try {
+    const actor = await grantActor(request),
+      c = await accessibleCase(actor, (await context.params).id),
+      body = await grantJson(request);
+    if (
+      c.status === "sent" ||
+      c.status === "sending" ||
+      c.status === "attention"
+    )
+      throw new GrantError(
+        "Wysyłka tego pakietu została rozpoczęta. Dane są zabezpieczone przed zmianą.",
+        409,
+      );
+    if (body.version !== c.version)
+      throw new GrantError(
+        "Sprawę zmieniono w innym oknie. Odśwież dane.",
+        409,
+      );
+    const data = normalizeGrantData(body.data),
+      fields = validateGrantData(data, false);
+    if (Object.keys(fields).length)
+      throw new GrantError("Popraw zaznaczone pola.", 422, fields);
+    const result = await supabaseAdmin
+      .from("grant_cases")
+      .update({
+        data,
+        version: c.version + 1,
+        status: "draft",
+        documents: [],
+        generated_version: null,
+        updated_by: actor.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", c.id)
+      .eq("version", body.version)
+      .in("status", ["draft", "ready"])
+      .or(`lock_id.is.null,lock_until.lt.${new Date().toISOString()}`)
+      .select("*")
+      .maybeSingle();
+    if (result.error) throw new GrantError("Nie udało się zapisać zmian.", 503);
+    if (!result.data)
+      throw new GrantError("Inna operacja jest w toku. Odśwież sprawę.", 409);
+    return Response.json(
+      { case: result.data },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return grantErrorResponse(e);
+  }
+}

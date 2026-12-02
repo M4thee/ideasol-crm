@@ -45,6 +45,7 @@ type Profile = {
   ideasign_send_access: boolean;
   custom_mode_access: boolean;
   arimr_calculator_access: boolean;
+  grants_access: boolean;
   incognito_sales_access: boolean;
   ideasol_access: boolean;
   ideatermo_access: boolean;
@@ -766,7 +767,7 @@ export default function AdminUsersPage() {
 
     const { data: permissionsData, error: permissionsError } = await supabase
       .from("user_permissions")
-      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales");
+      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales, grants");
 
     const { data: businessAreaData, error: businessAreaError } = await supabase
       .from("user_permissions")
@@ -797,6 +798,7 @@ export default function AdminUsersPage() {
         Boolean(permission.custom_mode),
       ])
     );
+    const grantsByUserId = new Map((permissionsData || []).map(p => [p.user_id, p.grants === true]));
     const arimrCalculatorByUserId = new Map(
       (permissionsData || []).map((permission) => [
         permission.user_id,
@@ -843,6 +845,7 @@ export default function AdminUsersPage() {
         ideasign_send_access: ideaSignSendByUserId.get(profile.id) || false,
         custom_mode_access: customModeByUserId.get(profile.id) || false,
         arimr_calculator_access: arimrCalculatorByUserId.get(profile.id) || false,
+        grants_access: grantsByUserId.get(profile.id) || false,
         incognito_sales_access: incognitoSalesByUserId.get(profile.id) || false,
         ideasol_access: ideaSolByUserId.get(profile.id) ?? true,
         ideatermo_access: ideaTermoByUserId.get(profile.id) ?? false,
@@ -864,6 +867,7 @@ export default function AdminUsersPage() {
       ideasign_send_access: ideaSignSendAccess,
       custom_mode_access: customModeAccess,
       arimr_calculator_access: arimrCalculatorAccess,
+      grants_access: grantsAccess,
       incognito_sales_access: incognitoSalesAccess,
       ideasol_access: ideaSolAccess,
       ideatermo_access: ideaTermoAccess,
@@ -908,6 +912,7 @@ export default function AdminUsersPage() {
       ideaSignSendAccess !== undefined ||
       customModeAccess !== undefined ||
       arimrCalculatorAccess !== undefined
+      || grantsAccess !== undefined
       || incognitoSalesAccess !== undefined
       || ideaSolAccess !== undefined
       || ideaTermoAccess !== undefined
@@ -941,6 +946,7 @@ export default function AdminUsersPage() {
               arimrCalculatorAccess ??
               currentProfile?.arimr_calculator_access ??
               false,
+            grants: grantsAccess ?? currentProfile?.grants_access ?? false,
             incognito_sales:
               incognitoSalesAccess ?? currentProfile?.incognito_sales_access ?? false,
             ideasol: ideaSolAccess ?? currentProfile?.ideasol_access ?? true,
@@ -1559,6 +1565,7 @@ export default function AdminUsersPage() {
         }`
       );
     }
+    if (changes.grants_access !== undefined && changes.grants_access !== profile.grants_access) changeLines.push(`Dotacje: ${profile.grants_access ? "Tak" : "Nie"} → ${changes.grants_access ? "Tak" : "Nie"}`);
     const confirmed = window.confirm(
       `Czy na pewno chcesz zapisać zmiany?\n\n${changeLines.join("\n")}`
     );
@@ -2495,6 +2502,7 @@ export default function AdminUsersPage() {
                     <th className="px-4 py-3 text-center">Realizacja</th>
                     <th className="px-4 py-3 text-center">IdeaSol</th>
                     <th className="px-4 py-3 text-center">IdeaTermo</th>
+                    <th className="px-4 py-3 text-center">Dotacje</th>
                     <th className="px-4 py-3 text-center">Kalkulator ARiMR</th>
                     <th className="px-4 py-3 text-center">Sprzedaż incognito</th>
                     <th className="px-4 py-3">Kolor karteczek</th>
@@ -2650,6 +2658,12 @@ export default function AdminUsersPage() {
                           </label>
                         </td>
 
+                        <td className="px-4 py-4 text-center">
+                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">
+                            <input type="checkbox" aria-label={`Dotacje — ${profile.display_name || profile.email}`} checked={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
+                            {(editedProfile.grants_access ?? profile.grants_access) ? "Tak" : "Nie"}
+                          </label>
+                        </td>
                         <td className="px-4 py-4 text-center">
                           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-[#102a43]">
                             <input

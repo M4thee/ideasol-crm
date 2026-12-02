@@ -1,0 +1,839 @@
+{
+  "dnsh": {
+    "source": "/Users/mateusz/Downloads/WZOR_oswiadczenie-wnioskodawcy-o-zgodnosci-inwestycji-z-zasada-DNSH_-PME_2_07_07_2026-2.docx",
+    "sha256": "1aec5f7771d5a2520c1fe59f2878347490ad558b5be956236785c08c1d403319",
+    "pages": 2,
+    "slots": [
+      {
+        "paragraph": 7,
+        "key": "firstName",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 11,
+        "key": "province",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 14,
+        "key": "commune",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 17,
+        "key": "street",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 28,
+        "key": "postalCode",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 25,
+        "key": "plotNumber",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 8,
+        "key": "lastName",
+        "mode": "append",
+        "source_text": "Nazwisko:"
+      },
+      {
+        "paragraph": 12,
+        "key": "county",
+        "mode": "append",
+        "source_text": "Powiat:"
+      },
+      {
+        "paragraph": 15,
+        "key": "city",
+        "mode": "append",
+        "source_text": "Miejscowość:"
+      },
+      {
+        "paragraph": 18,
+        "key": "buildingNumber",
+        "mode": "append",
+        "source_text": "Numer domu:"
+      },
+      {
+        "paragraph": 19,
+        "key": "apartmentNumber",
+        "mode": "append",
+        "source_text": "Numer lokalu:"
+      },
+      {
+        "paragraph": 29,
+        "key": "postOffice",
+        "mode": "append",
+        "source_text": "Poczta:"
+      },
+      {
+        "paragraph": 20,
+        "key": "noStreetMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 23,
+        "key": "noApartmentMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 24,
+        "key": "noBuildingMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 35,
+        "key": "scopeSet",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 39,
+        "key": "scopeStorage",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 43,
+        "key": "scopeHeat",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      }
+    ],
+    "preserve_parts": {
+      "[Content_Types].xml": "9fbd35894a93cce09163802efad70816d7b9655dda293de28b5838e79cd102ca",
+      "_rels/.rels": "c30fe099dbcfed4ecc4ae544ccf82f432c8d3bb665e2a301df283738b196d803",
+      "word/_rels/document.xml.rels": "3c95b07dea85a93369757b9842e105fcb7692652a5f612e50baf278a9c1b80b8",
+      "word/footnotes.xml": "d85c2a9b4cace75fd1693d059de8135cdde8abcb4bea52b91b66fbfd7b989556",
+      "word/endnotes.xml": "c9a78d924bedb9f01a8cb82435f62113f1cc45cc69fbc918d4f60c20d6c594c2",
+      "word/footer1.xml": "885b1954214fd14671daf5b7ef2908b5e4edd20f4605411fe0d5594eaca5cb00",
+      "word/header1.xml": "4922bbc65dd1f74f3811990b7ecf237dc6780b862986cb1f965becd9ebecb2eb",
+      "word/header2.xml": "c171dc9e33dedbbaab8fa4ab221fa171425fee8585a2ebecc7c43a85e0c83b20",
+      "word/_rels/header1.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
+      "word/_rels/header2.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
+      "word/theme/theme1.xml": "d7ca2d5f5b6f9626c62e413c3a78b92ef3000482320ed0446eff686713939494",
+      "word/media/image1.png": "d63f991c20e71b8c11f20dcad95192cddc18c835685dce784b5db016e7474a8c",
+      "word/settings.xml": "47327f14d1583ac0347a45e4bb6abf27c663981bb94383bef2aa4989edb503c2",
+      "customXml/item1.xml": "0f8a886656352f08d00694d7968e588ced960098855abbdc3664029af08baf02",
+      "customXml/itemProps1.xml": "b8a2d5e79e544735c92894a4c0e83ef0b9b73996a1f530797931a348f2811dd8",
+      "customXml/item2.xml": "5efcaf9ad70d9c29f406ee438f8f428b021a881d2c5afff0e53b00b1f67ae51e",
+      "customXml/itemProps2.xml": "342b1320e6acd10774c0dff62b044b611d244a332925d8ae6f24b37e39d0007c",
+      "customXml/item3.xml": "6484d95a7eb59c4beac874cc1fae10b7f7f4cfb7caeb09dfc375ad3ac4ad6ba0",
+      "customXml/itemProps3.xml": "6be8c0c508b93f7d2816d4607227dd8ad0d7255fb96c136efbc9dbfcd376e380",
+      "customXml/item4.xml": "490ebf8b70a39545a73dfdbb1b1301810750e5df4b05d4f36d5ae3b1a5dc9a7b",
+      "customXml/itemProps4.xml": "d61edf34ee7138e4918dcecd808c6a8f370d85770a6b053501c3e3ee19a5a662",
+      "word/numbering.xml": "b8dae3ff32b51d3fcac225d2d81588a7af5d41c95b6e268844acddf0b5d8727c",
+      "word/styles.xml": "0b8f44ce40e1116e47bdc89fd46305a9ce9b0e2799432c215c817234e289eda6",
+      "word/webSettings.xml": "4699d453287bc4592e3b0f2fe319465725f2da4c269ed87d0c105f9537240596",
+      "word/fontTable.xml": "fe1169852798835dc0947a05b2bbb51bf437f65c3668545480a3d87e36e0ae51",
+      "docProps/core.xml": "1da17ceac73b8a2c52f868889f778e0efbc5db4895d728b5af8414c7ddcbf6df",
+      "docProps/app.xml": "6a4e236d7fbff4095d85bf335c67b396f100df8a7487e5a093b6e69ffeab023c",
+      "docProps/custom.xml": "8e067b98adccd23f2735bf02c261ae21fba1c7aec9ff32bbe11216611b5d5648",
+      "customXml/_rels/item1.xml.rels": "80482f86e196171d66001e0e74d1900408a3aaf2463e54005d251b5f2db9a0b0",
+      "customXml/_rels/item2.xml.rels": "2a6aee4c8a9714223a3568077411a0c82d11b484b1c9ab93a19d50b99c57baa5",
+      "customXml/_rels/item3.xml.rels": "3aa4054f7f463c6d441102c960783aa7f937d6945a0a885b624a66aafaeedb6c",
+      "customXml/_rels/item4.xml.rels": "3c0d4d955517fe8112c945b1e56f63d5bef3c0005ccb627e40acda432e1cdc1d"
+    },
+    "sections": [
+      "<w:sectPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wpc=\"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas\" xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\" xmlns:cx1=\"http://schemas.microsoft.com/office/drawing/2015/9/8/chartex\" xmlns:cx2=\"http://schemas.microsoft.com/office/drawing/2015/10/21/chartex\" xmlns:cx3=\"http://schemas.microsoft.com/office/drawing/2016/5/9/chartex\" xmlns:cx4=\"http://schemas.microsoft.com/office/drawing/2016/5/10/chartex\" xmlns:cx5=\"http://schemas.microsoft.com/office/drawing/2016/5/11/chartex\" xmlns:cx6=\"http://schemas.microsoft.com/office/drawing/2016/5/12/chartex\" xmlns:cx7=\"http://schemas.microsoft.com/office/drawing/2016/5/13/chartex\" xmlns:cx8=\"http://schemas.microsoft.com/office/drawing/2016/5/14/chartex\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:oel=\"http://schemas.microsoft.com/office/2019/extlst\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:wp14=\"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:w10=\"urn:schemas-microsoft-com:office:word\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" xmlns:w16cex=\"http://schemas.microsoft.com/office/word/2018/wordml/cex\" xmlns:w16cid=\"http://schemas.microsoft.com/office/word/2016/wordml/cid\" xmlns:w16=\"http://schemas.microsoft.com/office/word/2018/wordml\" xmlns:w16du=\"http://schemas.microsoft.com/office/word/2023/wordml/word16du\" xmlns:w16sdtdh=\"http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash\" xmlns:w16sdtfl=\"http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock\" xmlns:w16se=\"http://schemas.microsoft.com/office/word/2015/wordml/symex\" xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wpi=\"http://schemas.microsoft.com/office/word/2010/wordprocessingInk\" xmlns:wne=\"http://schemas.microsoft.com/office/word/2006/wordml\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" w:rsidR=\"00D3358C\" w:rsidSect=\"000B4734\"><w:headerReference w:type=\"default\" r:id=\"rId11\"/><w:headerReference w:type=\"first\" r:id=\"rId12\"/><w:footerReference w:type=\"first\" r:id=\"rId13\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/><w:cols w:space=\"708\"/><w:titlePg/><w:docGrid w:linePitch=\"360\"/></w:sectPr>"
+    ]
+  },
+  "pelnomocnictwo": {
+    "source": "/Users/mateusz/Downloads/WZOR_Pelnomocnictwo-do-zlozenia-wniosku-o-dofinansowanie_PME_Czesc_2_FM-pop.docx",
+    "sha256": "bb9c2520557380c8b32049c3872243db517c764e4d338dbcaeaa75eb7bf9cef3",
+    "pages": 2,
+    "slots": [
+      {
+        "paragraph": 5,
+        "key": "signingPlaceDate",
+        "mode": "replace",
+        "source_text": ".................................."
+      },
+      {
+        "paragraph": 8,
+        "key": "fullName",
+        "mode": "append",
+        "source_text": "Imię i nazwisko Wnioskodawcy: "
+      },
+      {
+        "paragraph": 9,
+        "key": "identityNumber",
+        "mode": "append",
+        "source_text": "Nr PESEL / *Nr paszportu Wnioskodawcy: "
+      },
+      {
+        "paragraph": 10,
+        "key": "email",
+        "mode": "append",
+        "source_text": "Adres mailowy Wnioskodawcy: "
+      },
+      {
+        "paragraph": 11,
+        "key": "bankAccount",
+        "mode": "append",
+        "source_text": "Numer rachunku bankowego Wnioskodawcy: "
+      },
+      {
+        "paragraph": 13,
+        "key": "attorneyName",
+        "mode": "append",
+        "source_text": "Imię i nazwisko Pełnomocnika: "
+      },
+      {
+        "paragraph": 14,
+        "key": "attorneyPesel",
+        "mode": "append",
+        "source_text": "Nr PESEL Pełnomocnika: "
+      },
+      {
+        "paragraph": 15,
+        "key": "attorneyEmployer",
+        "mode": "append",
+        "source_text": "***zatrudnionej "
+      }
+    ],
+    "preserve_parts": {
+      "[Content_Types].xml": "697f6a672d46ab939f383f1968ac0402cd049a301a34827b677ecfceccf095ab",
+      "_rels/.rels": "e19238d7a71fa7a2490776252686f70e2de6238c87cd509b5e3a3cc07c2ea4df",
+      "word/_rels/document.xml.rels": "039b72cc3bf9ef9a2e7308ad87a4a853fcb55eba723d8626e1e21779ca7654c8",
+      "word/footnotes.xml": "98f7705efe153089819aaf6fec903ab7fa5761ab3ea9351e8298da5f3e894bb1",
+      "word/endnotes.xml": "846257a4cef8c43396589368acd1029a222be51df0bdbf23182fc45e9ff06ba4",
+      "word/header1.xml": "135b42b92b7b0a68baa8a883366ab54e10ee0aa972694521b5e0af30ddd2f72d",
+      "word/footer1.xml": "62ef15405ec46558fbfbde9df7dde50620e85a90f1f8d9d910846fb1dc1593f6",
+      "word/_rels/header1.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
+      "word/media/image1.png": "d63f991c20e71b8c11f20dcad95192cddc18c835685dce784b5db016e7474a8c",
+      "word/theme/theme1.xml": "d7ca2d5f5b6f9626c62e413c3a78b92ef3000482320ed0446eff686713939494",
+      "word/settings.xml": "6cb849505070bf8ec2282d6417ecef164a4171074abca148b4c75c03ff7b8b96",
+      "word/numbering.xml": "932980bd8f801c9901bb5fdfff9a36e519a328da97243fca0c1d1b1a8124210c",
+      "word/styles.xml": "b724492cd121cdb29b7ebd6a8619747ad27423b81a4a3ad3e07dafaf6d159459",
+      "word/webSettings.xml": "f2f6fe7679634963bf49bae65f941f41934de42ceeb3a806afac4bab92274853",
+      "word/fontTable.xml": "6fce51f3f5180b8b5e8ed54426281fc5829851dde91fb8705f375bc131cc9f65",
+      "docProps/core.xml": "5ce33a00fa8c1516ef78e59decc566b0273139f64dfaa88d6fcca7eb8c67b103",
+      "docProps/app.xml": "fa95d1ded5a93afd5c75285a6666363fc286b2ff7882ac83b721ee5be291545d"
+    },
+    "sections": [
+      "<w:sectPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wpc=\"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas\" xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\" xmlns:cx1=\"http://schemas.microsoft.com/office/drawing/2015/9/8/chartex\" xmlns:cx2=\"http://schemas.microsoft.com/office/drawing/2015/10/21/chartex\" xmlns:cx3=\"http://schemas.microsoft.com/office/drawing/2016/5/9/chartex\" xmlns:cx4=\"http://schemas.microsoft.com/office/drawing/2016/5/10/chartex\" xmlns:cx5=\"http://schemas.microsoft.com/office/drawing/2016/5/11/chartex\" xmlns:cx6=\"http://schemas.microsoft.com/office/drawing/2016/5/12/chartex\" xmlns:cx7=\"http://schemas.microsoft.com/office/drawing/2016/5/13/chartex\" xmlns:cx8=\"http://schemas.microsoft.com/office/drawing/2016/5/14/chartex\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:oel=\"http://schemas.microsoft.com/office/2019/extlst\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:wp14=\"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:w10=\"urn:schemas-microsoft-com:office:word\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" xmlns:w16cex=\"http://schemas.microsoft.com/office/word/2018/wordml/cex\" xmlns:w16cid=\"http://schemas.microsoft.com/office/word/2016/wordml/cid\" xmlns:w16=\"http://schemas.microsoft.com/office/word/2018/wordml\" xmlns:w16du=\"http://schemas.microsoft.com/office/word/2023/wordml/word16du\" xmlns:w16sdtdh=\"http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash\" xmlns:w16sdtfl=\"http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock\" xmlns:w16se=\"http://schemas.microsoft.com/office/word/2015/wordml/symex\" xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wpi=\"http://schemas.microsoft.com/office/word/2010/wordprocessingInk\" xmlns:wne=\"http://schemas.microsoft.com/office/word/2006/wordml\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" w:rsidR=\"00F105C7\" w:rsidRPr=\"003D436E\"><w:headerReference w:type=\"default\" r:id=\"rId10\"/><w:footerReference w:type=\"default\" r:id=\"rId11\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/><w:cols w:space=\"708\"/><w:docGrid w:linePitch=\"360\"/></w:sectPr>"
+    ]
+  },
+  "protokol": {
+    "source": "/Users/mateusz/Downloads/WZOR_protokol-odbioru-pracy_magazyn-energii_magazyn-ciepla_-PME_2_22_10_2026.docx",
+    "sha256": "4eb8540a006f795639fa73893eac5816dfc96f5bb00338c0f9b26d6c1552a68c",
+    "pages": 7,
+    "slots": [
+      {
+        "paragraph": 9,
+        "key": "firstName",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 13,
+        "key": "province",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 16,
+        "key": "commune",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 19,
+        "key": "street",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 30,
+        "key": "postalCode",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 27,
+        "key": "plotNumber",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 10,
+        "key": "lastName",
+        "mode": "append",
+        "source_text": "Nazwisko:"
+      },
+      {
+        "paragraph": 14,
+        "key": "county",
+        "mode": "append",
+        "source_text": "Powiat:"
+      },
+      {
+        "paragraph": 17,
+        "key": "city",
+        "mode": "append",
+        "source_text": "Miejscowość:"
+      },
+      {
+        "paragraph": 20,
+        "key": "buildingNumber",
+        "mode": "append",
+        "source_text": "Numer domu:"
+      },
+      {
+        "paragraph": 21,
+        "key": "apartmentNumber",
+        "mode": "append",
+        "source_text": "Numer lokalu:"
+      },
+      {
+        "paragraph": 31,
+        "key": "postOffice",
+        "mode": "append",
+        "source_text": "Poczta:"
+      },
+      {
+        "paragraph": 22,
+        "key": "noStreetMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 25,
+        "key": "noApartmentMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 26,
+        "key": "noBuildingMark",
+        "mode": "circle"
+      },
+      {
+        "paragraph": 54,
+        "key": "scopeSet",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 58,
+        "key": "scopeStorage",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 62,
+        "key": "scopeHeat",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 36,
+        "key": "contractorName",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 37,
+        "key": "contractorAddress",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 38,
+        "key": "contractorNipLabel",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 43,
+        "key": "selfInstallationAnswer",
+        "mode": "append",
+        "source_text": "Oświadczam, że montaż urządzenia wykonałam/łem samodzielnie"
+      },
+      {
+        "paragraph": 69,
+        "key": "setCost",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 75,
+        "key": "setInstallDate",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 81,
+        "key": "setConnectionDate",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 86,
+        "key": "setCapacity",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 93,
+        "key": "setPower",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 97,
+        "key": "setModuleCount",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 101,
+        "key": "setCountry",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 105,
+        "key": "setManufacturer",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 109,
+        "key": "setModel",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 185,
+        "key": "storageCost",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 191,
+        "key": "storageInstallDate",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 197,
+        "key": "storageConnectionDate",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 203,
+        "key": "storageCapacity",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 207,
+        "key": "storagePower",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 211,
+        "key": "storageModuleCount",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 219,
+        "key": "storageCountry",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 215,
+        "key": "storageManufacturer",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 225,
+        "key": "storageModel",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 120,
+        "key": "setSerial1",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 237,
+        "key": "storageSerial1",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 123,
+        "key": "setSerial2",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 241,
+        "key": "storageSerial2",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 126,
+        "key": "setSerial3",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 245,
+        "key": "storageSerial3",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 129,
+        "key": "setSerial4",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 249,
+        "key": "storageSerial4",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 132,
+        "key": "setSerial5",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 253,
+        "key": "storageSerial5",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 135,
+        "key": "setSerial6",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 257,
+        "key": "storageSerial6",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 138,
+        "key": "setSerial7",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 261,
+        "key": "storageSerial7",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 141,
+        "key": "setSerial8",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 265,
+        "key": "storageSerial8",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 144,
+        "key": "setSerial9",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 269,
+        "key": "storageSerial9",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 147,
+        "key": "setSerial10",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 273,
+        "key": "storageSerial10",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 153,
+        "key": "inverterCountry",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 159,
+        "key": "inverterManufacturer",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 163,
+        "key": "inverterModel",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 169,
+        "key": "inverterSerial",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 173,
+        "key": "oldInverterSerial",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 178,
+        "key": "setIsland",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 282,
+        "key": "storageIsland",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 288,
+        "key": "heatCost",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 294,
+        "key": "heatCapacity",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 298,
+        "key": "heatPower",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 304,
+        "key": "heatClass",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 308,
+        "key": "heatManufacturer",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 312,
+        "key": "heatCountry",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 318,
+        "key": "heatModel",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 333,
+        "key": "heatSerial",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 337,
+        "key": "heatInstallDate",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 346,
+        "key": "heatAutoconsumption",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 357,
+        "key": "emsInverter",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 362,
+        "key": "emsController",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 367,
+        "key": "emsExternal",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 372,
+        "key": "emsManufacturer",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 377,
+        "key": "emsName",
+        "mode": "replace",
+        "source_text": ""
+      },
+      {
+        "paragraph": 381,
+        "key": "cyberInformed",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 397,
+        "key": "etsiInformed",
+        "mode": "replace",
+        "source_text": "TAK/NIE"
+      },
+      {
+        "paragraph": 276,
+        "key": "storageContractor",
+        "mode": "replace",
+        "source_text": "Podmiot trzeci – NIP"
+      },
+      {
+        "paragraph": 277,
+        "key": "storageSelf",
+        "mode": "replace",
+        "source_text": "Montaż samodzielny"
+      },
+      {
+        "paragraph": 342,
+        "key": "heatContractor",
+        "mode": "replace",
+        "source_text": "Podmiot trzeci – NIP"
+      },
+      {
+        "paragraph": 343,
+        "key": "heatSelf",
+        "mode": "replace",
+        "source_text": "Montaż samodzielny"
+      },
+      {
+        "paragraph": 323,
+        "key": "heatType1",
+        "mode": "append",
+        "source_text": "zasobnik c.w.u. zasilany przez pompę ciepła lub kocioł elektryczny; "
+      },
+      {
+        "paragraph": 324,
+        "key": "heatType2",
+        "mode": "append",
+        "source_text": "zasobnik c.w.u. z grzałką elektryczną;  "
+      },
+      {
+        "paragraph": 325,
+        "key": "heatType3",
+        "mode": "append",
+        "source_text": "bufor ciepła zasilany przez pompę ciepła lub kocioł elektryczny;"
+      },
+      {
+        "paragraph": 326,
+        "key": "heatType4",
+        "mode": "append",
+        "source_text": "bufor ciepła z grzałką elektryczną; "
+      },
+      {
+        "paragraph": 327,
+        "key": "heatType5",
+        "mode": "append",
+        "source_text": "bufor ciepła wraz z zasobnikiem c.w.u. stanowiące jedno kompletne urządzenie; "
+      },
+      {
+        "paragraph": 328,
+        "key": "heatType6",
+        "mode": "append",
+        "source_text": "pompa ciepła typu powietrze/woda, tj. pompa ciepła do c.w.u. + zasobnik c.w.u.; "
+      },
+      {
+        "paragraph": 329,
+        "key": "heatType7",
+        "mode": "append",
+        "source_text": "pompa ciepła do c.w.u. ze zintegrowanym zasobnikiem"
+      }
+    ],
+    "preserve_parts": {
+      "[Content_Types].xml": "9fbd35894a93cce09163802efad70816d7b9655dda293de28b5838e79cd102ca",
+      "_rels/.rels": "c30fe099dbcfed4ecc4ae544ccf82f432c8d3bb665e2a301df283738b196d803",
+      "word/_rels/document.xml.rels": "5eac17bfccd4d98b5aee6ed25be3cc509b26c4e9b25965f7daabbd37d75a47aa",
+      "word/footnotes.xml": "07fbcf0b1967ab7b54364d4cd5ac331ed6aba16ab5f5ebc432e75719669849c3",
+      "word/endnotes.xml": "41ea3742da017a79f8834a230232e19a4c1100b821d802dc0af0b85c14d24175",
+      "word/footer1.xml": "885b1954214fd14671daf5b7ef2908b5e4edd20f4605411fe0d5594eaca5cb00",
+      "word/header1.xml": "4922bbc65dd1f74f3811990b7ecf237dc6780b862986cb1f965becd9ebecb2eb",
+      "word/header2.xml": "c171dc9e33dedbbaab8fa4ab221fa171425fee8585a2ebecc7c43a85e0c83b20",
+      "word/_rels/header1.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
+      "word/_rels/header2.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
+      "word/theme/theme1.xml": "d7ca2d5f5b6f9626c62e413c3a78b92ef3000482320ed0446eff686713939494",
+      "word/media/image1.png": "d63f991c20e71b8c11f20dcad95192cddc18c835685dce784b5db016e7474a8c",
+      "word/settings.xml": "eba8bfb8095c92425e04bb8e343cfcb6a6089563a501b06f4f30681d3cb6307f",
+      "customXml/item1.xml": "0f8a886656352f08d00694d7968e588ced960098855abbdc3664029af08baf02",
+      "customXml/itemProps1.xml": "b8a2d5e79e544735c92894a4c0e83ef0b9b73996a1f530797931a348f2811dd8",
+      "customXml/item2.xml": "5efcaf9ad70d9c29f406ee438f8f428b021a881d2c5afff0e53b00b1f67ae51e",
+      "customXml/itemProps2.xml": "342b1320e6acd10774c0dff62b044b611d244a332925d8ae6f24b37e39d0007c",
+      "customXml/item3.xml": "6484d95a7eb59c4beac874cc1fae10b7f7f4cfb7caeb09dfc375ad3ac4ad6ba0",
+      "customXml/itemProps3.xml": "6be8c0c508b93f7d2816d4607227dd8ad0d7255fb96c136efbc9dbfcd376e380",
+      "customXml/item4.xml": "490ebf8b70a39545a73dfdbb1b1301810750e5df4b05d4f36d5ae3b1a5dc9a7b",
+      "customXml/itemProps4.xml": "d61edf34ee7138e4918dcecd808c6a8f370d85770a6b053501c3e3ee19a5a662",
+      "word/numbering.xml": "795e4dd2ae2f1684ec066e36ad5e148a9b193dde9f2c48acca1eb48bcd2fa531",
+      "word/styles.xml": "a48695fb94add3d43279198e44c3ee2fa9654ff8d4687831446bfdab3792445b",
+      "word/webSettings.xml": "4699d453287bc4592e3b0f2fe319465725f2da4c269ed87d0c105f9537240596",
+      "word/fontTable.xml": "4be5bbfe83424cf42f89c71122a113bf0039a6e671f5d8f7a0afeba04131dadf",
+      "docProps/core.xml": "6a6fcf4f2540f34b36a8cb3ab86b39b5c89cdf072dcc7a75ff1e665902d58cb8",
+      "docProps/app.xml": "3cf39d76a81962443c3061a13275d0b1d38f3351b4f551610a26632f8d8b81df",
+      "docProps/custom.xml": "8e067b98adccd23f2735bf02c261ae21fba1c7aec9ff32bbe11216611b5d5648",
+      "customXml/_rels/item1.xml.rels": "80482f86e196171d66001e0e74d1900408a3aaf2463e54005d251b5f2db9a0b0",
+      "customXml/_rels/item2.xml.rels": "2a6aee4c8a9714223a3568077411a0c82d11b484b1c9ab93a19d50b99c57baa5",
+      "customXml/_rels/item3.xml.rels": "3aa4054f7f463c6d441102c960783aa7f937d6945a0a885b624a66aafaeedb6c",
+      "customXml/_rels/item4.xml.rels": "3c0d4d955517fe8112c945b1e56f63d5bef3c0005ccb627e40acda432e1cdc1d"
+    },
+    "sections": [
+      "<w:sectPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wpc=\"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas\" xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\" xmlns:cx1=\"http://schemas.microsoft.com/office/drawing/2015/9/8/chartex\" xmlns:cx2=\"http://schemas.microsoft.com/office/drawing/2015/10/21/chartex\" xmlns:cx3=\"http://schemas.microsoft.com/office/drawing/2016/5/9/chartex\" xmlns:cx4=\"http://schemas.microsoft.com/office/drawing/2016/5/10/chartex\" xmlns:cx5=\"http://schemas.microsoft.com/office/drawing/2016/5/11/chartex\" xmlns:cx6=\"http://schemas.microsoft.com/office/drawing/2016/5/12/chartex\" xmlns:cx7=\"http://schemas.microsoft.com/office/drawing/2016/5/13/chartex\" xmlns:cx8=\"http://schemas.microsoft.com/office/drawing/2016/5/14/chartex\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:oel=\"http://schemas.microsoft.com/office/2019/extlst\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:wp14=\"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:w10=\"urn:schemas-microsoft-com:office:word\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" xmlns:w16cex=\"http://schemas.microsoft.com/office/word/2018/wordml/cex\" xmlns:w16cid=\"http://schemas.microsoft.com/office/word/2016/wordml/cid\" xmlns:w16=\"http://schemas.microsoft.com/office/word/2018/wordml\" xmlns:w16du=\"http://schemas.microsoft.com/office/word/2023/wordml/word16du\" xmlns:w16sdtdh=\"http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash\" xmlns:w16sdtfl=\"http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock\" xmlns:w16se=\"http://schemas.microsoft.com/office/word/2015/wordml/symex\" xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wpi=\"http://schemas.microsoft.com/office/word/2010/wordprocessingInk\" xmlns:wne=\"http://schemas.microsoft.com/office/word/2006/wordml\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" w:rsidR=\"00D3358C\" w:rsidSect=\"000B4734\"><w:headerReference w:type=\"default\" r:id=\"rId13\"/><w:headerReference w:type=\"first\" r:id=\"rId14\"/><w:footerReference w:type=\"first\" r:id=\"rId15\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/><w:cols w:space=\"708\"/><w:titlePg/><w:docGrid w:linePitch=\"360\"/></w:sectPr>"
+    ]
+  }
+}
