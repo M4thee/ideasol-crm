@@ -1,4 +1,3 @@
-import { getMicrosoftGraphAccessToken } from "@/lib/microsoftGraph";
 import { GrantError } from "./auth";
 export type DriveItem = {
   id: string;
@@ -97,12 +96,6 @@ export class GrantOneDrive {
   ) {}
   static async connect() {
     const root = rootUrl();
-    let token: string;
-    try {
-      token = await getMicrosoftGraphAccessToken();
-    } catch {
-      throw new GrantError("Nie udało się połączyć CRM z Microsoft 365.", 503);
-    }
     const refresh =
       process.env.GRANTS_SHAREPOINT_REFRESH_TOKEN ||
       process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
@@ -111,28 +104,37 @@ export class GrantOneDrive {
         "Microsoft 365 wymaga połączenia konta do zabezpieczania folderów hasłem.",
         503,
       );
-    const tr = await fetch(
-      `https://login.microsoftonline.com/${encodeURIComponent(process.env.MICROSOFT_TENANT_ID || "")}/oauth2/v2.0/token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: process.env.MICROSOFT_CLIENT_ID || "",
-          client_secret: process.env.MICROSOFT_CLIENT_SECRET || "",
-          grant_type: "refresh_token",
-          refresh_token: refresh,
-          scope: `${root.origin}/.default`,
-        }),
-        signal: AbortSignal.timeout(20000),
-        cache: "no-store",
-      },
-    );
-    const td = await tr.json();
-    if (!tr.ok || !td.access_token)
-      throw new GrantError(
-        "Konto Microsoft 365 nie ma połączenia z SharePoint do zabezpieczania folderów. Administrator musi nadać dostęp integracji.",
-        503,
+    async function delegatedToken(resource: string) {
+      const response = await fetch(
+        `https://login.microsoftonline.com/${encodeURIComponent(process.env.MICROSOFT_TENANT_ID || "")}/oauth2/v2.0/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: process.env.MICROSOFT_CLIENT_ID || "",
+            client_secret: process.env.MICROSOFT_CLIENT_SECRET || "",
+            grant_type: "refresh_token",
+            refresh_token: refresh!,
+            scope: `${resource}/.default`,
+          }),
+          signal: AbortSignal.timeout(20000),
+          cache: "no-store",
+        },
       );
+      const data = await response.json();
+      if (!response.ok || typeof data.access_token !== "string")
+        throw new GrantError(
+          "Połączone konto Microsoft 365 wymaga ponownego logowania lub zgody na dostęp do plików OneDrive i zabezpieczania folderów SharePoint.",
+          503,
+        );
+      return data.access_token as string;
+    }
+    // Use the same connected account for file writes and SharePoint sharing.
+    // Application-only Graph permissions may allow reads but refuse folder creation.
+    const [token, sharePointToken] = await Promise.all([
+      delegatedToken("https://graph.microsoft.com"),
+      delegatedToken(root.origin),
+    ]);
     const shareId = "u!" + Buffer.from(root.href).toString("base64url");
     const r = await fetch(
       `https://graph.microsoft.com/v1.0/shares/${shareId}/driveItem`,
@@ -153,7 +155,7 @@ export class GrantOneDrive {
       throw new GrantError("Wskazany link nie prowadzi do folderu.", 503);
     return new GrantOneDrive(
       token,
-      td.access_token,
+      sharePointToken,
       root.origin,
       item,
       item.parentReference.driveId,

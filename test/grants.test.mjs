@@ -617,3 +617,65 @@ test("OneDrive diagnostics expose only status and a safe provider code", async (
     console.warn = warn;
   }
 });
+
+test("OneDrive writes use the connected account, matching SharePoint protection", async () => {
+  const { GrantOneDrive } = await import("../lib/grants/onedrive.ts");
+  const previousFetch = globalThis.fetch;
+  const previousRoot = process.env.GRANTS_ONEDRIVE_ROOT_URL;
+  const previousRefresh = process.env.GRANTS_SHAREPOINT_REFRESH_TOKEN;
+  process.env.GRANTS_ONEDRIVE_ROOT_URL =
+    "https://example-my.sharepoint.com/:f:/test";
+  process.env.GRANTS_SHAREPOINT_REFRESH_TOKEN = "fixture-refresh";
+  const resources = [];
+  let created = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://login.microsoftonline.com/")) {
+      assert.equal(init.body.get("grant_type"), "refresh_token");
+      assert.equal(init.body.get("refresh_token"), "fixture-refresh");
+      const scope = init.body.get("scope");
+      resources.push(scope);
+      return Response.json({
+        access_token: scope.startsWith("https://graph.microsoft.com/")
+          ? "graph-user-token"
+          : "sharepoint-user-token",
+      });
+    }
+    assert.equal(init.headers.Authorization, "Bearer graph-user-token");
+    if (String(url).includes("/shares/"))
+      return Response.json({
+        id: "root",
+        name: "PME2",
+        folder: {},
+        parentReference: { driveId: "drive" },
+      });
+    assert.equal(
+      String(url),
+      "https://graph.microsoft.com/v1.0/drives/drive/items/root/children",
+    );
+    assert.equal(init.method, "POST");
+    assert.equal(JSON.parse(init.body).name, "_CRM-PME2-test-fixture");
+    created = true;
+    return Response.json(
+      { id: "test", name: "_CRM-PME2-test-fixture", folder: {} },
+      { status: 201 },
+    );
+  };
+  try {
+    const drive = await GrantOneDrive.connect();
+    await drive.createFolder("test-fixture");
+    assert(created);
+    assert.deepEqual(resources.sort(), [
+      "https://example-my.sharepoint.com/.default",
+      "https://graph.microsoft.com/.default",
+    ]);
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const [key, value] of [
+      ["GRANTS_ONEDRIVE_ROOT_URL", previousRoot],
+      ["GRANTS_SHAREPOINT_REFRESH_TOKEN", previousRefresh],
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
