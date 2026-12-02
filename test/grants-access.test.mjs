@@ -184,6 +184,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
   const previousUser = supabaseAdmin.auth.getUser,
     previousFrom = supabaseAdmin.from;
   let active = true,
+    role = "admin",
     permissions = { grants_view: true, grants: false };
   supabaseAdmin.auth.getUser = async () => ({
     data: { user: { id: "00000000-0000-4000-8000-000000000001" } },
@@ -204,9 +205,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
       async maybeSingle() {
         return {
           data:
-            table === "profiles"
-              ? { role: "admin", is_active: active }
-              : permissions,
+            table === "profiles" ? { role, is_active: active } : permissions,
           error: null,
         };
       },
@@ -256,6 +255,19 @@ test("view-only account (even an admin) is refused by every sensitive route befo
     );
     permissions = { grants: true, grants_view: false };
     assert.equal((await grantActor(request())).canEdit, true);
+    assert.equal((await grantActor(request())).canCheckConnection, true);
+    role = "owner";
+    assert.equal((await grantActor(request())).canCheckConnection, true);
+    role = "seller";
+    assert.equal((await grantActor(request())).canCheckConnection, false);
+    const configuration = await import(
+      "../app/api/grants/configuration/route.ts"
+    );
+    assert.equal((await configuration.POST(request())).status, 403);
+    role = "owner";
+    permissions = { grants_view: true, grants: false };
+    assert.equal((await configuration.POST(request())).status, 403);
+    permissions = { grants: true, grants_view: false };
     // An authorized editor must also be stopped before reading a real case,
     // creating a folder, claiming a delivery or contacting either provider.
     const { POST: send } = await import("../app/api/grants/[id]/send/route.ts");

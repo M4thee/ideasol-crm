@@ -8,8 +8,11 @@ export const maxDuration = 120;
 export async function GET(request: Request) {
   try {
     const actor = await grantActor(request);
-    if (!actor.isAdmin)
-      throw new GrantError("Ta kontrola jest dostępna administratorowi.", 403);
+    if (!actor.canCheckConnection)
+      throw new GrantError(
+        "Ta kontrola jest dostępna administratorowi i właścicielowi z uprawnieniem Dotacje — edycja.",
+        403,
+      );
     grantsKey();
     const drive = await GrantOneDrive.connect();
     return Response.json(
@@ -30,8 +33,11 @@ export async function POST(request: Request) {
     id: string | null = null;
   try {
     const actor = await grantActor(request);
-    if (!actor.isAdmin)
-      throw new GrantError("Ta kontrola jest dostępna administratorowi.", 403);
+    if (!actor.canCheckConnection)
+      throw new GrantError(
+        "Ta kontrola jest dostępna administratorowi i właścicielowi z uprawnieniem Dotacje — edycja.",
+        403,
+      );
     grantsKey();
     drive = await GrantOneDrive.connect();
     const folder = await drive.createFolder(`test-${randomUUID()}`);

@@ -57,7 +57,14 @@ export async function grantActor(
       auth: { persistSession: false, autoRefreshToken: false },
     },
   );
-  return { id: user.id, isAdmin: p.data.role === "admin", ...permissions, db };
+  return {
+    id: user.id,
+    isAdmin: p.data.role === "admin",
+    canCheckConnection:
+      permissions.canEdit && ["admin", "owner"].includes(p.data.role),
+    ...permissions,
+    db,
+  };
 }
 export type GrantActor = Awaited<ReturnType<typeof grantActor>>;
 export const uuid = (value: string) =>

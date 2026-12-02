@@ -36,6 +36,7 @@ export async function GET(request: Request) {
         cases: data || [],
         canEdit: actor.canEdit,
         isAdmin: actor.isAdmin,
+        canCheckConnection: actor.canCheckConnection,
       },
       { headers: { "Cache-Control": "no-store" } },
     );

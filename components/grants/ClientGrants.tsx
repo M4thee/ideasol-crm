@@ -13,7 +13,11 @@ import {
   type GrantCase,
   type Delivery,
 } from "./api";
-type Listing = { cases: GrantProgress[]; canEdit: boolean; isAdmin: boolean };
+type Listing = {
+  cases: GrantProgress[];
+  canEdit: boolean;
+  canCheckConnection: boolean;
+};
 type Source = {
   saleId: string | null;
   sales: {
@@ -268,7 +272,7 @@ export default function ClientGrants({ clientId }: { clientId: string }) {
               )}
             </section>
           )}
-          {listing.canEdit && listing.isAdmin && <GrantConnection />}
+          {listing.canCheckConnection && <GrantConnection />}
         </>
       )}
     </div>
