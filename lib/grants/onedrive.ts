@@ -1,4 +1,8 @@
 import { GrantError } from "./auth";
+import {
+  readGrantMicrosoftConnection,
+  rotateGrantMicrosoftConnection,
+} from "./microsoft-connection";
 export type DriveItem = {
   id: string;
   name: string;
@@ -94,9 +98,14 @@ export class GrantOneDrive {
     readonly root: DriveItem,
     readonly driveId: string,
   ) {}
-  static async connect() {
+  static async connect(refreshOverride?: string) {
     const root = rootUrl();
+    const connection = refreshOverride
+      ? null
+      : await readGrantMicrosoftConnection();
     const refresh =
+      refreshOverride ||
+      connection?.refreshToken ||
       process.env.GRANTS_SHAREPOINT_REFRESH_TOKEN ||
       process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
     if (!refresh)
@@ -148,14 +157,25 @@ export class GrantOneDrive {
               : [],
         }),
       );
-      return data.access_token as string;
+      return {
+        accessToken: data.access_token as string,
+        refreshToken:
+          typeof data.refresh_token === "string" ? data.refresh_token : null,
+      };
     }
     // Use the same connected account for file writes and SharePoint sharing.
     // Application-only Graph permissions may allow reads but refuse folder creation.
-    const [token, sharePointToken] = await Promise.all([
+    const [graph, sharePoint] = await Promise.all([
       delegatedToken("https://graph.microsoft.com"),
       delegatedToken(root.origin),
     ]);
+    const token = graph.accessToken,
+      sharePointToken = sharePoint.accessToken;
+    if (connection && (sharePoint.refreshToken || graph.refreshToken))
+      await rotateGrantMicrosoftConnection(
+        connection.encrypted,
+        (sharePoint.refreshToken || graph.refreshToken)!,
+      );
     const shareId = "u!" + Buffer.from(root.href).toString("base64url");
     const r = await fetch(
       `https://graph.microsoft.com/v1.0/shares/${shareId}/driveItem`,

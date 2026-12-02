@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeMicrosoftAuthorizationCode } from "@/lib/microsoftGraph";
+import { grantMicrosoftCallback } from "@/lib/grants/microsoft-oauth-callback";
+import { grantOAuthCookie } from "@/lib/grants/microsoft-oauth-state";
 
 export async function GET(request: NextRequest) {
+  if (
+    request.nextUrl.searchParams.get("state")?.startsWith("grants.") ||
+    request.cookies.has(grantOAuthCookie)
+  )
+    return grantMicrosoftCallback(request);
   try {
     const url = new URL(request.url);
     const code = url.searchParams.get("code");
@@ -14,14 +21,14 @@ export async function GET(request: NextRequest) {
         {
           status: 400,
           headers: { "Content-Type": "text/html; charset=utf-8" },
-        }
+        },
       );
     }
 
     if (!code) {
       return NextResponse.json(
         { ok: false, error: "Brak parametru code z Microsoft OAuth." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -32,7 +39,7 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: { "Content-Type": "text/html; charset=utf-8" },
-      }
+      },
     );
   } catch (error) {
     return NextResponse.json(
@@ -43,7 +50,7 @@ export async function GET(request: NextRequest) {
             ? error.message
             : "Nieznany błąd Microsoft OAuth callback.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

@@ -661,7 +661,7 @@ test("OneDrive writes use the connected account, matching SharePoint protection"
     );
   };
   try {
-    const drive = await GrantOneDrive.connect();
+    const drive = await GrantOneDrive.connect("fixture-refresh");
     await drive.createFolder("test-fixture");
     assert(created);
     assert.deepEqual(resources.sort(), [
