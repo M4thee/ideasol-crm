@@ -426,7 +426,7 @@ export class GrantOneDrive {
       method: "POST",
       body: JSON.stringify({
         request: {
-          createLink: !shareId,
+          createLink: true,
           emailData: null,
           settings: {
             allowAnonymousAccess: true,

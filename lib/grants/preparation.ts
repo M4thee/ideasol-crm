@@ -34,7 +34,12 @@ export type PreparedCase = {
   data: Record<string, string>;
   status: string;
 };
-type Secret = { password: string; url?: string; linkId?: string };
+type Secret = {
+  password: string;
+  url?: string;
+  linkId?: string;
+  passwordAppliedVersion?: number;
+};
 export function grantPackageFingerprint(c: PreparedCase) {
   const files = [...(c.documents || []), ...(c.supporting_documents || [])]
     .map(({ path, fileName, sha256 }) => [path, fileName, sha256])
@@ -175,13 +180,18 @@ export async function prepareGrantFolder(
       "Zmieniono dysk OneDrive. Nie można kontynuować poprzedniej wysyłki.",
       409,
     );
-  if (!validGrantPassword(secret.password)) {
+  if (
+    !validGrantPassword(secret.password) ||
+    (secret.linkId && secret.passwordAppliedVersion !== 1)
+  ) {
     if (messagesStarted)
       throw new GrantError(
         "Hasło udostępnionego pakietu wymaga indywidualnej zmiany. Nie zmieniamy hasła wysłanego klientowi automatycznie.",
         409,
       );
-    const password = grantPassword();
+    const password = validGrantPassword(secret.password)
+      ? secret.password
+      : grantPassword();
     const link =
       secret.linkId && d.folder_id
         ? await drive.changeProtectedPassword(
@@ -190,7 +200,7 @@ export async function prepareGrantFolder(
             password,
           )
         : {};
-    Object.assign(secret, link, { password });
+    Object.assign(secret, link, { password, passwordAppliedVersion: 1 });
     await save({
       encrypted_secret: encryptGrantSecret(secret, c.id),
       ...(secret.linkId ? { link_id: secret.linkId } : {}),
@@ -198,7 +208,7 @@ export async function prepareGrantFolder(
   }
   if (!secret.linkId) {
     const link = await drive.protect(d.folder_id, secret.password);
-    Object.assign(secret, link);
+    Object.assign(secret, link, { passwordAppliedVersion: 1 });
     await save({
       link_id: link.linkId,
       encrypted_secret: encryptGrantSecret(secret, c.id),
