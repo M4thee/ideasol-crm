@@ -24,6 +24,7 @@ type Document = {
 export type PreparedCase = {
   id: string;
   client_id: string;
+  source_sale_id?: string | null;
   version: number;
   generated_version: number | null;
   supporting_revision: number;
@@ -82,7 +83,23 @@ export async function prepareGrantFolder(
   c: PreparedCase,
   drive: GrantOneDrive,
 ) {
-  const data = normalizeGrantData(c.data);
+  if (!c.source_sale_id)
+    throw new GrantError(
+      "Powiąż sprawę ze sprzedażą, aby utworzyć folder o numerze SID.",
+      422,
+    );
+  const sale = await actor.db
+    .from("sales")
+    .select("id,public_id,sale_public_id,public_sale_id")
+    .eq("id", c.source_sale_id)
+    .eq("client_id", c.client_id)
+    .maybeSingle();
+  const folderName = sale.data ? grantFolderName(sale.data) : "";
+  if (sale.error || !folderName)
+    throw new GrantError(
+      "Nie udało się potwierdzić numeru SID sprzedaży tego klienta.",
+      403,
+    );
   const inserted = await supabaseAdmin
     .from("grant_deliveries")
     .upsert(
@@ -166,17 +183,11 @@ export async function prepareGrantFolder(
     });
   }
   await drive.verify(d.folder_id, secret.linkId!);
-  if (!d.folder_name) {
-    const client = await actor.db
-      .from("clients")
-      .select("public_id")
-      .eq("id", c.client_id)
-      .single();
-    const name = await drive.rename(
-      d.folder_id,
-      grantFolderName(data),
-      String(client.data?.public_id || c.client_id.slice(0, 8)),
-    );
+  const collisionSuffix = c.id.slice(0, 8);
+  if (
+    ![folderName, `${folderName} (${collisionSuffix})`].includes(d.folder_name)
+  ) {
+    const name = await drive.rename(d.folder_id, folderName, collisionSuffix);
     await save({ folder_name: name });
   }
   if (!d.uploaded) {

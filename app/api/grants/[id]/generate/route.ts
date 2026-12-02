@@ -1,3 +1,6 @@
+import { grantSource } from "@/lib/grants/source";
+import { grantContractCost } from "@/lib/grants/prefill";
+import { assertCurrentAttorney } from "@/lib/grants/attorneys";
 import { randomUUID, createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
@@ -31,6 +34,25 @@ export async function POST(
       fields = validateGrantData(data);
     if (Object.keys(fields).length)
       throw new GrantError("Uzupełnij zaznaczone pola.", 422, fields);
+    await assertCurrentAttorney(data);
+    if (c.source_sale_id) {
+      const source = await grantSource(actor, c.client_id, c.source_sale_id);
+      const cost = grantContractCost(
+        data.storageType,
+        source.source.contractCosts,
+      );
+      if (
+        cost !== null &&
+        (!cost || Number(cost) !== Number(data.storageCost.replace(",", ".")))
+      )
+        throw new GrantError(
+          "Kwoty w umowie zmieniły się lub są niepełne. Odśwież formularz i zapisz dane przed generowaniem.",
+          409,
+          {
+            storageCost: "Sprawdź kwoty brutto magazynu i falownika w umowie.",
+          },
+        );
+    }
     lock = randomUUID();
     const claim = await supabaseAdmin
       .from("grant_cases")

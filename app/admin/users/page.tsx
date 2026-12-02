@@ -10,6 +10,7 @@ import Arimr2026AdminPanel from "@/components/calculator/Arimr2026AdminPanel";
 import GrantAdminPanel from "@/components/calculator/GrantAdminPanel";
 import InstallersAdmin from "@/components/admin/InstallersAdmin";
 import SmsTemplatesAdmin from "@/components/admin/SmsTemplatesAdmin";
+import GrantAttorneysAdmin from "@/components/admin/GrantAttorneysAdmin";
 import AuditLogsAdmin from "@/components/admin/AuditLogsAdmin";
 import {
   DEFAULT_ARIMR_2026_SETTINGS,
@@ -137,7 +138,7 @@ export default function AdminUsersPage() {
   });
 
   const [activeSection, setActiveSection] = useState<
-    "users" | "installers" | "tags" | "pricing" | "grant" | "sms" | "audit"
+    "users" | "installers" | "tags" | "pricing" | "grant" | "sms" | "audit" | "attorneys"
   >("users");
   const [adminStatus, setAdminStatus] = useState("");
   const [pricingOverrides, setPricingOverrides] = useState(DEFAULT_PRICING_OVERRIDES);
@@ -1907,6 +1908,11 @@ export default function AdminUsersPage() {
                 Instalatorzy
               </button>
 
+              <button type="button" onClick={() => setActiveSection("attorneys")}
+                className={activeSection === "attorneys" ? "rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm" : "rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900"}>
+                Pełnomocnicy
+              </button>
+
               <button
                 type="button"
                 onClick={() => setActiveSection("sms")}
@@ -2288,6 +2294,7 @@ export default function AdminUsersPage() {
             )}
 
             {activeSection === "installers" && <InstallersAdmin />}
+            {activeSection === "attorneys" && <GrantAttorneysAdmin />}
 
             {activeSection === "sms" && <SmsTemplatesAdmin />}
 

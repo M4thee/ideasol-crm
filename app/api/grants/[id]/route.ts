@@ -1,3 +1,6 @@
+import { grantSource } from "@/lib/grants/source";
+import { applyGrantContractCost } from "@/lib/grants/prefill";
+import { grantAttorneyData } from "@/lib/grants/attorneys";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   grantActor,
@@ -6,7 +9,7 @@ import {
   grantErrorResponse,
   GrantError,
 } from "@/lib/grants/auth";
-import { normalizeGrantData, validateGrantData } from "@/lib/grants/pme2";
+import { validateGrantData } from "@/lib/grants/pme2";
 import { grantPackageFingerprint } from "@/lib/grants/preparation";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: Context) {
@@ -63,7 +66,13 @@ export async function PATCH(request: Request, context: Context) {
         "Sprawę zmieniono w innym oknie. Odśwież dane.",
         409,
       );
-    const data = normalizeGrantData(body.data),
+    const source = c.source_sale_id
+      ? await grantSource(actor, c.client_id, c.source_sale_id)
+      : null;
+    const data = applyGrantContractCost(
+        await grantAttorneyData(body.data),
+        source?.source.contractCosts,
+      ),
       fields = validateGrantData(data, false);
     if (Object.keys(fields).length)
       throw new GrantError("Popraw zaznaczone pola.", 422, fields);
@@ -71,6 +80,9 @@ export async function PATCH(request: Request, context: Context) {
       .from("grant_cases")
       .update({
         data,
+        ...(source
+          ? { source_meta: { ...source.source, warnings: source.warnings } }
+          : {}),
         version: c.version + 1,
         status: "draft",
         documents: [],

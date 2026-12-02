@@ -80,7 +80,7 @@ export async function grantMicrosoftCallback(request: NextRequest) {
           redirect_uri: process.env.MICROSOFT_REDIRECT_URI || "",
           code_verifier: state.verifier,
           scope:
-            "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite",
+            "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite.All",
         }),
       },
     );

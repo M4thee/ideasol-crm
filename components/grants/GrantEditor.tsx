@@ -1,5 +1,12 @@
 "use client";
+import type { GrantAttorney } from "@/lib/grants/attorneys";
 import Link from "next/link";
+import GrantAddressField from "./GrantAddressField";
+import {
+  applyGrantContractCost,
+  grantContractCost,
+  editedGrantAddress,
+} from "@/lib/grants/prefill";
 import GrantPassword from "./GrantPassword";
 import GrantAttachments from "./GrantAttachments";
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +17,6 @@ import {
 import {
   PME2_SECTIONS,
   validateGrantData,
-  grantFolderName,
   type GrantData,
   normalizeGrantData,
   hasGrantDataChanges,
@@ -49,6 +55,21 @@ export default function GrantEditor({
     [notice, setNotice] = useState(""),
     [fields, setFields] = useState<Record<string, string>>({}),
     [confirmed, setConfirmed] = useState(false);
+  const [attorneys, setAttorneys] = useState<GrantAttorney[]>([]);
+  const [attorneyError, setAttorneyError] = useState("");
+  const [contractSource, setContractSource] = useState(initial.source_meta);
+  const [sourceError, setSourceError] = useState("");
+  const contractCost = grantContractCost(
+    data.storageType,
+    contractSource?.contractCosts,
+  );
+  const [showAddressDetails, setShowAddressDetails] = useState(() => {
+    const initialData = normalizeGrantData(initial.data);
+    return PME2_SECTIONS.find((s) => s.id === "location")!.fields.some(
+      (f) =>
+        f.required && (!f.when || f.when(initialData)) && !initialData[f.key],
+    );
+  });
   const operation = useRef(false),
     formRef = useRef<HTMLFormElement>(null);
   const dirty = hasGrantDataChanges(saved.data, data),
@@ -58,6 +79,65 @@ export default function GrantEditor({
     saved.documents.length === 3 &&
     saved.documents.every((d) => d.fileName.endsWith(".pdf")) &&
     !dirty;
+  useEffect(() => {
+    if (locked || !saved.source_sale_id) return;
+    const controller = new AbortController();
+    void grantApi<{ source: NonNullable<GrantCase["source_meta"]> }>(
+      `/prefill?clientId=${saved.client_id}&saleId=${saved.source_sale_id}`,
+      { signal: controller.signal },
+    )
+      .then(({ source }) => {
+        if (controller.signal.aborted) return;
+        setContractSource(source);
+        setSourceError("");
+        setData((current) =>
+          applyGrantContractCost(current, source.contractCosts),
+        );
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted)
+          setSourceError(
+            e instanceof Error
+              ? e.message
+              : "Nie udało się odczytać danych umowy.",
+          );
+      });
+    return () => controller.abort();
+  }, [saved.id, saved.client_id, saved.source_sale_id, locked]);
+  useEffect(() => {
+    if (locked) return;
+    const controller = new AbortController();
+    void grantApi<{ attorneys: GrantAttorney[] }>("/attorneys", {
+      signal: controller.signal,
+    })
+      .then(({ attorneys: list }) => {
+        if (controller.signal.aborted) return;
+        setAttorneys(list);
+        setData((current) => {
+          const person =
+            list.find((a) => a.id === current.attorneyId) ||
+            (!current.attorneyId && list.length === 1 ? list[0] : null);
+          return person
+            ? {
+                ...current,
+                attorneyId: person.id,
+                attorneyName: person.name,
+                attorneyPesel: person.pesel,
+                attorneyEmail: person.email,
+              }
+            : current;
+        });
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted)
+          setAttorneyError(
+            e instanceof Error
+              ? e.message
+              : "Nie udało się pobrać pełnomocników.",
+          );
+      });
+    return () => controller.abort();
+  }, [saved.id, locked]);
   useEffect(() => {
     if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => {
@@ -69,6 +149,7 @@ export default function GrantEditor({
   function accept(c: GrantCase) {
     setSaved(c);
     setData(normalizeGrantData(c.data));
+    setContractSource(c.source_meta);
     onChange(c);
   }
   function errors(e: unknown) {
@@ -77,6 +158,12 @@ export default function GrantEditor({
     );
     if (e instanceof GrantApiError) {
       setFields(e.fields || {});
+      if (
+        PME2_SECTIONS.find((s) => s.id === "location")!.fields.some(
+          (f) => e.fields?.[f.key],
+        )
+      )
+        setShowAddressDetails(true);
       const key = Object.keys(e.fields || {})[0];
       if (key)
         requestAnimationFrame(() =>
@@ -149,7 +236,7 @@ export default function GrantEditor({
   }
   const visible = PME2_SECTIONS.map((s) => ({
     ...s,
-    fields: s.fields.filter((f) => !f.when || f.when(data)),
+    fields: s.fields.filter((f) => !f.hidden && (!f.when || f.when(data))),
   })).filter((s) => s.fields.length);
   return (
     <div className="space-y-6">
@@ -206,6 +293,11 @@ export default function GrantEditor({
           </div>
         )}
       </div>
+      {sourceError && (
+        <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">
+          {sourceError} Odśwież formularz, aby pobrać kwoty i adresy z umowy.
+        </p>
+      )}
       <div role="alert" aria-live="assertive">
         {error && (
           <p className="rounded-2xl border border-red-300 bg-red-50 p-4 text-red-800 dark:bg-red-950 dark:text-red-200">
@@ -267,94 +359,217 @@ export default function GrantEditor({
               {s.description && (
                 <p className="mb-5 text-sm text-slate-500">{s.description}</p>
               )}
-              <div className="grid gap-5 md:grid-cols-2">
-                {s.fields.map((f) => {
-                  const props = {
-                    id: `grant-${f.key}`,
-                    name: f.key,
-                    value: data[f.key] || "",
-                    disabled: locked || !!busy || !!f.readonly,
-                    "aria-invalid": !!fields[f.key],
-                    "aria-describedby": fields[f.key]
-                      ? `error-${f.key}`
-                      : f.hint
-                        ? `hint-${f.key}`
-                        : undefined,
-                    onChange: (
-                      e: React.ChangeEvent<
-                        | HTMLInputElement
-                        | HTMLSelectElement
-                        | HTMLTextAreaElement
-                      >,
-                    ) => {
-                      setData((d) => ({ ...d, [f.key]: e.target.value }));
-                      setFields((prev) => ({ ...prev, [f.key]: "" }));
+              {s.id === "attorney" && !locked && (
+                <div className="mb-5">
+                  <label
+                    htmlFor="grant-attorneyId"
+                    className="text-sm font-semibold"
+                  >
+                    Pełnomocnik *
+                  </label>
+                  <select
+                    id="grant-attorneyId"
+                    value={data.attorneyId || ""}
+                    disabled={!!busy}
+                    aria-invalid={!!fields.attorneyId}
+                    className={`mt-2 min-h-12 w-full rounded-xl border bg-slate-50 p-3 dark:bg-slate-950 ${fields.attorneyId ? "border-red-500" : "border-slate-300"}`}
+                    onChange={(event) => {
+                      const person = attorneys.find(
+                        (a) => a.id === event.target.value,
+                      );
+                      setData((current) => ({
+                        ...current,
+                        attorneyId: person?.id || "",
+                        attorneyName: person?.name || "",
+                        attorneyPesel: person?.pesel || "",
+                        attorneyEmail: person?.email || "",
+                      }));
                       setConfirmed(false);
-                    },
-                    className: `mt-2 min-h-12 w-full rounded-xl border bg-slate-50 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-emerald-600 dark:bg-slate-950 ${fields[f.key] ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"}`,
-                  };
-                  return (
-                    <div
-                      key={f.key}
-                      className={f.type === "textarea" ? "md:col-span-2" : ""}
-                    >
-                      <label
-                        htmlFor={props.id}
-                        className="text-sm font-semibold"
+                      setFields((current) => ({ ...current, attorneyId: "" }));
+                    }}
+                  >
+                    <option value="">Wybierz pełnomocnika…</option>
+                    {attorneys.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} · {a.email}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-2 text-sm text-slate-500">
+                    Dane pochodzą z listy pełnomocników w panelu administratora.
+                    Firma i NIP są stałe.
+                  </p>
+                  {(attorneyError || fields.attorneyId) && (
+                    <p role="alert" className="mt-2 text-sm text-red-600">
+                      {attorneyError || fields.attorneyId}
+                    </p>
+                  )}
+                </div>
+              )}
+              {s.id === "location" && (
+                <div className="mb-5">
+                  <p className="text-sm text-slate-500">
+                    Dane adresowe są pobierane z wybranego adresu montażu.
+                    Uzupełnij brakujące informacje wymagane we wzorach
+                    dokumentów.
+                  </p>
+                  <button
+                    type="button"
+                    className={`${secondary} mt-3`}
+                    onClick={() => setShowAddressDetails(!showAddressDetails)}
+                    aria-expanded={showAddressDetails}
+                  >
+                    {showAddressDetails
+                      ? "Zwiń szczegóły adresu"
+                      : "Edytuj szczegóły adresu"}
+                  </button>
+                </div>
+              )}
+              <div className="grid gap-5 md:grid-cols-2">
+                {s.fields
+                  .filter(
+                    (f) =>
+                      f.key !== "attorneyId" &&
+                      (s.id !== "location" || showAddressDetails),
+                  )
+                  .map((f) => {
+                    const props = {
+                      id: `grant-${f.key}`,
+                      name: f.key,
+                      value: data[f.key] || "",
+                      disabled:
+                        locked ||
+                        !!busy ||
+                        !!f.readonly ||
+                        (f.key === "storageCost" && contractCost !== null),
+                      "aria-invalid": !!fields[f.key],
+                      "aria-describedby": fields[f.key]
+                        ? `error-${f.key}`
+                        : f.hint
+                          ? `hint-${f.key}`
+                          : undefined,
+                      onChange: (
+                        e: React.ChangeEvent<
+                          | HTMLInputElement
+                          | HTMLSelectElement
+                          | HTMLTextAreaElement
+                        >,
+                      ) => {
+                        const value = e.target.value;
+                        setData((d) =>
+                          f.key === "storageType"
+                            ? applyGrantContractCost(
+                                { ...d, storageType: value },
+                                contractSource?.contractCosts,
+                              )
+                            : { ...d, [f.key]: value },
+                        );
+                        setFields((prev) => ({ ...prev, [f.key]: "" }));
+                        setConfirmed(false);
+                      },
+                      className: `mt-2 min-h-12 w-full rounded-xl border bg-slate-50 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-emerald-600 dark:bg-slate-950 ${fields[f.key] ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"}`,
+                    };
+                    return (
+                      <div
+                        key={f.key}
+                        className={f.type === "textarea" ? "md:col-span-2" : ""}
                       >
-                        {f.label}
-                        {f.required ? " *" : ""}
-                        {saved.source_meta?.copiedFields?.includes(f.key) ? (
-                          <span className="ml-2 text-xs font-normal text-emerald-700">
-                            z CRM
-                          </span>
-                        ) : null}
-                      </label>
-                      {f.type === "select" ? (
-                        <select {...props}>
-                          <option value="">Wybierz…</option>
-                          {f.options?.map(([v, l]) => (
-                            <option key={v} value={v}>
-                              {l}
-                            </option>
-                          ))}
-                        </select>
-                      ) : f.type === "textarea" ? (
-                        <textarea
-                          {...props}
-                          rows={5}
-                          maxLength={f.max || 4000}
-                        />
-                      ) : (
-                        <input
-                          {...props}
-                          type={f.type === "number" ? "text" : f.type || "text"}
-                          inputMode={
-                            f.type === "number" ? "decimal" : undefined
-                          }
-                          maxLength={f.max || 200}
-                          autoComplete="off"
-                        />
-                      )}
-                      {f.hint && (
-                        <p
-                          id={`hint-${f.key}`}
-                          className="mt-1 text-xs text-slate-500"
+                        <label
+                          htmlFor={props.id}
+                          className="text-sm font-semibold"
                         >
-                          {f.hint}
-                        </p>
-                      )}
-                      {fields[f.key] && (
-                        <p
-                          id={`error-${f.key}`}
-                          className="mt-1 text-sm font-medium text-red-600 dark:text-red-300"
-                        >
-                          {fields[f.key]}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
+                          {f.label}
+                          {f.required ? " *" : ""}
+                          {saved.source_meta?.copiedFields?.includes(f.key) ? (
+                            <span className="ml-2 text-xs font-normal text-emerald-700">
+                              z CRM
+                            </span>
+                          ) : null}
+                        </label>
+                        {s.id === "addresses" ? (
+                          <GrantAddressField
+                            id={props.id}
+                            value={props.value}
+                            choices={contractSource?.addressChoices || []}
+                            disabled={locked || !!busy}
+                            invalid={!!fields[f.key]}
+                            describedBy={props["aria-describedby"]}
+                            onChange={(value, choice) => {
+                              if (f.key === "installationAddress")
+                                setShowAddressDetails(true);
+                              setData((current) => ({
+                                ...current,
+                                [f.key]: value,
+                                ...(f.key === "installationAddress"
+                                  ? choice?.location ||
+                                    editedGrantAddress(value)
+                                  : {}),
+                              }));
+                              setFields((current) => ({
+                                ...current,
+                                [f.key]: "",
+                              }));
+                              setConfirmed(false);
+                            }}
+                          />
+                        ) : f.type === "select" ? (
+                          <select {...props}>
+                            <option value="">Wybierz…</option>
+                            {f.options?.map(([v, l]) => (
+                              <option key={v} value={v}>
+                                {l}
+                              </option>
+                            ))}
+                          </select>
+                        ) : f.type === "textarea" ? (
+                          <textarea
+                            {...props}
+                            rows={5}
+                            maxLength={f.max || 4000}
+                          />
+                        ) : (
+                          <input
+                            {...props}
+                            type={
+                              f.type === "number" ? "text" : f.type || "text"
+                            }
+                            inputMode={
+                              f.type === "number" ? "decimal" : undefined
+                            }
+                            maxLength={f.max || 200}
+                            autoComplete="off"
+                          />
+                        )}
+                        {f.key === "storageCost" && contractCost !== null && (
+                          <p
+                            className={`mt-2 text-sm ${contractCost ? "text-emerald-700" : "text-amber-700"}`}
+                          >
+                            {contractCost
+                              ? data.storageType === "set"
+                                ? `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto + falownik ${contractSource?.contractCosts?.inverterGross} zł brutto.`
+                                : `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto.`
+                              : "Uzupełnij w sprzedaży kwotę brutto magazynu oraz — dla zestawu — falownika, a następnie odśwież formularz."}
+                          </p>
+                        )}
+                        {f.hint && (
+                          <p
+                            id={`hint-${f.key}`}
+                            className="mt-1 text-xs text-slate-500"
+                          >
+                            {f.hint}
+                          </p>
+                        )}
+                        {fields[f.key] && (
+                          <p
+                            id={`error-${f.key}`}
+                            className="mt-1 text-sm font-medium text-red-600 dark:text-red-300"
+                          >
+                            {fields[f.key]}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
               </div>
             </section>
           ))}
@@ -431,7 +646,9 @@ export default function GrantEditor({
                 ? "Dokumenty aktualne · ochrona hasłem sprawdzona"
                 : delivery?.folder_name
                   ? "Dokumenty wymagają przygotowania lub sprawdzenia"
-                  : `Planowana nazwa: ${grantFolderName(data) || "—"}`}
+                  : contractSource?.saleFolderName
+                    ? `Planowana nazwa: ${contractSource.saleFolderName}`
+                    : "Folder wymaga powiązania sprawy ze sprzedażą SID."}
             </p>
           </div>
           <div>

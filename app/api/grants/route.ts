@@ -8,7 +8,7 @@ import {
   GrantError,
   uuid,
 } from "@/lib/grants/auth";
-import { normalizeGrantData } from "@/lib/grants/pme2";
+import { grantAttorneyData } from "@/lib/grants/attorneys";
 import { grantSource } from "@/lib/grants/source";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
@@ -66,7 +66,7 @@ export async function POST(request: Request) {
       body.clientId,
       typeof body.saleId === "string" ? body.saleId : null,
     );
-    const data = normalizeGrantData(source.data);
+    const data = await grantAttorneyData(source.data);
     const result = await supabaseAdmin
       .from("grant_cases")
       .insert({

@@ -139,7 +139,7 @@ export default function GrantAttachments({
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
         Dodaj pliki w odpowiednich sekcjach. Ustawiona kolejność będzie
         kolejnością stron w PDF. Gotowe dokumenty trafią do folderu klienta po
-        uruchomieniu wysyłki.
+        kliknięciu „Przygotuj folder i dokumenty”.
       </p>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
         PDF, JPG, PNG lub WebP · do 30 plików w sekcji · 20 MB na plik · 80 MB

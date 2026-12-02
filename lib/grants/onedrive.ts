@@ -1,3 +1,4 @@
+import { GRANT_MICROSOFT_ACCOUNT } from "./microsoft-account";
 import { GrantError } from "./auth";
 import {
   readGrantMicrosoftConnection,
@@ -8,7 +9,7 @@ export type DriveItem = {
   name: string;
   eTag?: string;
   folder?: unknown;
-  parentReference?: { driveId: string };
+  parentReference?: { driveId: string; id?: string };
   sharepointIds?: { siteUrl: string; listId: string; listItemId: string };
 };
 type ShareLink = {
@@ -114,6 +115,11 @@ export class GrantOneDrive {
         "Microsoft 365 wymaga połączenia konta do zabezpieczania folderów hasłem.",
         503,
       );
+    const filesScope =
+      refreshOverride ||
+      connection?.accountLabel?.toLowerCase() === GRANT_MICROSOFT_ACCOUNT
+        ? "Files.ReadWrite.All"
+        : "Files.ReadWrite";
     async function delegatedToken(resource: string) {
       const response = await fetch(
         `https://login.microsoftonline.com/${encodeURIComponent(process.env.MICROSOFT_TENANT_ID || "")}/oauth2/v2.0/token`,
@@ -129,7 +135,7 @@ export class GrantOneDrive {
             // Teams audience when the account gains access to a second API.
             scope:
               resource === "https://graph.microsoft.com"
-                ? `${resource}/Files.ReadWrite ${resource}/User.Read`
+                ? `${resource}/${filesScope} ${resource}/User.Read`
                 : `${resource}/AllSites.FullControl`,
           }),
           signal: AbortSignal.timeout(20000),
@@ -308,6 +314,16 @@ export class GrantOneDrive {
     const item = await this.item(id),
       s = item.sharepointIds;
     if (
+      !item.folder ||
+      id === this.root.id ||
+      item.parentReference?.id !== this.root.id ||
+      item.parentReference?.driveId !== this.driveId
+    )
+      throw new GrantError(
+        "Folder klienta nie znajduje się bezpośrednio w skonfigurowanym folderze PME2. Operacja została wstrzymana.",
+        503,
+      );
+    if (
       !s ||
       new URL(s.siteUrl).origin !== this.origin ||
       !/^[a-f0-9-]{36}$/i.test(s.listId) ||
@@ -343,6 +359,7 @@ export class GrantOneDrive {
     return body.trim() ? unwrap(JSON.parse(body)) : {};
   }
   async createFolder(caseId: string) {
+    await this.verifyPrivateRoot();
     const name = `_CRM-PME2-${caseId}`;
     const r = await this.graph(
       `/items/${encodeURIComponent(this.root.id)}/children`,
@@ -412,6 +429,7 @@ export class GrantOneDrive {
     return { url: link.Url, linkId: link.ShareId };
   }
   async verify(id: string, linkId: string) {
+    await this.verifyPrivateRoot();
     const base = await this.spBase(id),
       isolated = await this.sp(`${base}?$select=HasUniqueRoleAssignments`);
     if (isolated.HasUniqueRoleAssignments !== true)
@@ -454,8 +472,40 @@ export class GrantOneDrive {
       );
     return { url: link.Url, linkId: link.ShareId };
   }
-  async rename(id: string, name: string, clientNumber: string) {
-    for (const candidate of [name, `${name} (${clientNumber})`]) {
+  async verifyPrivateRoot() {
+    // Anonymous access must never enumerate PME2 or the enclosing document library.
+    // Do not change their ACLs here: fail closed if an administrator shares them.
+    for (const path of [
+      `/items/${encodeURIComponent(this.root.id)}/permissions`,
+      "/root/permissions",
+    ]) {
+      const response = await this.graph(path);
+      if (!response.ok)
+        throw await oneDriveError(
+          response,
+          "verify-private-root",
+          "Nie udało się sprawdzić prywatności folderu PME2 i biblioteki Dotacje.",
+        );
+      const permissions = await response.json();
+      if (!Array.isArray(permissions.value) || permissions["@odata.nextLink"])
+        throw new GrantError(
+          "Nie potwierdzono pełnej listy uprawnień folderu bazowego. Operacja została wstrzymana.",
+          503,
+        );
+      if (
+        permissions.value.some(
+          (permission: unknown) =>
+            object(object(permission).link).scope === "anonymous",
+        )
+      )
+        throw new GrantError(
+          "Folder PME2 lub biblioteka Dotacje ma link publiczny. Usuń ten link przed przygotowaniem dokumentów klientów.",
+          503,
+        );
+    }
+  }
+  async rename(id: string, name: string, caseSuffix: string) {
+    for (const candidate of [name, `${name} (${caseSuffix})`]) {
       const r = await this.graph(`/items/${encodeURIComponent(id)}`, {
         method: "PATCH",
         body: JSON.stringify({
@@ -467,7 +517,7 @@ export class GrantOneDrive {
       if (r.status !== 409) break;
     }
     throw new GrantError(
-      "Nie udało się nadać folderowi nazwy klienta. Sprawdź kolizję nazw w OneDrive.",
+      "Nie udało się nadać folderowi numeru SID. Sprawdź kolizję nazw w SharePoint.",
       503,
     );
   }

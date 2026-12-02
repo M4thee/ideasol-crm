@@ -1,4 +1,8 @@
 import { supabase } from "@/lib/supabase";
+import type {
+  GrantContractCosts,
+  GrantAddressChoice,
+} from "@/lib/grants/prefill";
 import type { GrantAttachment } from "@/lib/grants/attachment-spec";
 export class GrantApiError extends Error {
   constructor(
@@ -46,6 +50,9 @@ export type GrantCase = {
   source_sale_id?: string | null;
   source_meta?: {
     saleNumber?: string;
+    saleFolderName?: string;
+    contractCosts?: GrantContractCosts | null;
+    addressChoices?: GrantAddressChoice[];
     copiedFields?: string[];
     warnings?: string[];
     plannedInstallationDate?: string;

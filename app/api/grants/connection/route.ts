@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       redirect_uri: redirect.href,
       response_mode: "query",
       scope:
-        "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite",
+        "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite.All",
       prompt: "select_account",
       login_hint: GRANT_MICROSOFT_ACCOUNT,
       state: state.state,

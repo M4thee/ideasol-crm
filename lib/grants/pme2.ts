@@ -18,6 +18,7 @@ export type GrantField = {
   type?: "text" | "email" | "tel" | "date" | "number" | "textarea" | "select";
   required?: boolean;
   readonly?: boolean;
+  hidden?: boolean;
   options?: readonly (readonly [string, string])[];
   hint?: string;
   when?: (data: GrantData) => boolean;
@@ -87,7 +88,7 @@ export const PME2_SECTIONS: {
     id: "addresses",
     title: "Adres klienta i adres do korespondencji",
     description:
-      "Dane pobierane ze sprzedaży. Adres inwestycji znajduje się w osobnej sekcji.",
+      "Wybierz adres zapisany w umowie. Opcja „Edytuj” pozwala wprowadzić poprawkę.",
     fields: [
       {
         key: "clientAddress",
@@ -103,7 +104,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "installationAddress",
-        label: "Adres montażu zapisany w sprzedaży",
+        label: "Adres montażu",
         type: "textarea",
         max: 500,
         hint: "Dane poniżej muszą odpowiadać temu adresowi — to one trafią do załączników.",
@@ -177,7 +178,7 @@ export const PME2_SECTIONS: {
     id: "osd",
     title: "Dane z OSD",
     description:
-      "Przepisz dane z zaświadczenia OSD. Nazwę operatora, PPE i numer dokumentu zachowujemy w sprawie; wzór protokołu zawiera datę przyłączenia.",
+      "Operator i PPE są pobierane z umowy. Uzupełnij datę przyłączenia wymaganą we wzorze protokołu.",
     fields: [
       {
         key: "osdName",
@@ -186,12 +187,19 @@ export const PME2_SECTIONS: {
         max: 100,
       },
       { key: "ppe", label: "Numer PPE", required: true, max: 40 },
-      { key: "osdDocumentNumber", label: "Numer zaświadczenia OSD", max: 100 },
+      {
+        key: "osdDocumentNumber",
+        label: "Numer zaświadczenia OSD",
+        max: 100,
+        hidden: true,
+        when: () => false,
+      },
       {
         key: "osdDocumentDate",
+        hidden: true,
+        when: () => false,
         label: "Data zaświadczenia OSD",
         type: "date",
-        required: true,
       },
       {
         key: "connectionDate",
@@ -204,7 +212,9 @@ export const PME2_SECTIONS: {
   },
   {
     id: "scope",
-    title: "Zakres prac i wykonawca",
+    title: "Zakres prac",
+    description:
+      "Wykonawca: IdeaSol Sp. z o.o., ul. Złota 23/101, 25-015 Kielce, NIP 9592095104. Dane i pieczątki są uzupełniane automatycznie.",
     fields: [
       {
         key: "storageType",
@@ -233,6 +243,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorName",
+        hidden: true,
         readonly: true,
         label: "Pełna nazwa wykonawcy",
         required: true,
@@ -241,6 +252,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorAddress",
+        hidden: true,
         readonly: true,
         label: "Adres wykonawcy",
         required: true,
@@ -249,6 +261,7 @@ export const PME2_SECTIONS: {
       },
       {
         key: "contractorNip",
+        hidden: true,
         readonly: true,
         label: "NIP wykonawcy",
         required: true,
@@ -448,21 +461,38 @@ export const PME2_SECTIONS: {
     id: "attorney",
     title: "Pełnomocnictwo",
     fields: [
+      { key: "attorneyId", label: "Pełnomocnik", max: 36 },
+      {
+        key: "attorneyEmail",
+        label: "E-mail pełnomocnika",
+        type: "email",
+        readonly: true,
+        max: 254,
+      },
+      {
+        key: "attorneyNip",
+        label: "NIP firmy pełnomocnika",
+        readonly: true,
+        max: 10,
+      },
       {
         key: "attorneyName",
         label: "Imię i nazwisko pełnomocnika",
+        readonly: true,
         required: true,
         max: 100,
       },
       {
         key: "attorneyPesel",
         label: "PESEL pełnomocnika",
+        readonly: true,
         required: true,
         max: 11,
       },
       {
         key: "attorneyEmployer",
-        label: "Firma pełnomocnika lub NIE DOTYCZY",
+        label: "Firma pełnomocnika",
+        readonly: true,
         required: true,
         max: 160,
       },
@@ -495,6 +525,8 @@ export function normalizeGrantData(input: unknown): GrantData {
       ]),
     ),
     ...GRANT_CONTRACTOR,
+    attorneyEmployer: GRANT_CONTRACTOR.contractorName,
+    attorneyNip: GRANT_CONTRACTOR.contractorNip,
   };
 }
 export function hasGrantDataChanges(saved: unknown, current: GrantData) {
@@ -602,12 +634,17 @@ export function validateGrantData(data: GrantData, complete = true) {
       "Data przyłączenia nie może poprzedzać zakończenia montażu.";
   return errors;
 }
-export function grantFolderName(data: GrantData) {
-  return `${data.lastName} ${Array.from(data.firstName)[0] || ""}`
-    .normalize("NFC")
-    .replace(/["*:<>?\/\\|\x00-\x1F]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[. ]+$/g, "")
-    .slice(0, 120);
+export function grantFolderName(sale: Record<string, unknown>) {
+  for (const value of [sale.sale_public_id, sale.public_sale_id]) {
+    if (typeof value === "string" && /^SID\d{1,20}$/i.test(value.trim()))
+      return value.trim().toUpperCase();
+  }
+  const number = String(sale.public_id ?? "");
+  if (/^[1-9]\d{0,19}$/.test(number)) return `SID${number.padStart(6, "0")}`;
+  if (
+    typeof sale.id === "string" &&
+    /^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(sale.id)
+  )
+    return `SID-${sale.id.slice(0, 8).toUpperCase()}`;
+  return "";
 }

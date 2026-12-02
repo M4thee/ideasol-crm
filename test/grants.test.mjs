@@ -44,9 +44,13 @@ const {
   validateGrantData,
   grantFolderName,
 } = await import("../lib/grants/pme2.ts");
-const { prefillGrant, mergeMissingGrantData } = await import(
-  "../lib/grants/prefill.ts"
-);
+const {
+  prefillGrant,
+  mergeMissingGrantData,
+  grantContractCost,
+  applyGrantContractCost,
+  editedGrantAddress,
+} = await import("../lib/grants/prefill.ts");
 const { generateGrantDocuments, fillGrantTemplate, grantDocumentValues } =
   await import("../lib/grants/documents.ts");
 const { deliverGrantOnce } = await import("../lib/grants/delivery.ts");
@@ -124,6 +128,8 @@ const fixture = normalizeGrantData({
   emsExternal: "no",
   cyberInformed: "yes",
   etsiInformed: "yes",
+  attorneyId: "00000000-0000-4000-8000-000000000001",
+  attorneyEmail: "anna@example.invalid",
   attorneyName: "Anna Testowa",
   attorneyPesel: "44051401458",
   attorneyEmployer: "IdeaSol Sp. z o.o.",
@@ -180,8 +186,14 @@ test("starszy zapis używa tych samych domyślnych wartości co formularz, a edy
       key,
     );
   }
-  assert.equal(hasGrantDataChanges(stored, { ...reopened, firstName: "Jan " }), true);
-  assert.equal(hasGrantDataChanges(stored, { ...reopened, lastName: "" }), true);
+  assert.equal(
+    hasGrantDataChanges(stored, { ...reopened, firstName: "Jan " }),
+    true,
+  );
+  assert.equal(
+    hasGrantDataChanges(stored, { ...reopened, lastName: "" }),
+    true,
+  );
 });
 test("kompletny pakiet, draft i błędne dane", () => {
   assert.deepEqual(validateGrantData(fixture), {});
@@ -194,8 +206,16 @@ test("kompletny pakiet, draft i błędne dane", () => {
     validateGrantData({ ...fixture, bankAccount: "0".repeat(26) }).bankAccount,
   );
   assert.ok(
-    validateGrantData({ ...fixture, osdDocumentDate: "2026-02-31" })
-      .osdDocumentDate,
+    validateGrantData({ ...fixture, connectionDate: "2026-02-31" })
+      .connectionDate,
+  );
+  assert.deepEqual(
+    validateGrantData({
+      ...fixture,
+      osdDocumentNumber: "",
+      osdDocumentDate: "",
+    }),
+    {},
   );
   assert.ok(
     validateGrantData({ ...fixture, storageSerials: "A\nA\nC\nD" })
@@ -326,6 +346,76 @@ test("kwoty z umowy obsługują przecinki i spacje bez NaN", () => {
   sale.customer_data.contract_storage_gross_after_discount = "do ustalenia";
   assert.equal(prefillGrant({}, sale).data.storageCost, "");
 });
+test("zmiana zakresu prac przelicza koszt brutto z umowy bez ręcznej kwoty", () => {
+  const costs = {
+    installationCount: 1,
+    storageGross: "20 000,55",
+    inverterGross: "5 000,16",
+  };
+  assert.equal(grantContractCost("set", costs), "25000.71");
+  assert.equal(grantContractCost("storage", costs), "20000.55");
+  const data = applyGrantContractCost(
+    { storageType: "storage", storageCost: "999999" },
+    costs,
+  );
+  assert.equal(data.storageCost, "20000.55");
+  assert.equal(
+    applyGrantContractCost({ ...data, storageType: "set" }, costs).storageCost,
+    "25000.71",
+  );
+  assert.equal(grantContractCost("set", { ...costs, inverterGross: "" }), "");
+  assert.equal(
+    grantContractCost("storage", { ...costs, inverterGross: "" }),
+    "20000.55",
+  );
+  assert.equal(
+    grantContractCost("set", { ...costs, storageGross: "1.123" }),
+    "",
+  );
+  assert.equal(
+    grantContractCost("set", { ...costs, installationCount: 2 }),
+    null,
+  );
+  assert.equal(grantContractCost("storage", null), null);
+});
+test("listy adresów przenoszą adres z umowy i rozdzielają dom oraz lokal", () => {
+  const { source } = prefillGrant(
+    {},
+    {
+      customer_data: {
+        contract_address: "Domowa 1/2, 25-015 Kielce",
+        installation_address: "Montażowa 3/4, 26-026 Bilcza",
+        correspondence_address: "Pocztowa 5, 25-001 Kielce",
+        installation_province: "świętokrzyskie",
+        installation_county: "kielecki",
+        installation_commune: "Morawica",
+        contract_storage_gross_after_discount: "12 345,67",
+        contract_inverter_gross_after_discount: "5 678,90",
+      },
+    },
+  );
+  assert.deepEqual(
+    source.addressChoices.map((a) => a.id),
+    ["contract", "installation", "correspondence"],
+  );
+  const installation = source.addressChoices[1];
+  assert.equal(installation.location.buildingNumber, "3");
+  assert.equal(installation.location.apartmentNumber, "4");
+  assert.equal(installation.location.city, "Bilcza");
+  assert.equal(installation.location.commune, "Morawica");
+  assert.equal(grantContractCost("set", source.contractCosts), "18024.57");
+  assert.equal(source.addressChoices[0].location.commune, "");
+});
+test("ręcznie zmieniony adres usuwa stare szczegóły lokalizacji", () => {
+  const updated = editedGrantAddress("Nowa 7/8, 30-001 Kraków");
+  assert.equal(updated.street, "Nowa");
+  assert.equal(updated.apartmentNumber, "8");
+  assert.equal(updated.province, "");
+  assert.equal(updated.postOffice, "");
+  const unstructured = editedGrantAddress("Działka 125, obręb Bilcza");
+  assert.equal(unstructured.buildingNumber, "");
+  assert.equal(unstructured.city, "");
+});
 test("nie przenosi danych drugiego klienta ani terminu planowanego do daty odbioru", () => {
   const r = prefillGrant(
     { full_name: "Jan Test" },
@@ -380,12 +470,17 @@ test("odświeżanie tylko pustych pól nie nadpisuje poprawki użytkownika", () 
     { city: "Bilcza", ppe: "123" },
   );
 });
-test("folder: nazwisko, inicjał i bez znaków ścieżki", () => {
-  assert.equal(grantFolderName(fixture), "Żółkiewski J");
+test("folder używa SID sprzedaży i nigdy danych osobowych", () => {
   assert.equal(
-    grantFolderName({ ...fixture, lastName: "Nowak/Kowalski" }),
-    "Nowak Kowalski J",
+    grantFolderName({ sale_public_id: "SID000128", public_id: 136 }),
+    "SID000128",
   );
+  assert.equal(grantFolderName({ public_id: 136 }), "SID000136");
+  assert.equal(
+    grantFolderName({ ...fixture, sale_public_id: "../../Kowalski" }),
+    "",
+  );
+  assert.equal(grantFolderName(fixture), "");
 });
 test("pakiet zachowuje wszystkie części wzorów poza uzupełnianymi polami", async () => {
   const docs = ["dnsh", "protokol", "pelnomocnictwo"].map((id) => ({
@@ -725,6 +820,8 @@ test("OneDrive writes use the connected account, matching SharePoint protection"
       });
     }
     assert.equal(init.headers.Authorization, "Bearer graph-user-token");
+    if (String(url).endsWith("/permissions"))
+      return Response.json({ value: [] });
     if (String(url).includes("/shares/"))
       return Response.json({
         id: "root",
@@ -750,7 +847,7 @@ test("OneDrive writes use the connected account, matching SharePoint protection"
     assert(created);
     assert.deepEqual(resources.sort(), [
       "https://example-my.sharepoint.com/AllSites.FullControl",
-      "https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read",
+      "https://graph.microsoft.com/Files.ReadWrite.All https://graph.microsoft.com/User.Read",
     ]);
   } finally {
     globalThis.fetch = previousFetch;
@@ -779,6 +876,8 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     ShareId: "protected-link",
   };
   let extra = false,
+    publicRoot = false,
+    wrongParent = false,
     isolation = false,
     shared = false;
   globalThis.fetch = async (input, init) => {
@@ -786,6 +885,10 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     if (url.hostname === "login.microsoftonline.com")
       return Response.json({ access_token: "fixture" });
     if (url.hostname === "graph.microsoft.com") {
+      if (url.pathname.endsWith("/permissions"))
+        return Response.json({
+          value: publicRoot ? [{ link: { scope: "anonymous" } }] : [],
+        });
       if (url.pathname.includes("/shares/"))
         return Response.json({
           id: "root",
@@ -797,6 +900,10 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
         id: "test",
         name: "_CRM-PME2-test-fixture",
         folder: {},
+        parentReference: {
+          driveId: "drive",
+          id: wrongParent ? "sibling" : "root",
+        },
         sharepointIds: {
           siteUrl: `${origin}/personal/test`,
           listId: "00000000-0000-4000-8000-000000000001",
@@ -850,6 +957,24 @@ test("OneDrive sprawdza rozszerzone uprawnienia i odrzuca drugi publiczny link",
     await assert.rejects(
       () => drive.verify("test", link.ShareId),
       /dodatkowy link publiczny/,
+    );
+    extra = false;
+    publicRoot = true;
+    await assert.rejects(
+      () => drive.verify("test", link.ShareId),
+      /ma link publiczny/,
+    );
+    publicRoot = false;
+    wrongParent = true;
+    await assert.rejects(
+      () => drive.verify("test", link.ShareId),
+      /bezpośrednio/,
+    );
+    wrongParent = false;
+    isolation = false;
+    await assert.rejects(
+      () => drive.verify("test", link.ShareId),
+      /odziedziczył/,
     );
   } finally {
     globalThis.fetch = originalFetch;

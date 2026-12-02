@@ -1,4 +1,4 @@
-import { normalizeGrantData, type GrantData } from "./pme2";
+import { normalizeGrantData, grantFolderName, type GrantData } from "./pme2";
 import { getSaleInstallationCount } from "../installationCount";
 import { OSD_OPTIONS } from "../ppeValidation";
 type Row = Record<string, unknown>;
@@ -13,6 +13,79 @@ const text = (...values: unknown[]) => {
   return v === undefined ? "" : String(v).trim();
 };
 const join = (...v: string[]) => v.filter(Boolean).join(" ");
+export type GrantContractCosts = {
+  installationCount: number;
+  storageGross: string;
+  inverterGross: string;
+};
+export type GrantAddressChoice = {
+  id: string;
+  label: string;
+  value: string;
+  location: GrantData;
+};
+const emptyAddress = () => ({ street: "", building: "", postal: "", city: "" });
+function parseAddress(raw: string) {
+  const match = raw.match(
+    /^(.+?)\s+(\d[\w/.-]*),?\s+(\d{2}-\d{3})\s+([^,]+)$/u,
+  );
+  return match
+    ? { street: match[1], building: match[2], postal: match[3], city: match[4] }
+    : null;
+}
+function addressLocation(address: ReturnType<typeof emptyAddress>): GrantData {
+  const building = address.building.match(/^([^/]+)\/([^/]+)$/);
+  return {
+    street: address.street,
+    city: address.city,
+    postalCode: address.postal,
+    buildingNumber: building ? building[1] : address.building,
+    apartmentNumber: building ? building[2] : "",
+    noStreet: address.street ? "no" : "",
+    noBuilding: address.building ? "no" : "",
+    noApartment: building ? "no" : address.building ? "yes" : "",
+    plotNumber: "",
+    postOffice: "",
+    province: "",
+    county: "",
+    commune: "",
+  };
+}
+export function editedGrantAddress(value: string) {
+  return addressLocation(parseAddress(value) || emptyAddress());
+}
+/** Currency is added in cents; blank/invalid components never become a zero price. */
+export function grantContractCost(
+  storageType: string,
+  costs?: GrantContractCosts | null,
+): string | null {
+  if (
+    !costs ||
+    costs.installationCount !== 1 ||
+    !["set", "storage"].includes(storageType)
+  )
+    return null;
+  const cents = (raw: string) => {
+    const value = raw.replace(/\s/g, "").replace(",", ".");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
+    const [whole, fraction = ""] = value.split(".");
+    const amount = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+    return Number.isSafeInteger(amount) ? amount : null;
+  };
+  const storage = cents(costs.storageGross),
+    inverter = cents(costs.inverterGross);
+  if (storage === null || (storageType === "set" && inverter === null))
+    return "";
+  const total = storage + (storageType === "set" ? inverter! : 0);
+  return Number.isSafeInteger(total) ? String(total / 100) : "";
+}
+export function applyGrantContractCost(
+  data: GrantData,
+  costs?: GrantContractCosts | null,
+): GrantData {
+  const cost = grantContractCost(data.storageType, costs);
+  return cost === null ? data : { ...data, storageCost: cost };
+}
 /** Use recorded sale data first. Never substitute a different person's identity or an installer/company bank account. */
 export function prefillGrant(client: Row, sale: Row | null = null) {
   const s = sale || {},
@@ -34,25 +107,6 @@ export function prefillGrant(client: Row, sale: Row | null = null) {
     names = fullName.split(/\s+/);
   // IdeaSign edits display addresses without replacing the original structured sale columns.
   // Treat each address as one source so a newer address cannot inherit stale components.
-  const emptyAddress = () => ({
-    street: "",
-    building: "",
-    postal: "",
-    city: "",
-  });
-  const parseAddress = (raw: string) => {
-    const match = raw.match(
-      /^(.+?)\s+(\d[\w/.-]*),?\s+(\d{2}-\d{3})\s+([^,]+)$/u,
-    );
-    return match
-      ? {
-          street: match[1],
-          building: match[2],
-          postal: match[3],
-          city: match[4],
-        }
-      : null;
-  };
   const fromFields = (row: Row, prefix: string) => ({
     street: text(row[prefix + "street"]),
     building: text(row[prefix + "building_number"], row[prefix + "building"]),
@@ -126,20 +180,12 @@ export function prefillGrant(client: Row, sale: Row | null = null) {
       c.contract_inverter_gross_after_discount,
       c.contract_inverter_gross,
     );
-  const amount = (raw: string) => {
-    const normalized = raw.replace(/\s/g, "").replace(",", ".");
-    return /^\d+(?:\.\d{1,2})?$/.test(normalized) ? Number(normalized) : null;
+  const contractCosts: GrantContractCosts = {
+    installationCount: count,
+    storageGross: storagePrice,
+    inverterGross: inverterPrice,
   };
-  let storageCost = "";
-  if (count === 1 && storagePrice) {
-    const storage = amount(storagePrice),
-      inverter = amount(inverterPrice);
-    if (storage !== null) {
-      if (storageType === "storage") storageCost = String(storage);
-      else if (storageType === "set" && inverter !== null)
-        storageCost = String(Math.round((storage + inverter) * 100) / 100);
-    }
-  }
+  const storageCost = grantContractCost(storageType, contractCosts) ?? "";
   if (count > 1)
     warnings.push(
       "Sprzedaż obejmuje kilka instalacji. Sprawdź adres, PPE i dane urządzeń dla tej inwestycji. Nie przenosimy łącznych kwot do kosztu jednej instalacji.",
@@ -185,6 +231,7 @@ export function prefillGrant(client: Row, sale: Row | null = null) {
     warnings,
     source: {
       saleId: text(s.id),
+      saleFolderName: sale ? grantFolderName(sale) : "",
       saleNumber: text(
         s.contract_number,
         s.sale_public_id,
@@ -193,6 +240,32 @@ export function prefillGrant(client: Row, sale: Row | null = null) {
         s.public_id,
       ),
       installationCount: count,
+      contractCosts: sale ? contractCosts : null,
+      addressChoices: [
+        {
+          id: "contract",
+          label: "Adres klienta z umowy",
+          value: contractAddress,
+          location: addressLocation(contract),
+        },
+        {
+          id: "installation",
+          label: "Adres montażu z umowy",
+          value: rawInstallation,
+          location: {
+            ...addressLocation(installation),
+            province: data.province,
+            county: data.county,
+            commune: data.commune,
+          },
+        },
+        {
+          id: "correspondence",
+          label: "Adres korespondencyjny z umowy",
+          value: text(c.correspondence_address),
+          location: editedGrantAddress(text(c.correspondence_address)),
+        },
+      ].filter((option) => option.value) satisfies GrantAddressChoice[],
       plannedInstallationDate: text(s.installation_date),
       copiedFields: Object.keys(data).filter((k) => data[k]),
     },
