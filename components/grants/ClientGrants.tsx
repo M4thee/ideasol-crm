@@ -123,6 +123,20 @@ export default function ClientGrants({
       setDelivery(null);
     }
   }
+  if (listing?.canEdit && active)
+    return (
+      <GrantEditor
+        key={active.id}
+        initial={active}
+        delivery={delivery}
+        onHistoryChange={onHistoryChange}
+        onChange={(c) => setActive(c)}
+        onBack={() => {
+          setActive(null);
+          void run(reload);
+        }}
+      />
+    );
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -177,20 +191,7 @@ export default function ClientGrants({
               }}
             />
           ))}
-          {listing.canEdit && active ? (
-            <GrantEditor
-              key={active.id}
-              initial={active}
-              delivery={delivery}
-              onHistoryChange={onHistoryChange}
-              onChange={(c) => setActive(c)}
-              onBack={() => {
-                setActive(null);
-                void run(reload);
-              }}
-            />
-          ) : (
-            listing.canEdit &&
+          {listing.canEdit &&
             listing.cases.map((c) => (
               <button
                 key={c.case_id}
@@ -200,8 +201,7 @@ export default function ClientGrants({
               >
                 Dane i dokumenty PME2
               </button>
-            ))
-          )}
+            ))}
           {!listing.cases.length && (
             <section className={panel}>
               <h3 className="text-lg font-bold">Brak wniosku o dotację</h3>

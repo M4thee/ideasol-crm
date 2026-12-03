@@ -1,6 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
-import { hasSplitGrantFolders } from "@/lib/grants/folder-layout";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
   ATTACHMENT_BUCKET,
@@ -14,26 +13,46 @@ import {
 import {
   grantApi,
   GrantApiError,
-  panel,
   button,
   secondary,
   type GrantCase,
 } from "./api";
+import {
+  GrantDocumentIcon,
+  GrantProcessing,
+  GrantStepSurface,
+} from "./GrantWizardPresentation";
+
 type Props = {
   c: GrantCase;
+  index: number;
   busy: boolean;
   locked: boolean;
   run: (label: string, action: () => Promise<void>) => Promise<void>;
   onChange: (c: GrantCase) => void;
   onPendingChange?: (pending: boolean) => void;
+  onNext: () => void;
+  onBack: () => void;
+};
+const instructions: Record<AttachmentKind, string> = {
+  invoices:
+    "Dodaj fakturę końcową i fakturę zaliczkową, jeśli była wystawiona.",
+  payments: "Dodaj potwierdzenie wpłaty zaliczki oraz płatności końcowej.",
+  osd: "Dodaj zaświadczenie OSD potwierdzające przyłączenie instalacji.",
+  photos: "Dodaj zdjęcia zamontowanego magazynu, falownika i instalacji.",
+  product: "Wybierz kartę sprzedanego magazynu lub dodaj własny plik.",
+  bank: "Dodaj dokument potwierdzający numer rachunku bankowego klienta.",
 };
 export default function GrantAttachments({
   c,
+  index,
   busy,
   locked,
   run,
   onChange,
   onPendingChange,
+  onNext,
+  onBack,
 }: Props) {
   const [files, setFiles] = useState<Partial<Record<AttachmentKind, File[]>>>(
     {},
@@ -41,13 +60,25 @@ export default function GrantAttachments({
   const [errors, setErrors] = useState<Partial<Record<AttachmentKind, string>>>(
     {},
   );
-  const [progress, setProgress] = useState("");
-  const pending = Object.values(files).some((list) => !!list?.length);
+  const [progress, setProgress] = useState<{
+    label: string;
+    value?: number;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [useCatalog, setUseCatalog] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const s = ATTACHMENT_SECTIONS[index];
+  const selected = files[s.id] || [];
+  const doc = c.supporting_documents?.find((d) => d.kind === s.id);
+  const catalogPending = s.id === "product" && useCatalog;
+  const pending =
+    Object.values(files).some((list) => !!list?.length) || useCatalog;
   useEffect(() => {
     onPendingChange?.(pending);
   }, [pending, onPendingChange]);
-  function select(kind: AttachmentKind, selected: File[]) {
-    const next = [...(files[kind] || []), ...selected];
+  function select(kind: AttachmentKind, added: File[]) {
+    if (busy || locked) return;
+    const next = [...(files[kind] || []), ...added];
     const invalid =
       next.length > MAX_ATTACHMENT_FILES ||
       next.some(
@@ -61,11 +92,16 @@ export default function GrantAttachments({
     setErrors((p) => ({
       ...p,
       [kind]: invalid
-        ? "Wybierz do 30 plików, maks. 20 MB każdy i 80 MB łącznie. Obsługiwane: " +
-          (kind === "photos" ? "JPG, PNG, WebP." : "PDF, JPG, PNG, WebP.")
+        ? "Wybierz do 30 plików: maks. 20 MB każdy i 80 MB łącznie. " +
+          (kind === "photos"
+            ? "Zdjęcia: JPG, PNG lub WebP."
+            : "Formaty: PDF, JPG, PNG lub WebP.")
         : "",
     }));
-    if (!invalid) setFiles((p) => ({ ...p, [kind]: next }));
+    if (!invalid) {
+      setFiles((p) => ({ ...p, [kind]: next }));
+      if (kind === "product") setUseCatalog(false);
+    }
   }
   async function mutate(
     kind: AttachmentKind,
@@ -85,44 +121,60 @@ export default function GrantAttachments({
     onChange(result.case);
   }
   async function upload(kind: AttachmentKind) {
-    const selected = files[kind] || [];
-    try {
-      const prepared = await grantApi<{
-        ticket: string;
-        uploads: { path: string; token: string; type: string }[];
-      }>(`/${c.id}/attachments`, {
-        method: "POST",
-        body: JSON.stringify({
-          action: "prepare",
-          kind,
-          version: c.version,
-          revision: c.supporting_revision || 0,
-          files: selected.map((f) => ({ name: f.name, size: f.size })),
-        }),
+    const list = files[kind] || [];
+    setProgress({ label: "Przesyłam pliki…", value: 0 });
+    const prepared = await grantApi<{
+      ticket: string;
+      uploads: { path: string; token: string; type: string }[];
+    }>(`/${c.id}/attachments`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "prepare",
+        kind,
+        version: c.version,
+        revision: c.supporting_revision || 0,
+        files: list.map((f) => ({ name: f.name, size: f.size })),
+      }),
+    });
+    for (let i = 0; i < list.length; i++) {
+      setProgress({
+        label: `Przesyłam plik ${i + 1} z ${list.length}…`,
+        value: Math.round((i / list.length) * 100),
       });
-      for (let i = 0; i < selected.length; i++) {
-        setProgress(`Przesyłam plik ${i + 1} z ${selected.length}…`);
-        const u = prepared.uploads[i];
-        const { error } = await supabase.storage
-          .from(ATTACHMENT_BUCKET)
-          .uploadToSignedUrl(u.path, u.token, selected[i], {
-            contentType: u.type,
-          });
-        if (error)
-          throw new GrantApiError(
-            "Nie udało się przesłać pliku. Dotychczasowy dokument pozostał bez zmian; możesz ponowić próbę.",
-          );
-      }
-      setProgress("Przygotowuję PDF…");
-      await mutate(kind, "finalize", { ticket: prepared.ticket });
-      setFiles((p) => ({ ...p, [kind]: [] }));
-    } finally {
-      setProgress("");
+      const u = prepared.uploads[i];
+      const { error } = await supabase.storage
+        .from(ATTACHMENT_BUCKET)
+        .uploadToSignedUrl(u.path, u.token, list[i], { contentType: u.type });
+      if (error)
+        throw new GrantApiError(
+          "Nie udało się przesłać pliku. Spróbuj ponownie — dotychczasowy dokument pozostał bez zmian.",
+        );
     }
+    setProgress({ label: "Tworzę dokument PDF…" });
+    await mutate(kind, "finalize", { ticket: prepared.ticket });
+    setFiles((p) => ({ ...p, [kind]: [] }));
   }
-  async function download(kind: AttachmentKind) {
+  function next() {
+    if (!selected.length && !catalogPending) {
+      onNext();
+      return;
+    }
+    void run("Przygotowuję PDF…", async () => {
+      try {
+        if (catalogPending) {
+          setProgress({ label: "Przygotowuję kartę produktu…" });
+          await mutate("product", "catalog");
+          setUseCatalog(false);
+        } else await upload(s.id);
+        onNext();
+      } finally {
+        setProgress(null);
+      }
+    });
+  }
+  async function download() {
     const { url } = await grantApi<{ url: string }>(
-      `/${c.id}/attachments/${kind}`,
+      `/${c.id}/attachments/${s.id}`,
     );
     const a = document.createElement("a");
     a.href = url;
@@ -132,229 +184,242 @@ export default function GrantAttachments({
     a.click();
     a.remove();
   }
-  const documents = c.supporting_documents || [];
   return (
-    <section className={panel} aria-labelledby="grant-attachments-title">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 id="grant-attachments-title" className="text-xl font-bold">
-          Faktury i załączniki
-        </h3>
-        <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
-          Gotowe: {documents.length} / 6
-        </span>
+    <GrantStepSurface>
+      <div className="flex items-start gap-4">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
+          <GrantDocumentIcon />
+        </div>
+        <div>
+          <p className="text-base leading-7 text-slate-600 dark:text-slate-300">
+            {instructions[s.id]}
+          </p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            {s.id === "photos"
+              ? "Zdjęcia połączymy w jeden PDF."
+              : "Dodane pliki połączymy w jeden PDF."}
+          </p>
+        </div>
       </div>
-      <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-        Możesz dodać dokumenty przed uzupełnieniem danych. Ustawiona kolejność
-        będzie kolejnością stron w PDF.{" "}
-        {hasSplitGrantFolders(c)
-          ? "Przy przygotowaniu folderów załączniki trafią do wewnętrznego folderu „Komplet dokumentów”."
-          : "Te załączniki pozostają w CRM do przygotowania wniosku."}{" "}
-        Klient otrzyma tylko DNSH, protokół odbioru i pełnomocnictwo do podpisu.
-      </p>
-      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-        PDF, JPG, PNG lub WebP · do 30 plików w sekcji · 20 MB na plik · 80 MB
-        łącznie
-      </p>
-      <div className="mt-5 space-y-3">
-        {ATTACHMENT_SECTIONS.map((s) => {
-          const doc = documents.find((d) => d.kind === s.id),
-            selected = files[s.id] || [];
-          return (
-            <details
-              open={s.id === "invoices" ? true : undefined}
-              key={s.id}
-              className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900"
+      {doc && (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
+          <div>
+            <p className="font-semibold text-emerald-900 dark:text-emerald-100">
+              ✓ Dokument gotowy
+            </p>
+            <p className="mt-1 break-words text-sm text-emerald-800 dark:text-emerald-200">
+              {doc.fileName} · {doc.pages} str.
+            </p>
+            {doc.productName && (
+              <p className="mt-1 text-sm">{doc.productName}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            className={secondary}
+            disabled={busy}
+            onClick={() => void run("Pobieram dokument…", download)}
+          >
+            Pobierz PDF
+          </button>
+        </div>
+      )}
+      {!locked && (
+        <>
+          {s.id === "product" && c.source_sale_id && (
+            <button
+              type="button"
+              disabled={busy || selected.length > 0}
+              aria-pressed={useCatalog}
+              onClick={() => setUseCatalog(!useCatalog)}
+              className={`mt-6 flex w-full items-center justify-between gap-4 rounded-2xl border p-5 text-left disabled:opacity-50 ${useCatalog ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950" : "border-slate-200 hover:border-emerald-500 dark:border-slate-700"}`}
             >
-              <summary className="cursor-pointer text-base font-semibold marker:text-emerald-700">
-                {s.title}
-                <span
-                  className={`ml-3 text-xs font-medium ${doc ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500"}`}
-                >
-                  {doc
-                    ? "✓ Gotowe"
-                    : selected.length
-                      ? `${selected.length} do zapisania`
-                      : "Dodaj dokument"}
+              <span>
+                <span className="block font-semibold">
+                  Użyj karty magazynu ze sprzedaży
                 </span>
-              </summary>
-              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                {s.description}
+                <span className="mt-1 block text-sm text-slate-500 dark:text-slate-400">
+                  Pobierzemy ją po kliknięciu „Dalej”.
+                </span>
+              </span>
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${useCatalog ? "border-emerald-700 bg-emerald-700 text-white" : "border-slate-300"}`}
+                aria-hidden="true"
+              >
+                {useCatalog ? "✓" : ""}
+              </span>
+            </button>
+          )}
+          {!useCatalog && (
+            <div
+              className={`mt-6 rounded-2xl border-2 border-dashed p-6 text-center transition-colors sm:p-9 ${dragging ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950" : "border-slate-200 bg-slate-50/60 dark:border-slate-700 dark:bg-slate-900"}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                if (!busy) setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                select(s.id, Array.from(event.dataTransfer.files));
+              }}
+            >
+              <p className="font-semibold">
+                {doc
+                  ? "Chcesz zmienić dokument? Dodaj nowe pliki"
+                  : "Przeciągnij pliki tutaj"}
               </p>
-              <p className="mt-3 break-words text-xs font-semibold tracking-wide text-emerald-800 dark:text-emerald-300">
-                {s.fileName}
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                {s.id === "photos" ? "JPG, PNG, WebP" : "PDF, JPG, PNG, WebP"} ·
+                do 20 MB na plik
               </p>
-              {doc ? (
-                <div className="mt-3 rounded-xl bg-white p-3 dark:bg-slate-950">
-                  <p className="text-sm font-medium">
-                    ✓ PDF gotowy · {doc.pages} str. ·{" "}
-                    {(doc.size / 1024 / 1024).toFixed(1)} MB
-                  </p>
-                  {doc.productName && (
-                    <p className="mt-1 break-words text-sm">
-                      {doc.productName}
-                    </p>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-2">
+              <input
+                ref={inputRef}
+                type="file"
+                aria-label={`Dodaj pliki: ${s.title}`}
+                multiple
+                disabled={busy}
+                accept={
+                  s.id === "photos"
+                    ? ".jpg,.jpeg,.png,.webp"
+                    : ".pdf,.jpg,.jpeg,.png,.webp"
+                }
+                onChange={(e) => {
+                  select(s.id, Array.from(e.target.files || []));
+                  e.target.value = "";
+                }}
+                className="sr-only"
+                tabIndex={-1}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => inputRef.current?.click()}
+                className={`${secondary} mt-5 bg-white dark:bg-slate-950`}
+              >
+                ＋ Wybierz {s.id === "photos" ? "zdjęcia" : "pliki"}
+              </button>
+            </div>
+          )}
+          {errors[s.id] && (
+            <p
+              role="alert"
+              className="mt-3 text-sm text-red-700 dark:text-red-300"
+            >
+              {errors[s.id]}
+            </p>
+          )}
+          {selected.length > 0 && (
+            <div className="mt-5">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Kolejność stron · {selected.length} plików
+              </p>
+              <ol className="divide-y divide-slate-100 dark:divide-slate-800">
+                {selected.map((file, i) => (
+                  <li
+                    key={`${i}-${file.name}`}
+                    className="flex items-center gap-3 py-3"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold dark:bg-slate-800">
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-sm font-medium">
+                        {file.name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {(file.size / 1024 / 1024).toFixed(1)} MB
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      className={secondary}
-                      disabled={busy}
+                      aria-label={`Przesuń ${file.name} w górę`}
+                      disabled={busy || i === 0}
+                      className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 disabled:opacity-25 dark:border-slate-700"
                       onClick={() =>
-                        void run("Pobieram dokument…", () => download(s.id))
+                        setFiles((p) => {
+                          const a = [...(p[s.id] || [])];
+                          [a[i - 1], a[i]] = [a[i], a[i - 1]];
+                          return { ...p, [s.id]: a };
+                        })
                       }
                     >
-                      Pobierz PDF
+                      ↑
                     </button>
-                    {!locked && (
-                      <button
-                        type="button"
-                        className="rounded-xl px-3 py-2 text-sm text-red-700 disabled:opacity-50 dark:text-red-300"
-                        disabled={busy}
-                        onClick={() =>
-                          void run("Usuwam z pakietu…", () =>
-                            mutate(s.id, "remove"),
-                          )
-                        }
-                      >
-                        Usuń z pakietu
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
-                  Nie dodano dokumentu
-                </p>
-              )}
-              {!locked && (
-                <>
-                  <label className="mt-4 block text-sm font-medium">
-                    {doc
-                      ? "Wybierz pliki zastępujące obecny PDF"
-                      : "Dodaj pliki"}
-                    <input
-                      type="file"
-                      multiple
+                    <button
+                      type="button"
+                      aria-label={`Usuń ${file.name} z wyboru`}
                       disabled={busy}
-                      accept={
-                        s.id === "photos"
-                          ? ".jpg,.jpeg,.png,.webp"
-                          : ".pdf,.jpg,.jpeg,.png,.webp"
+                      className="h-10 w-10 shrink-0 rounded-lg text-xl text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                      onClick={() =>
+                        setFiles((p) => ({
+                          ...p,
+                          [s.id]: (p[s.id] || []).filter((_, j) => j !== i),
+                        }))
                       }
-                      onChange={(e) => {
-                        select(s.id, Array.from(e.target.files || []));
-                        e.target.value = "";
-                      }}
-                      className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-100 file:px-3 file:py-2 file:text-emerald-900 disabled:opacity-50"
-                    />
-                  </label>
-                  {errors[s.id] && (
-                    <p
-                      role="alert"
-                      className="mt-2 text-sm text-red-700 dark:text-red-300"
                     >
-                      {errors[s.id]}
-                    </p>
-                  )}
-                  {selected.length > 0 && (
-                    <ol className="mt-3 space-y-2">
-                      {selected.map((f, i) => (
-                        <li
-                          key={`${i}-${f.name}`}
-                          className="flex items-center gap-2 rounded-lg bg-white p-2 dark:bg-slate-950"
-                        >
-                          <span className="min-w-0 flex-1 break-words text-sm">
-                            {i + 1}. {f.name}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Przesuń ${f.name} w górę`}
-                            disabled={busy || i === 0}
-                            className="rounded px-2 py-1 disabled:opacity-25"
-                            onClick={() =>
-                              setFiles((p) => {
-                                const a = [...(p[s.id] || [])];
-                                [a[i - 1], a[i]] = [a[i], a[i - 1]];
-                                return { ...p, [s.id]: a };
-                              })
-                            }
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Usuń ${f.name} z wyboru`}
-                            disabled={busy}
-                            className="rounded px-2 py-1 text-red-700 dark:text-red-300"
-                            onClick={() =>
-                              setFiles((p) => ({
-                                ...p,
-                                [s.id]: (p[s.id] || []).filter(
-                                  (_, j) => j !== i,
-                                ),
-                              }))
-                            }
-                          >
-                            ×
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {selected.length > 0 && (
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={busy}
-                        onClick={() =>
-                          void run("Przygotowuję załącznik…", () =>
-                            upload(s.id),
-                          )
-                        }
-                      >
-                        {s.id === "photos"
-                          ? "Utwórz PDF ze zdjęć"
-                          : selected.length > 1
-                            ? "Scal i zapisz PDF"
-                            : "Zapisz PDF"}
-                      </button>
-                    )}
-                    {s.id === "product" && (
-                      <button
-                        type="button"
-                        className={secondary}
-                        disabled={busy || !c.source_sale_id}
-                        onClick={() =>
-                          void run("Pobieram kartę magazynu…", () =>
-                            mutate(s.id, "catalog"),
-                          )
-                        }
-                      >
-                        Pobierz kartę magazynu ze sprzedaży
-                      </button>
-                    )}
-                  </div>
-                  {s.id === "product" && !c.source_sale_id && (
-                    <p className="mt-2 text-xs text-slate-500">
-                      Wybierz sprzedaż źródłową, aby pobrać kartę z katalogu,
-                      albo dodaj ją ręcznie.
-                    </p>
-                  )}
-                </>
-              )}
-            </details>
-          );
-        })}
-      </div>
-      {progress && (
-        <p
-          role="status"
-          className="mt-4 font-medium text-emerald-800 dark:text-emerald-300"
-        >
-          {progress}
-        </p>
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
       )}
-    </section>
+      {progress && (
+        <div className="mt-6">
+          <GrantProcessing
+            {...progress}
+            detail="Po zakończeniu przejdziesz do następnego kroku."
+          />
+        </div>
+      )}
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6 dark:border-slate-800">
+        <button
+          type="button"
+          disabled={busy || pending}
+          className={secondary}
+          onClick={onBack}
+        >
+          ← Wstecz
+        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {!doc && !selected.length && !catalogPending && (
+            <button
+              type="button"
+              disabled={busy}
+              className="rounded-xl px-4 py-3 text-sm font-medium text-slate-500 underline-offset-4 hover:underline disabled:opacity-50 dark:text-slate-400"
+              onClick={onNext}
+            >
+              Pomiń na razie
+            </button>
+          )}
+          <button
+            type="button"
+            className={`${button} min-w-32`}
+            disabled={
+              busy || (!doc && !selected.length && !catalogPending && !locked)
+            }
+            onClick={next}
+          >
+            {busy ? "Przygotowuję…" : "Dalej →"}
+          </button>
+        </div>
+      </div>
+      {!locked && doc && !selected.length && !catalogPending && (
+        <button
+          type="button"
+          className="mt-4 text-sm text-slate-500 underline-offset-4 hover:text-red-700 hover:underline disabled:opacity-50"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm("Usunąć ten dokument z pakietu?"))
+              void run("Usuwam dokument…", () => mutate(s.id, "remove"));
+          }}
+        >
+          Usuń obecny dokument
+        </button>
+      )}
+    </GrantStepSurface>
   );
 }

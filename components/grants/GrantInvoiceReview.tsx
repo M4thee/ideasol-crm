@@ -38,9 +38,8 @@ export default function GrantInvoiceReview({
     >
       <h3 className="text-lg font-bold">Kwoty z faktury końcowej</h3>
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-        Odczytaj zapisany PDF, a potem porównaj wynik z fakturą. Kwota nie
-        zmieni się automatycznie. Zaliczki nie są doliczane do wartości
-        końcowej.
+        Możemy odczytać kwoty z dodanej faktury. Sprawdź wynik przed
+        zatwierdzeniem.
       </p>
       {current && (
         <div className="mt-4 rounded-2xl bg-slate-50 p-4 dark:bg-slate-900">
@@ -122,7 +121,7 @@ export default function GrantInvoiceReview({
             })
           }
         >
-          {current ? "Odczytaj ponownie" : "Odczytaj kwoty z faktur (OCR)"}
+          {current ? "Odczytaj ponownie" : "Odczytaj kwoty z faktur"}
         </button>
       )}
     </section>

@@ -15,6 +15,12 @@ import {
 import GrantInvoiceReview from "./GrantInvoiceReview";
 import type { InvoiceAmounts } from "@/lib/grants/invoice-amounts";
 import GrantAttachments from "./GrantAttachments";
+import { ATTACHMENT_SECTIONS } from "@/lib/grants/attachment-spec";
+import {
+  GrantWelcome,
+  GrantProcessing,
+  GrantDocumentIcon,
+} from "./GrantWizardPresentation";
 import { hasSplitGrantFolders } from "@/lib/grants/folder-layout";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -63,6 +69,9 @@ export default function GrantEditor({
     [fields, setFields] = useState<Record<string, string>>({}),
     [confirmed, setConfirmed] = useState(false);
   const [step, setStep] = useState(initial.status === "draft" ? 0 : 5);
+  const [welcome, setWelcome] = useState(initial.status === "draft");
+  const [attachmentIndex, setAttachmentIndex] = useState(0);
+  const [finishing, setFinishing] = useState("");
   const [pendingFiles, setPendingFiles] = useState(false);
   const [invoiceAmounts, setInvoiceAmounts] = useState<InvoiceAmounts | null>(
     null,
@@ -165,7 +174,9 @@ export default function GrantEditor({
     onChange(c);
   }
   function goToStep(next: number) {
+    setWelcome(false);
     setStep(next);
+    setNotice("");
     requestAnimationFrame(() => {
       stepHeading.current?.focus({ preventScroll: true });
       stepHeading.current?.scrollIntoView({
@@ -186,7 +197,10 @@ export default function GrantEditor({
       return;
     }
     setError("");
-    goToStep(step + 1);
+    void run("Zapisuję dane…", async () => {
+      if (dirty && !locked) await save();
+      goToStep(step + 1);
+    });
   }
   function errors(e: unknown) {
     setError(
@@ -252,9 +266,29 @@ export default function GrantEditor({
     });
     accept(r.case);
     setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
-    setNotice(
-      "Pakiet PDF jest gotowy. Pobierz i sprawdź dokumenty przed wysyłką.",
-    );
+    return r.case;
+  }
+  async function finish() {
+    let preparing = false;
+    try {
+      setFinishing("Przygotowuję dokumenty do podpisu…");
+      const current = ready ? saved : await generate();
+      preparing = true;
+      setFinishing("Zapisuję dokumenty na OneDrive…");
+      await grantApi(`/${current.id}/prepare`, {
+        method: "POST",
+        body: JSON.stringify({
+          version: current.version,
+          supportingRevision: current.supporting_revision || 0,
+        }),
+      });
+      setNotice(
+        "Dokumenty zapisane na OneDrive. Sprawdź je przed wysłaniem klientowi.",
+      );
+    } finally {
+      setFinishing("");
+      if (preparing) await refresh();
+    }
   }
   async function refresh() {
     const r = await grantApi<{ case: GrantCase; delivery: Delivery | null }>(
@@ -281,7 +315,7 @@ export default function GrantEditor({
     fields: s.fields.filter((f) => !f.hidden && (!f.when || f.when(data))),
   })).filter((s) => s.fields.length);
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6 text-slate-900 dark:text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           className={secondary}
@@ -302,43 +336,28 @@ export default function GrantEditor({
           Pakiet dokumentów · {statusLabel[saved.status]}
         </span>
       </div>
-      <header className="rounded-3xl bg-slate-900 p-6 text-white sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-5">
+      {!welcome && (
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-700">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">
-              DOTACJE · PME2
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-300">
+              KREATOR DOKUMENTACJI PME2
             </p>
-            <h2 className="mt-2 text-2xl font-bold sm:text-3xl">
-              Przygotuj dokumenty do dotacji
-            </h2>
-            <p className="mt-3 text-slate-300">
+            <p className="mt-2 text-lg font-semibold">
               {[data.firstName, data.lastName].filter(Boolean).join(" ") ||
                 "Nowa sprawa"}
-              {contractSource?.saleFolderName
-                ? ` · ${contractSource.saleFolderName}`
-                : ""}
+              <span className="ml-3 text-sm font-normal text-slate-500">
+                {contractSource?.saleFolderName}
+              </span>
             </p>
           </div>
           <Link
-            className="rounded-xl border border-slate-600 px-4 py-3 text-sm font-medium hover:bg-slate-800"
+            className="text-sm font-medium text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-300"
             href={`/clients/${saved.client_id}`}
           >
             Karta klienta ↗
           </Link>
-        </div>
-        {saved.source_sale_id && (
-          <p className="mt-5 border-t border-slate-700 pt-4 text-sm text-slate-300">
-            Dane uzupełnione z umowy:{" "}
-            <Link
-              className="font-semibold text-emerald-300 underline"
-              href={`/sales/${saved.source_sale_id}`}
-            >
-              {contractSource?.saleNumber || "Otwórz sprzedaż"}
-            </Link>
-            . Sprawdź je w kolejnych krokach.
-          </p>
-        )}
-      </header>
+        </header>
+      )}
       {sourceError && (
         <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">
           {sourceError} Odśwież formularz, aby pobrać kwoty i adresy z umowy.
@@ -359,99 +378,114 @@ export default function GrantEditor({
           {notice}
         </p>
       )}
-      <div className="grid items-start gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
-        <nav
-          aria-label="Kroki kreatora dotacji"
-          className={`${panel} min-w-0 lg:sticky lg:top-24`}
-        >
-          <p className="mb-4 text-xs font-bold uppercase tracking-widest text-slate-500">
-            Twój postęp
-          </p>
-          <ol className="flex gap-2 overflow-x-auto pb-2 lg:block lg:space-y-2 lg:pb-0">
-            {GRANT_STEPS.map((item, index) => {
-              const missing = Object.keys(grantStepErrors(data, index)).length;
-              const done =
-                index === 0
-                  ? !!saved.supporting_documents?.length
-                  : index === 5
-                    ? ready
-                    : !missing;
-              const hasError = Object.keys(fields).some(
-                (key) => fields[key] && grantStepForField(key) === index,
-              );
-              return (
-                <li key={item.short} className="shrink-0 lg:shrink">
+      {welcome ? (
+        <GrantWelcome
+          disabled={!!busy}
+          onNext={() => {
+            setAttachmentIndex(0);
+            goToStep(0);
+          }}
+        />
+      ) : (
+        <>
+          <nav
+            aria-label="Etapy kreatora"
+            className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-100 p-2 dark:bg-slate-900"
+          >
+            {["Załączniki", "Dane do dokumentów", "Podsumowanie"].map(
+              (title, index) => {
+                const active = step === 0 ? 0 : step === 5 ? 2 : 1;
+                return (
                   <button
+                    key={title}
                     type="button"
-                    disabled={!!busy}
-                    aria-current={step === index ? "step" : undefined}
-                    onClick={() => goToStep(index)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-colors disabled:opacity-50 ${step === index ? "bg-emerald-700 font-semibold text-white" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}
+                    disabled={!!busy || pendingFiles}
+                    aria-current={active === index ? "step" : undefined}
+                    onClick={() =>
+                      goToStep(index === 0 ? 0 : index === 1 ? 1 : 5)
+                    }
+                    className={`flex flex-col items-center justify-center gap-2 rounded-xl px-2 py-3 text-xs font-medium sm:flex-row sm:text-sm ${active === index ? "bg-white text-emerald-800 shadow-sm dark:bg-slate-800 dark:text-emerald-200" : "text-slate-500 dark:text-slate-400"} disabled:opacity-50`}
                   >
                     <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${step === index ? "bg-white/20" : hasError ? "bg-red-100 text-red-700" : done ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${active === index ? "bg-emerald-700 text-white" : "border border-slate-300 dark:border-slate-600"}`}
                     >
-                      {hasError ? "!" : done ? "✓" : index + 1}
+                      {index + 1}
                     </span>
-                    <span>{item.short}</span>
+                    {title}
                   </button>
-                </li>
-              );
-            })}
-          </ol>
-          <p className="mt-5 hidden border-t border-slate-200 pt-4 text-xs leading-relaxed text-slate-500 lg:block">
-            Możesz wracać do każdego kroku. „Zapisz roboczo” zachowa uzupełnione
-            dane.
-          </p>
-        </nav>
-        <div className="min-w-0 space-y-5">
-          <div className="px-1">
-            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">
-              Krok {step + 1} z {GRANT_STEPS.length}
-            </p>
-            <h3
-              ref={stepHeading}
-              tabIndex={-1}
-              className="mt-2 scroll-mt-24 text-2xl font-bold outline-none"
-            >
-              {GRANT_STEPS[step].title}
-            </h3>
-            <p className="mt-2 text-slate-500 dark:text-slate-400">
-              {GRANT_STEPS[step].description}
-            </p>
-          </div>
-          <div hidden={step !== 0}>
-            <GrantAttachments
-              c={saved}
-              busy={!!busy}
-              locked={locked}
-              run={run}
-              onPendingChange={setPendingFiles}
-              onChange={(c) => {
-                setSaved(c);
-                setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
-                onChange(c);
-                setConfirmed(false);
-                setInvoiceAmounts(null);
-                setNotice(
-                  "Zapisano załączniki. Możesz przejść do danych klienta.",
                 );
-              }}
-            />
-            <GrantInvoiceReview
-              c={saved}
-              busy={!!busy}
-              locked={locked}
-              run={run}
-              result={invoiceAmounts}
-              onResult={setInvoiceAmounts}
-            />
-          </div>
-          {step === 3 &&
-            invoiceAmounts &&
-            invoiceAmounts.documentId ===
-              saved.supporting_documents?.find((d) => d.kind === "invoices")
-                ?.id && (
+              },
+            )}
+          </nav>
+          <div className="min-w-0 space-y-5">
+            <div className="pt-3">
+              <div className="flex items-center justify-between gap-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span>
+                  {step === 0
+                    ? `Załącznik ${attachmentIndex + 1} z 6`
+                    : step === 5
+                      ? "Ostatni krok"
+                      : `Sprawdź dane · ${step} z 4`}
+                </span>
+                <span>{step === 0 ? attachmentIndex + 1 : step + 6} / 11</span>
+              </div>
+              <div
+                className="mt-3 h-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                aria-hidden="true"
+              >
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all"
+                  style={{
+                    width: `${((step === 0 ? attachmentIndex + 1 : step + 6) / 11) * 100}%`,
+                  }}
+                />
+              </div>
+              <h3
+                ref={stepHeading}
+                tabIndex={-1}
+                className="mt-7 scroll-mt-24 text-2xl font-semibold tracking-tight outline-none sm:text-3xl"
+              >
+                {step === 0
+                  ? ATTACHMENT_SECTIONS[attachmentIndex].title
+                  : GRANT_STEPS[step].title}
+              </h3>
+              {step > 0 && (
+                <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  {GRANT_STEPS[step].description}
+                </p>
+              )}
+            </div>
+            <div hidden={step !== 0}>
+              <GrantAttachments
+                c={saved}
+                index={attachmentIndex}
+                busy={!!busy}
+                locked={locked}
+                run={run}
+                onPendingChange={setPendingFiles}
+                onBack={() => {
+                  if (attachmentIndex === 0) setWelcome(true);
+                  else {
+                    setAttachmentIndex(attachmentIndex - 1);
+                    goToStep(0);
+                  }
+                }}
+                onNext={() => {
+                  if (attachmentIndex < ATTACHMENT_SECTIONS.length - 1) {
+                    setAttachmentIndex(attachmentIndex + 1);
+                    goToStep(0);
+                  } else goToStep(1);
+                }}
+                onChange={(c) => {
+                  setSaved(c);
+                  setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
+                  onChange(c);
+                  setConfirmed(false);
+                  setInvoiceAmounts(null);
+                }}
+              />
+            </div>
+            {step === 1 && (
               <GrantInvoiceReview
                 c={saved}
                 busy={!!busy}
@@ -459,841 +493,773 @@ export default function GrantEditor({
                 run={run}
                 result={invoiceAmounts}
                 onResult={setInvoiceAmounts}
-                storageType={data.storageType}
-                onApply={(amount) => {
-                  setData((current) => ({
-                    ...current,
-                    storageCost: amount,
-                    storageCostMode: "manual",
-                  }));
-                  setFields((current) => ({ ...current, storageCost: "" }));
-                  setConfirmed(false);
-                  setNotice(
-                    "Przeniesiono zatwierdzoną kwotę z faktury do kosztu kwalifikowanego.",
-                  );
-                }}
               />
             )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-            }}
-            noValidate
-            className="space-y-5"
-          >
-            {visible
-              .filter((s) =>
-                (GRANT_STEPS[step].sections as readonly string[]).includes(
-                  s.id,
-                ),
-              )
-              .map((s) => (
-                <section
-                  id={`section-${s.id}`}
-                  key={s.id}
-                  className={`${panel} scroll-mt-24`}
-                >
-                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
-                    {s.id === "storage"
-                      ? "Parametry i rozliczenie"
-                      : "Dane do dokumentów"}
-                  </p>
-                  <h3 className="mb-5 mt-1 text-xl font-bold">{s.title}</h3>
-                  {s.description && (
-                    <p className="mb-5 text-sm text-slate-500">
-                      {s.description}
-                    </p>
-                  )}
-                  {s.id === "attorney" && !locked && (
-                    <div className="mb-5">
-                      <label
-                        htmlFor="grant-attorneyId"
-                        className="text-sm font-semibold"
-                      >
-                        Pełnomocnik *
-                      </label>
-                      <select
-                        id="grant-attorneyId"
-                        value={data.attorneyId || ""}
-                        disabled={!!busy}
-                        aria-invalid={!!fields.attorneyId}
-                        className={`mt-2 min-h-12 w-full rounded-xl border bg-slate-50 p-3 dark:bg-slate-950 ${fields.attorneyId ? "border-red-500" : "border-slate-300"}`}
-                        onChange={(event) => {
-                          const person = attorneys.find(
-                            (a) => a.id === event.target.value,
-                          );
-                          setData((current) => ({
-                            ...current,
-                            attorneyId: person?.id || "",
-                            attorneyName: person?.name || "",
-                            attorneyPesel: person?.pesel || "",
-                            attorneyEmail: person?.email || "",
-                          }));
-                          setConfirmed(false);
-                          setFields((current) => ({
-                            ...current,
-                            attorneyId: "",
-                          }));
-                        }}
-                      >
-                        <option value="">Wybierz pełnomocnika…</option>
-                        {attorneys.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} · {a.email}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="mt-2 text-sm text-slate-500">
-                        Dane pochodzą z listy pełnomocników w panelu
-                        administratora. Firma i NIP są stałe.
-                      </p>
-                      {(attorneyError || fields.attorneyId) && (
-                        <p role="alert" className="mt-2 text-sm text-red-600">
-                          {attorneyError || fields.attorneyId}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {s.id === "location" && (
-                    <div className="mb-5">
-                      <p className="text-sm text-slate-500">
-                        Dane adresowe są pobierane z wybranego adresu montażu.
-                        Uzupełnij brakujące informacje wymagane we wzorach
-                        dokumentów.
-                      </p>
-                      <button
-                        type="button"
-                        className={`${secondary} mt-3`}
-                        onClick={() =>
-                          setShowAddressDetails(!showAddressDetails)
-                        }
-                        aria-expanded={showAddressDetails}
-                      >
-                        {showAddressDetails
-                          ? "Zwiń szczegóły adresu"
-                          : "Edytuj szczegóły adresu"}
-                      </button>
-                    </div>
-                  )}
-                  <div className="grid gap-5 md:grid-cols-2">
-                    {s.fields
-                      .filter(
-                        (f) =>
-                          f.key !== "attorneyId" &&
-                          (s.id !== "location" || showAddressDetails),
-                      )
-                      .map((f) => {
-                        const props = {
-                          id: `grant-${f.key}`,
-                          name: f.key,
-                          value: data[f.key] || "",
-                          disabled:
-                            locked ||
-                            !!busy ||
-                            !!f.readonly ||
-                            (f.key === "storageCost" &&
-                              contractCost !== null &&
-                              data.storageCostMode !== "manual"),
-                          "aria-invalid": !!fields[f.key],
-                          "aria-describedby": fields[f.key]
-                            ? `error-${f.key}`
-                            : f.hint
-                              ? `hint-${f.key}`
-                              : undefined,
-                          onChange: (
-                            e: React.ChangeEvent<
-                              | HTMLInputElement
-                              | HTMLSelectElement
-                              | HTMLTextAreaElement
-                            >,
-                          ) => {
-                            const value = e.target.value;
-                            setData((d) =>
-                              f.key === "storageType"
-                                ? applyGrantContractCost(
-                                    { ...d, storageType: value },
-                                    contractSource?.contractCosts,
-                                  )
-                                : { ...d, [f.key]: value },
-                            );
-                            setFields((prev) => ({ ...prev, [f.key]: "" }));
-                            setConfirmed(false);
-                          },
-                          className: `mt-2 min-h-12 w-full rounded-xl border bg-slate-50 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-emerald-600 dark:bg-slate-950 ${fields[f.key] ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"}`,
-                        };
-                        return (
-                          <div
-                            key={f.key}
-                            className={
-                              f.type === "textarea" ? "md:col-span-2" : ""
-                            }
-                          >
-                            <label
-                              htmlFor={props.id}
-                              className="text-sm font-semibold"
-                            >
-                              {f.label}
-                              {f.required ? " *" : ""}
-                              {saved.source_meta?.copiedFields?.includes(
-                                f.key,
-                              ) ? (
-                                <span className="ml-2 text-xs font-normal text-emerald-700">
-                                  z CRM
-                                </span>
-                              ) : null}
-                            </label>
-                            {s.id === "addresses" ? (
-                              <GrantAddressField
-                                id={props.id}
-                                value={props.value}
-                                choices={contractSource?.addressChoices || []}
-                                disabled={locked || !!busy}
-                                invalid={!!fields[f.key]}
-                                describedBy={props["aria-describedby"]}
-                                onChange={(value, choice) => {
-                                  if (f.key === "installationAddress")
-                                    setShowAddressDetails(true);
-                                  setData((current) => ({
-                                    ...current,
-                                    [f.key]: value,
-                                    ...(f.key === "installationAddress"
-                                      ? choice?.location ||
-                                        editedGrantAddress(value)
-                                      : {}),
-                                  }));
-                                  setFields((current) => ({
-                                    ...current,
-                                    [f.key]: "",
-                                  }));
-                                  setConfirmed(false);
-                                }}
-                              />
-                            ) : f.type === "select" ? (
-                              <select {...props}>
-                                <option value="">Wybierz…</option>
-                                {f.options?.map(([v, l]) => (
-                                  <option key={v} value={v}>
-                                    {l}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : f.type === "textarea" ? (
-                              <textarea
-                                {...props}
-                                rows={5}
-                                maxLength={f.max || 4000}
-                              />
-                            ) : (
-                              <input
-                                {...props}
-                                type={
-                                  f.type === "number"
-                                    ? "text"
-                                    : f.type || "text"
-                                }
-                                inputMode={
-                                  f.type === "number" ? "decimal" : undefined
-                                }
-                                maxLength={f.max || 200}
-                                autoComplete="off"
-                              />
-                            )}
-                            {f.key === "storageCost" && !locked && (
-                              <div className="mt-3 space-y-2">
-                                <button
-                                  type="button"
-                                  disabled={!!busy}
-                                  className="text-sm font-semibold text-emerald-700 underline underline-offset-4 dark:text-emerald-300"
-                                  onClick={() => {
-                                    setData((current) =>
-                                      current.storageCostMode === "manual"
-                                        ? applyGrantContractCost(
-                                            {
-                                              ...current,
-                                              storageCostMode: "contract",
-                                            },
-                                            contractSource?.contractCosts,
-                                          )
-                                        : {
-                                            ...current,
-                                            storageCostMode: "manual",
-                                          },
-                                    );
-                                    setConfirmed(false);
-                                  }}
-                                >
-                                  {data.storageCostMode === "manual"
-                                    ? "Przywróć kwotę z umowy"
-                                    : "Odblokuj i popraw kwotę"}
-                                </button>
-                                {data.storageCostMode === "manual" && (
-                                  <p className="text-sm text-amber-700 dark:text-amber-300">
-                                    Kwota wpisana ręcznie. Sprawdź ją z fakturą
-                                    końcową. Zmiana zakresu prac nie nadpisze
-                                    tej kwoty.
-                                  </p>
-                                )}
-                              </div>
-                            )}
-                            {f.key === "storageCost" &&
-                              contractCost !== null && (
-                                <p
-                                  className={`mt-2 text-sm ${contractCost ? "text-emerald-700" : "text-amber-700"}`}
-                                >
-                                  {contractCost
-                                    ? data.storageType === "set"
-                                      ? `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto + falownik ${contractSource?.contractCosts?.inverterGross} zł brutto.`
-                                      : `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto.`
-                                    : "W umowie brakuje kwoty. Kliknij „Odblokuj i popraw kwotę” i wpisz ją z faktury."}
-                                </p>
-                              )}
-                            {f.hint && (
-                              <p
-                                id={`hint-${f.key}`}
-                                className="mt-1 text-xs text-slate-500"
-                              >
-                                {f.hint}
-                              </p>
-                            )}
-                            {fields[f.key] && (
-                              <p
-                                id={`error-${f.key}`}
-                                className="mt-1 text-sm font-medium text-red-600 dark:text-red-300"
-                              >
-                                {fields[f.key]}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                </section>
-              ))}
-          </form>
-          {step === 5 && (
-            <>
-              <section className={panel}>
-                <h3 className="text-lg font-bold">Przed wygenerowaniem</h3>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {[1, 2, 3, 4].map((index) => {
-                    const count = Object.keys(
-                      grantStepErrors(data, index),
-                    ).length;
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() => {
-                          setFields(validateGrantData(data));
-                          if (index === 2) setShowAddressDetails(true);
-                          goToStep(index);
-                        }}
-                        className={`rounded-2xl border p-4 text-left ${count ? "border-amber-200 bg-amber-50 text-amber-950 dark:bg-amber-950 dark:text-amber-100" : "border-emerald-200 bg-emerald-50 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100"}`}
-                      >
-                        <span className="font-semibold">
-                          {GRANT_STEPS[index].short}
-                        </span>
-                        <span className="mt-1 block text-sm">
-                          {count
-                            ? `Pola do sprawdzenia: ${count} →`
-                            : "✓ Dane kompletne · sprawdź"}
-                        </span>
-                      </button>
+            {step === 3 &&
+              invoiceAmounts &&
+              invoiceAmounts.documentId ===
+                saved.supporting_documents?.find((d) => d.kind === "invoices")
+                  ?.id && (
+                <GrantInvoiceReview
+                  c={saved}
+                  busy={!!busy}
+                  locked={locked}
+                  run={run}
+                  result={invoiceAmounts}
+                  onResult={setInvoiceAmounts}
+                  storageType={data.storageType}
+                  onApply={(amount) => {
+                    setData((current) => ({
+                      ...current,
+                      storageCost: amount,
+                      storageCostMode: "manual",
+                    }));
+                    setFields((current) => ({ ...current, storageCost: "" }));
+                    setConfirmed(false);
+                    setNotice(
+                      "Przeniesiono zatwierdzoną kwotę z faktury do kosztu kwalifikowanego.",
                     );
-                  })}
-                </div>
-                <dl className="mt-5 grid gap-4 border-t border-slate-200 pt-5 sm:grid-cols-2">
-                  <div>
-                    <dt className="text-sm text-slate-500">
-                      Zakres inwestycji
-                    </dt>
-                    <dd className="mt-1 font-semibold">
-                      {data.storageType === "set"
-                        ? "Magazyn + falownik"
-                        : data.storageType === "storage"
-                          ? "Magazyn energii"
-                          : data.heatIncluded === "yes"
-                            ? "Magazyn ciepła"
-                            : "Do uzupełnienia"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-sm text-slate-500">
-                      Koszt kwalifikowany brutto
-                    </dt>
-                    <dd className="mt-1 font-semibold">
-                      {data.storageType !== "none" && data.storageCost
-                        ? `${data.storageCost} zł`
-                        : "—"}
-                      {data.storageCostMode === "manual"
-                        ? " · korekta ręczna"
-                        : ""}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-sm text-slate-500">
-                      Załączniki dodatkowe
-                    </dt>
-                    <dd className="mt-1 font-semibold">
-                      {saved.supporting_documents?.length || 0} z 6 sekcji{" "}
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        className="ml-2 text-emerald-700 underline"
-                        onClick={() => goToStep(0)}
-                      >
-                        Sprawdź
-                      </button>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-sm text-slate-500">Pełnomocnik</dt>
-                    <dd className="mt-1 font-semibold">
-                      {data.attorneyName || "Do wybrania"}
-                    </dd>
-                  </div>
-                </dl>
-                {contractSource?.warnings?.map((warning) => (
-                  <p
-                    key={warning}
-                    className="mt-3 text-sm text-amber-700 dark:text-amber-300"
+                  }}
+                />
+              )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+              }}
+              noValidate
+              className="space-y-5"
+            >
+              {visible
+                .filter((s) =>
+                  (GRANT_STEPS[step].sections as readonly string[]).includes(
+                    s.id,
+                  ),
+                )
+                .map((s) => (
+                  <section
+                    id={`section-${s.id}`}
+                    key={s.id}
+                    className={`${panel} scroll-mt-24`}
                   >
-                    {warning}
-                  </p>
-                ))}
-                {!locked && (
-                  <button
-                    type="button"
-                    className={`${button} mt-5`}
-                    disabled={!!busy || pendingFiles}
-                    onClick={() => void run("Generuję dokumenty…", generate)}
-                  >
-                    {ready
-                      ? "Wygeneruj PDF ponownie"
-                      : "Zapisz i wygeneruj dokumenty PDF"}
-                  </button>
-                )}
-              </section>
-              <section className={panel}>
-                <h3 className="text-xl font-bold">Dokumenty i wysyłka</h3>
-                <p className="mt-2 text-slate-500">
-                  {hasSplitGrantFolders(saved)
-                    ? "W folderze sprzedaży powstaną dwa osobne podfoldery. Klient otrzyma link wyłącznie do dokumentów do podpisu."
-                    : "Folder klienta zawiera tylko trzy pliki PDF do podpisu: DNSH, protokół odbioru i pełnomocnictwo. Pozostałe dokumenty pozostają w CRM."}{" "}
-                  Instrukcja jest załącznikiem do e-maila.
-                </p>
-                {hasSplitGrantFolders(saved) && (
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
-                      <p className="font-semibold">Komplet dokumentów</p>
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                        Faktury, płatności, OSD, zdjęcia, karta produktu,
-                        potwierdzenie rachunku i instrukcja. Tylko do użytku
-                        wewnętrznego.
-                      </p>
-                    </div>
-                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
-                      <p className="font-semibold">Dokumenty do podpisu</p>
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                        DNSH, protokół odbioru i pełnomocnictwo. Link dla
-                        klienta z hasłem, bez dostępu do folderu SID i
-                        pozostałych dokumentów.
-                      </p>
-                    </div>
-                  </div>
-                )}
-                <div className="my-5 flex flex-wrap gap-3">
-                  {saved.documents.map((d) => (
-                    <button
-                      key={d.id}
-                      className={secondary}
-                      disabled={!!busy || !ready}
-                      onClick={() =>
-                        void run("Pobieram…", () => download(d.id, d.fileName))
-                      }
-                    >
-                      ↓ {d.name}
-                    </button>
-                  ))}
-                </div>
-                {dirty && (
-                  <p className="mb-4 text-amber-700 dark:text-amber-300">
-                    Dane zostały zmienione. Kliknij „Zapisz i wygeneruj
-                    dokumenty PDF”, aby zaktualizować pakiet.
-                  </p>
-                )}
-                <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-3 dark:bg-slate-900">
-                  <div>
-                    <p className="text-xs uppercase text-slate-500">
-                      {hasSplitGrantFolders(saved)
-                        ? "Folder dokumentów do podpisu"
-                        : "Folder klienta"}
-                    </p>
-                    <p className="mt-1 break-words font-semibold">
-                      {delivery?.folder_name ||
-                        "Folder nie został jeszcze utworzony"}
-                      {hasSplitGrantFolders(saved) &&
-                        delivery?.folder_name &&
-                        " / Dokumenty do podpisu"}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {delivery?.folder_ready && ready
-                        ? "Dokumenty aktualne · ochrona hasłem sprawdzona"
-                        : delivery?.folder_name
-                          ? "Dokumenty wymagają przygotowania lub sprawdzenia"
-                          : contractSource?.saleFolderName
-                            ? `Planowana nazwa: ${contractSource.saleFolderName}`
-                            : "Folder wymaga powiązania sprawy ze sprzedażą SID."}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs uppercase text-slate-500">
-                      Link i instrukcja — e-mail
-                    </p>
-                    <p className="mt-1 break-all">{saved.data.email || "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs uppercase text-slate-500">
-                      Hasło do dokumentów — SMS
-                    </p>
-                    <p className="mt-1">{saved.data.phone || "—"}</p>
-                  </div>
-                </div>
-                {delivery?.folder_url && (
-                  <div className="my-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
-                    <label
-                      htmlFor="grant-folder-link"
-                      className="text-sm font-semibold"
-                    >
-                      Link do folderu klienta
-                    </label>
-                    <input
-                      id="grant-folder-link"
-                      type="text"
-                      readOnly
-                      value={delivery.folder_url}
-                      onFocus={(event) => event.currentTarget.select()}
-                      className="mt-2 w-full min-w-0 rounded-xl border border-emerald-200 bg-white p-3 text-sm text-slate-800 dark:border-emerald-800 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      <a
-                        href={delivery.folder_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={button}
-                      >
-                        Otwórz folder klienta ↗
-                      </a>
-                      <button
-                        type="button"
-                        className={secondary}
-                        disabled={!!busy}
-                        onClick={() =>
-                          void run("Kopiuję link…", async () => {
-                            try {
-                              await navigator.clipboard.writeText(
-                                delivery.folder_url!,
-                              );
-                              setNotice("Skopiowano link do folderu klienta.");
-                            } catch {
-                              throw new Error(
-                                "Nie udało się skopiować linku. Zaznacz go w polu powyżej i skopiuj ręcznie.",
-                              );
-                            }
-                          })
-                        }
-                      >
-                        Kopiuj link
-                      </button>
-                    </div>
-                    <p className="mt-3 text-sm text-emerald-900 dark:text-emerald-200">
-                      To link do folderu tego klienta, zabezpieczony hasłem. Ten
-                      sam link znajdzie się w wiadomości e-mail.
-                    </p>
-                    {(!delivery.folder_ready || !ready) && (
-                      <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">
-                        Folder zawiera ostatnio przygotowany pakiet. Po zmianie
-                        danych lub załączników przygotuj go ponownie przed
-                        przekazaniem linku klientowi.
+                    <h3 className="mb-5 mt-1 text-xl font-bold">{s.title}</h3>
+                    {s.description && (
+                      <p className="mb-5 text-sm text-slate-500">
+                        {s.description}
                       </p>
                     )}
+                    {s.id === "attorney" && !locked && (
+                      <div className="mb-5">
+                        <label
+                          htmlFor="grant-attorneyId"
+                          className="text-sm font-semibold"
+                        >
+                          Pełnomocnik *
+                        </label>
+                        <select
+                          id="grant-attorneyId"
+                          value={data.attorneyId || ""}
+                          disabled={!!busy}
+                          aria-invalid={!!fields.attorneyId}
+                          className={`mt-2 min-h-12 w-full rounded-xl border bg-slate-50 p-3 dark:bg-slate-950 ${fields.attorneyId ? "border-red-500" : "border-slate-300"}`}
+                          onChange={(event) => {
+                            const person = attorneys.find(
+                              (a) => a.id === event.target.value,
+                            );
+                            setData((current) => ({
+                              ...current,
+                              attorneyId: person?.id || "",
+                              attorneyName: person?.name || "",
+                              attorneyPesel: person?.pesel || "",
+                              attorneyEmail: person?.email || "",
+                            }));
+                            setConfirmed(false);
+                            setFields((current) => ({
+                              ...current,
+                              attorneyId: "",
+                            }));
+                          }}
+                        >
+                          <option value="">Wybierz pełnomocnika…</option>
+                          {attorneys.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} · {a.email}
+                            </option>
+                          ))}
+                        </select>
+                        {(attorneyError || fields.attorneyId) && (
+                          <p role="alert" className="mt-2 text-sm text-red-600">
+                            {attorneyError || fields.attorneyId}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {s.id === "location" && (
+                      <div className="mb-5">
+                        <p className="text-sm text-slate-500">
+                          {data.installationAddress ||
+                            "Uzupełnij adres montażu."}
+                        </p>
+                        <button
+                          type="button"
+                          className={`${secondary} mt-3`}
+                          onClick={() =>
+                            setShowAddressDetails(!showAddressDetails)
+                          }
+                          aria-expanded={showAddressDetails}
+                        >
+                          {showAddressDetails
+                            ? "Zwiń szczegóły adresu"
+                            : "Edytuj szczegóły adresu"}
+                        </button>
+                      </div>
+                    )}
+                    <div className="grid gap-5 md:grid-cols-2">
+                      {s.fields
+                        .filter(
+                          (f) =>
+                            f.key !== "attorneyId" &&
+                            (s.id !== "location" || showAddressDetails),
+                        )
+                        .map((f) => {
+                          const props = {
+                            id: `grant-${f.key}`,
+                            name: f.key,
+                            value: data[f.key] || "",
+                            disabled:
+                              locked ||
+                              !!busy ||
+                              !!f.readonly ||
+                              (f.key === "storageCost" &&
+                                contractCost !== null &&
+                                data.storageCostMode !== "manual"),
+                            "aria-invalid": !!fields[f.key],
+                            "aria-describedby": fields[f.key]
+                              ? `error-${f.key}`
+                              : f.hint
+                                ? `hint-${f.key}`
+                                : undefined,
+                            onChange: (
+                              e: React.ChangeEvent<
+                                | HTMLInputElement
+                                | HTMLSelectElement
+                                | HTMLTextAreaElement
+                              >,
+                            ) => {
+                              const value = e.target.value;
+                              setData((d) =>
+                                f.key === "storageType"
+                                  ? applyGrantContractCost(
+                                      { ...d, storageType: value },
+                                      contractSource?.contractCosts,
+                                    )
+                                  : { ...d, [f.key]: value },
+                              );
+                              setFields((prev) => ({ ...prev, [f.key]: "" }));
+                              setConfirmed(false);
+                            },
+                            className: `mt-2 min-h-12 w-full rounded-xl border bg-slate-50 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-emerald-600 dark:bg-slate-950 ${fields[f.key] ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"}`,
+                          };
+                          return (
+                            <div
+                              key={f.key}
+                              className={
+                                f.type === "textarea" ? "md:col-span-2" : ""
+                              }
+                            >
+                              <label
+                                htmlFor={props.id}
+                                className="text-sm font-semibold"
+                              >
+                                {f.label}
+                                {f.required ? " *" : ""}
+                              </label>
+                              {s.id === "addresses" ? (
+                                <GrantAddressField
+                                  id={props.id}
+                                  value={props.value}
+                                  choices={contractSource?.addressChoices || []}
+                                  disabled={locked || !!busy}
+                                  invalid={!!fields[f.key]}
+                                  describedBy={props["aria-describedby"]}
+                                  onChange={(value, choice) => {
+                                    if (f.key === "installationAddress")
+                                      setShowAddressDetails(true);
+                                    setData((current) => ({
+                                      ...current,
+                                      [f.key]: value,
+                                      ...(f.key === "installationAddress"
+                                        ? choice?.location ||
+                                          editedGrantAddress(value)
+                                        : {}),
+                                    }));
+                                    setFields((current) => ({
+                                      ...current,
+                                      [f.key]: "",
+                                    }));
+                                    setConfirmed(false);
+                                  }}
+                                />
+                              ) : f.type === "select" ? (
+                                <select {...props}>
+                                  <option value="">Wybierz…</option>
+                                  {f.options?.map(([v, l]) => (
+                                    <option key={v} value={v}>
+                                      {l}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : f.type === "textarea" ? (
+                                <textarea
+                                  {...props}
+                                  rows={5}
+                                  maxLength={f.max || 4000}
+                                />
+                              ) : (
+                                <input
+                                  {...props}
+                                  type={
+                                    f.type === "number"
+                                      ? "text"
+                                      : f.type || "text"
+                                  }
+                                  inputMode={
+                                    f.type === "number" ? "decimal" : undefined
+                                  }
+                                  maxLength={f.max || 200}
+                                  autoComplete="off"
+                                />
+                              )}
+                              {f.key === "storageCost" && !locked && (
+                                <div className="mt-3 space-y-2">
+                                  <button
+                                    type="button"
+                                    disabled={!!busy}
+                                    className="text-sm font-semibold text-emerald-700 underline underline-offset-4 dark:text-emerald-300"
+                                    onClick={() => {
+                                      setData((current) =>
+                                        current.storageCostMode === "manual"
+                                          ? applyGrantContractCost(
+                                              {
+                                                ...current,
+                                                storageCostMode: "contract",
+                                              },
+                                              contractSource?.contractCosts,
+                                            )
+                                          : {
+                                              ...current,
+                                              storageCostMode: "manual",
+                                            },
+                                      );
+                                      setConfirmed(false);
+                                    }}
+                                  >
+                                    {data.storageCostMode === "manual"
+                                      ? "Przywróć kwotę z umowy"
+                                      : "Odblokuj i popraw kwotę"}
+                                  </button>
+                                  {data.storageCostMode === "manual" && (
+                                    <p className="text-sm text-amber-700 dark:text-amber-300">
+                                      Kwota wpisana ręcznie. Sprawdź ją z
+                                      fakturą końcową. Zmiana zakresu prac nie
+                                      nadpisze tej kwoty.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              {f.key === "storageCost" &&
+                                contractCost !== null && (
+                                  <p
+                                    className={`mt-2 text-sm ${contractCost ? "text-emerald-700" : "text-amber-700"}`}
+                                  >
+                                    {contractCost
+                                      ? data.storageType === "set"
+                                        ? `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto + falownik ${contractSource?.contractCosts?.inverterGross} zł brutto.`
+                                        : `Z umowy: magazyn ${contractSource?.contractCosts?.storageGross} zł brutto.`
+                                      : "W umowie brakuje kwoty. Kliknij „Odblokuj i popraw kwotę” i wpisz ją z faktury."}
+                                  </p>
+                                )}
+                              {f.hint && (
+                                <p
+                                  id={`hint-${f.key}`}
+                                  className="mt-1 text-xs text-slate-500"
+                                >
+                                  {f.hint}
+                                </p>
+                              )}
+                              {fields[f.key] && (
+                                <p
+                                  id={`error-${f.key}`}
+                                  className="mt-1 text-sm font-medium text-red-600 dark:text-red-300"
+                                >
+                                  {fields[f.key]}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </section>
+                ))}
+            </form>
+            {step === 5 && (
+              <>
+                <section className={panel}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h4 className="text-lg font-semibold">Twoje załączniki</h4>
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {saved.supporting_documents?.length || 0} / 6 gotowych
+                    </span>
                   </div>
-                )}
-                {saved.status !== "sent" && (
-                  <div className="my-5">
-                    <button
-                      className={button}
-                      disabled={
-                        !!busy ||
-                        !ready ||
-                        !["ready", "attention"].includes(saved.status)
-                      }
-                      onClick={() =>
-                        void run(
-                          "Przygotowuję folder i dokumenty…",
-                          async () => {
+                  <div className="mt-5 divide-y divide-slate-100 dark:divide-slate-800">
+                    {ATTACHMENT_SECTIONS.map((section, index) => {
+                      const document = saved.supporting_documents?.find(
+                        (item) => item.kind === section.id,
+                      );
+                      return (
+                        <div
+                          key={section.id}
+                          className="flex items-center justify-between gap-4 py-3.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm ${document ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}
+                            >
+                              {document ? "✓" : "!"}
+                            </span>
+                            <div>
+                              <p className="text-sm font-medium">
+                                {section.title}
+                              </p>
+                              <p
+                                className={`mt-0.5 text-xs ${document ? "text-slate-500 dark:text-slate-400" : "font-medium text-amber-700 dark:text-amber-300"}`}
+                              >
+                                {document ? "PDF gotowy" : "Brakuje dokumentu"}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!!busy || pendingFiles}
+                            onClick={() => {
+                              setAttachmentIndex(index);
+                              goToStep(0);
+                            }}
+                            className="shrink-0 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+                          >
+                            {document ? "Sprawdź" : "Uzupełnij"} →
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {(saved.supporting_documents?.length || 0) < 6 && (
+                    <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                      Możesz zakończyć przygotowanie pakietu. Brakujące
+                      załączniki uzupełnij przed złożeniem wniosku.
+                    </p>
+                  )}
+                </section>
+                <section className={panel}>
+                  <h4 className="text-lg font-semibold">Dane do dokumentów</h4>
+                  <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                    {[1, 2, 3, 4].map((index) => {
+                      const count = Object.keys(
+                        grantStepErrors(data, index),
+                      ).length;
+                      return (
+                        <button
+                          key={index}
+                          type="button"
+                          disabled={!!busy}
+                          onClick={() => {
+                            setFields(validateGrantData(data));
+                            if (index === 2) setShowAddressDetails(true);
+                            goToStep(index);
+                          }}
+                          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left text-sm ${count ? "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" : "border-slate-200 dark:border-slate-700"}`}
+                        >
+                          <span>
+                            <span className="block font-medium">
+                              {GRANT_STEPS[index].short}
+                            </span>
+                            <span className="mt-1 block text-xs">
+                              {count
+                                ? `Do uzupełnienia: ${count}`
+                                : "✓ Kompletne"}
+                            </span>
+                          </span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <dl className="mt-5 grid gap-5 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2 dark:border-slate-800">
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">
+                        Zakres inwestycji
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {data.storageType === "set"
+                          ? "Magazyn + falownik"
+                          : data.storageType === "storage"
+                            ? "Magazyn energii"
+                            : data.heatIncluded === "yes"
+                              ? "Magazyn ciepła"
+                              : "Do uzupełnienia"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">
+                        Koszt kwalifikowany brutto
+                      </dt>
+                      <dd className="mt-1 font-medium">
+                        {data.storageType !== "none" && data.storageCost
+                          ? `${data.storageCost} zł`
+                          : "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+                <section className={panel}>
+                  <div className="flex items-start gap-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
+                      <GrantDocumentIcon />
+                    </div>
+                    <div>
+                      <h4 className="text-lg font-semibold">
+                        Dokumenty do podpisu
+                      </h4>
+                      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        DNSH, protokół odbioru i pełnomocnictwo.
+                      </p>
+                    </div>
+                  </div>
+                  {ready && (
+                    <div className="mt-5 grid gap-2 sm:grid-cols-3">
+                      {saved.documents.map((doc) => (
+                        <button
+                          key={doc.id}
+                          type="button"
+                          className={`${secondary} text-sm`}
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Pobieram PDF…", () =>
+                              download(doc.id, doc.fileName),
+                            )
+                          }
+                        >
+                          ↓ {doc.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {finishing ? (
+                    <div className="mt-6">
+                      <GrantProcessing
+                        label={finishing}
+                        detail="Pozostaw tę stronę otwartą."
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      {delivery?.folder_ready && ready ? (
+                        <div className="mt-5 rounded-2xl bg-emerald-50 p-5 dark:bg-emerald-950">
+                          <p className="font-semibold text-emerald-900 dark:text-emerald-100">
+                            ✓ Dokumenty zapisane na OneDrive
+                          </p>
+                          {delivery.folder_url && (
+                            <div className="mt-3 flex flex-wrap gap-3">
+                              <a
+                                className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
+                                href={delivery.folder_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                Otwórz dokumenty klienta ↗
+                              </a>
+                              <button
+                                type="button"
+                                disabled={!!busy}
+                                className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
+                                onClick={() =>
+                                  void run("Kopiuję link…", async () => {
+                                    await navigator.clipboard.writeText(
+                                      delivery.folder_url!,
+                                    );
+                                    setNotice(
+                                      "Skopiowano link do dokumentów klienta.",
+                                    );
+                                  })
+                                }
+                              >
+                                Kopiuj link
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                          Po zakończeniu kreatora dokumenty zapiszą się na
+                          OneDrive. Wysyłkę do klienta zatwierdzisz osobno.
+                        </p>
+                      )}
+                      {saved.status !== "sent" && (!locked || ready) && (
+                        <button
+                          type="button"
+                          className={`${button} mt-5 w-full sm:w-auto`}
+                          disabled={
+                            !!busy || pendingFiles || (locked && !ready)
+                          }
+                          onClick={() =>
+                            void run("Zapisuję pakiet dokumentów…", finish)
+                          }
+                        >
+                          {delivery?.folder_ready && ready
+                            ? "Zapisz pakiet ponownie"
+                            : "Zakończ i zapisz na OneDrive →"}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {hasSplitGrantFolders(saved) && (
+                    <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                      Klient otrzyma dostęp tylko do trzech dokumentów do
+                      podpisu. Pozostałe załączniki są dostępne dla zespołu w
+                      folderze „Komplet dokumentów”.
+                    </p>
+                  )}
+                  {!!delivery?.extra_document_count && (
+                    <div className="mt-5 rounded-xl border border-amber-200 p-4">
+                      <p className="text-sm">
+                        W folderze klienta pozostały dodatkowe pliki z
+                        wcześniejszego pakietu.
+                      </p>
+                      <button
+                        className={`${secondary} mt-3 text-sm`}
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run("Porządkuję dokumenty…", async () => {
                             try {
-                              await grantApi(`/${saved.id}/prepare`, {
+                              await grantApi(`/${saved.id}/folder/cleanup`, {
                                 method: "POST",
                                 body: JSON.stringify({
                                   version: saved.version,
-                                  supportingRevision:
-                                    saved.supporting_revision || 0,
                                 }),
                               });
                               setNotice(
-                                "Folder klienta został przygotowany i zabezpieczony hasłem. Dokumenty są w firmowym folderze. Nie wysłano e-maila ani SMS-a.",
+                                "Pozostawiono trzy dokumenty do podpisu.",
                               );
                             } finally {
                               await refresh();
                             }
-                          },
-                        )
-                      }
-                    >
-                      {busy ||
-                        (delivery?.folder_name
-                          ? "Zaktualizuj folder i dokumenty"
-                          : "Przygotuj folder i dokumenty")}
-                    </button>
-                    <p className="mt-2 text-sm text-slate-500">
-                      Zapisuje pliki w firmowym folderze klienta bez wysyłania
-                      e-maila i SMS-a.
-                    </p>
-                  </div>
-                )}
-                {!!delivery?.extra_document_count && (
-                  <div className="my-5 rounded-xl border border-amber-300 p-4">
-                    <p className="mb-3 text-sm">
-                      W folderze jest jeszcze {delivery.extra_document_count}{" "}
-                      dodatkowych plików z wcześniejszego pakietu. Ich kopie
-                      pozostaną w CRM. Porządkowanie nie wysyła e-maila ani
-                      SMS-a.
-                    </p>
-                    <button
-                      className={secondary}
-                      disabled={!!busy}
-                      onClick={() =>
-                        void run("Porządkuję folder klienta…", async () => {
-                          try {
-                            await grantApi(`/${saved.id}/folder/cleanup`, {
-                              method: "POST",
-                              body: JSON.stringify({ version: saved.version }),
-                            });
-                            setNotice(
-                              "W folderze pozostawiono tylko DNSH, protokół odbioru i pełnomocnictwo. Nie wysłano żadnych wiadomości.",
-                            );
-                          } finally {
-                            await refresh();
-                          }
-                        })
-                      }
-                    >
-                      Pozostaw tylko 3 dokumenty do podpisu
-                    </button>
-                  </div>
-                )}
-                {delivery && (
-                  <div className="my-4 space-y-2 text-sm">
-                    <p>
-                      E-mail:{" "}
-                      {delivery.email_state === "sent"
-                        ? "przekazano do wysyłki"
-                        : delivery.email_state === "new"
-                          ? "oczekuje"
-                          : "wymaga sprawdzenia"}{" "}
-                      · SMS:{" "}
-                      {delivery.sms_state === "sent"
-                        ? "wysłano"
-                        : delivery.sms_state === "new"
-                          ? "oczekuje"
-                          : "wymaga sprawdzenia"}
-                    </p>
-                    {delivery.email_sent_at && (
-                      <p>
-                        E-mail — potwierdzenie serwera pocztowego:{" "}
-                        {new Date(delivery.email_sent_at).toLocaleString(
-                          "pl-PL",
-                          { timeZone: "Europe/Warsaw" },
-                        )}
-                        .
-                      </p>
-                    )}
-                    {delivery.sms_sent_at && (
-                      <p>
-                        SMS — potwierdzenie przyjęcia:{" "}
-                        {new Date(delivery.sms_sent_at).toLocaleString(
-                          "pl-PL",
-                          { timeZone: "Europe/Warsaw" },
-                        )}
-                        .
-                      </p>
-                    )}
-                    {delivery.email_sent_at && (
-                      <p className="text-slate-500 dark:text-slate-400">
-                        Przyjęcie e-maila do wysyłki nie potwierdza jeszcze
-                        doręczenia ani odczytania. Szczegóły wysyłki zapisano w
-                        historii kontaktów klienta.
-                      </p>
-                    )}
-                    {delivery.last_error && (
-                      <p className="text-amber-700 dark:text-amber-300">
-                        {delivery.last_error}
-                      </p>
-                    )}
-                  </div>
-                )}
-                {saved.status !== "sent" && (
-                  <>
-                    {GRANT_DELIVERY_PAUSED && (
-                      <p
-                        role="status"
-                        className="my-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
-                      >
-                        {GRANT_DELIVERY_PAUSED_MESSAGE}
-                      </p>
-                    )}
-                    <label className="my-5 flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={confirmed}
-                        disabled={
-                          GRANT_DELIVERY_PAUSED ||
-                          !ready ||
-                          pendingFiles ||
-                          !!busy
+                          })
                         }
-                        onChange={(e) => setConfirmed(e.target.checked)}
-                        className="mt-1 h-5 w-5 accent-emerald-700"
-                      />
-                      <span>
-                        Sprawdziłem dokumenty, adres e-mail i numer telefonu
-                        klienta. Chcę wysłać link i instrukcję e-mailem oraz
-                        hasło SMS-em.
-                      </span>
-                    </label>
-                    <button
-                      className={button}
-                      disabled={
-                        GRANT_DELIVERY_PAUSED ||
-                        !ready ||
-                        pendingFiles ||
-                        !confirmed ||
-                        !!busy
-                      }
-                      onClick={() => {
-                        if (
-                          !window.confirm(
-                            `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\nSMS z hasłem: ${saved.data.phone}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
-                          )
-                        )
-                          return;
-                        void run("Przygotowuję folder i wysyłam…", async () => {
-                          try {
-                            await grantApi(`/${saved.id}/send`, {
-                              method: "POST",
-                              body: JSON.stringify({
-                                version: saved.version,
-                                supportingRevision:
-                                  saved.supporting_revision || 0,
-                                confirmed: true,
-                              }),
-                            });
-                            setNotice(
-                              "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
-                            );
-                          } finally {
-                            setConfirmed(false);
-                            await onHistoryChange?.();
-                            await refresh();
-                          }
-                        });
-                      }}
-                    >
-                      {GRANT_DELIVERY_PAUSED
-                        ? "Wysyłka wstrzymana"
-                        : busy || "Wyślij do klienta"}
-                    </button>
-                  </>
-                )}
-                {locked && (
-                  <button
-                    className={`${secondary} ml-3`}
-                    disabled={!!busy}
-                    onClick={() => void run("Odświeżam…", refresh)}
+                      >
+                        Pozostaw tylko dokumenty do podpisu
+                      </button>
+                    </div>
+                  )}
+                </section>
+                {((delivery?.folder_ready && ready) ||
+                  saved.status === "sent" ||
+                  saved.status === "attention") && (
+                  <section
+                    className={`${panel} border-emerald-200 dark:border-emerald-800`}
                   >
-                    Odśwież status
-                  </button>
+                    <h4 className="text-lg font-semibold">
+                      Przekaż dokumenty klientowi
+                    </h4>
+                    <dl className="mt-5 grid gap-4 rounded-2xl bg-slate-50 p-5 text-sm sm:grid-cols-2 dark:bg-slate-900">
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">
+                          E-mail · link i instrukcja
+                        </dt>
+                        <dd className="mt-1 break-all font-medium">
+                          {saved.data.email || "Brak adresu"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">
+                          SMS · hasło do dokumentów
+                        </dt>
+                        <dd className="mt-1 font-medium">
+                          {saved.data.phone || "Brak numeru"}
+                        </dd>
+                      </div>
+                    </dl>
+                    {delivery && (
+                      <div className="mt-4 space-y-2 text-sm">
+                        {delivery.email_sent_at && (
+                          <p>
+                            E-mail zlecono:{" "}
+                            {new Date(delivery.email_sent_at).toLocaleString(
+                              "pl-PL",
+                              { timeZone: "Europe/Warsaw" },
+                            )}
+                          </p>
+                        )}
+                        {delivery.sms_sent_at && (
+                          <p>
+                            SMS wysłano:{" "}
+                            {new Date(delivery.sms_sent_at).toLocaleString(
+                              "pl-PL",
+                              { timeZone: "Europe/Warsaw" },
+                            )}
+                          </p>
+                        )}
+                        {delivery.email_sent_at && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Zlecenie wysyłki nie jest potwierdzeniem odczytania.
+                            Szczegóły są w historii kontaktów.
+                          </p>
+                        )}
+                        {delivery.last_error && (
+                          <p
+                            role="alert"
+                            className="rounded-xl bg-amber-50 p-4 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                          >
+                            {delivery.last_error}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {saved.status !== "sent" && (
+                      <>
+                        {GRANT_DELIVERY_PAUSED && (
+                          <p
+                            role="status"
+                            className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-950"
+                          >
+                            {GRANT_DELIVERY_PAUSED_MESSAGE}
+                          </p>
+                        )}
+                        <label className="my-6 flex items-start gap-3">
+                          <input
+                            type="checkbox"
+                            checked={confirmed}
+                            disabled={
+                              GRANT_DELIVERY_PAUSED ||
+                              !ready ||
+                              !delivery?.folder_ready ||
+                              pendingFiles ||
+                              !!busy
+                            }
+                            onChange={(e) => setConfirmed(e.target.checked)}
+                            className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700"
+                          />
+                          <span className="text-sm leading-6">
+                            Sprawdziłem dokumenty i dane kontaktowe. Chcę wysłać
+                            klientowi link i instrukcję e-mailem oraz hasło
+                            SMS-em.
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className={button}
+                          disabled={
+                            GRANT_DELIVERY_PAUSED ||
+                            !ready ||
+                            !delivery?.folder_ready ||
+                            pendingFiles ||
+                            !confirmed ||
+                            !!busy
+                          }
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\nSMS z hasłem: ${saved.data.phone}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
+                              )
+                            )
+                              return;
+                            void run("Wysyłam wiadomości…", async () => {
+                              try {
+                                await grantApi(`/${saved.id}/send`, {
+                                  method: "POST",
+                                  body: JSON.stringify({
+                                    version: saved.version,
+                                    supportingRevision:
+                                      saved.supporting_revision || 0,
+                                    confirmed: true,
+                                  }),
+                                });
+                                setNotice(
+                                  "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
+                                );
+                              } finally {
+                                setConfirmed(false);
+                                await onHistoryChange?.();
+                                await refresh();
+                              }
+                            });
+                          }}
+                        >
+                          {GRANT_DELIVERY_PAUSED
+                            ? "Wysyłka wstrzymana"
+                            : busy || "Wyślij do klienta"}
+                        </button>
+                      </>
+                    )}
+                    {locked && (
+                      <button
+                        type="button"
+                        className={`${secondary} ml-3 mt-4`}
+                        disabled={!!busy}
+                        onClick={() => void run("Odświeżam…", refresh)}
+                      >
+                        Odśwież status
+                      </button>
+                    )}
+                  </section>
                 )}
-              </section>
-            </>
-          )}
-          {pendingFiles && (
-            <p
-              role="status"
-              className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-            >
-              Wybrane pliki nie zostały jeszcze zapisane. W kroku „Dokumenty”
-              kliknij „Zapisz PDF”, aby dołączyć je do pakietu.
-            </p>
-          )}
-          <div className="sticky bottom-3 z-10 rounded-2xl border border-slate-200 bg-white p-4 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-            <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:justify-between sm:gap-3">
-              <button
-                type="button"
-                className={secondary}
-                disabled={!!busy || step === 0}
-                onClick={() => goToStep(step - 1)}
-              >
-                ← Wstecz
-              </button>
-              <div className="contents sm:flex sm:items-center sm:gap-3">
-                {!locked && (
+              </>
+            )}
+            {step > 0 && (
+              <div className="sticky bottom-3 z-10 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-lg backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
                     className={secondary}
-                    disabled={!!busy || !dirty}
-                    onClick={() =>
-                      void run("Zapisuję…", async () => {
-                        await save();
-                        setNotice(
-                          "Zapisano wersję roboczą. Możesz wrócić do niej później.",
-                        );
-                      })
-                    }
-                  >
-                    Zapisz roboczo
-                  </button>
-                )}
-                {step < 5 && (
-                  <button
-                    type="button"
-                    className={`${button} col-span-2`}
                     disabled={!!busy}
-                    onClick={nextStep}
+                    onClick={() => {
+                      if (step === 1) setAttachmentIndex(5);
+                      goToStep(step - 1);
+                    }}
                   >
-                    {step === 0
-                      ? "Dalej: dane klienta →"
-                      : step === 4
-                        ? "Przejdź do podsumowania →"
-                        : "Dalej →"}
+                    ← Wstecz
                   </button>
-                )}
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!locked && (
+                      <button
+                        type="button"
+                        className="rounded-xl px-4 py-3 text-sm font-medium text-slate-500 disabled:opacity-50 dark:text-slate-400"
+                        disabled={!!busy || !dirty}
+                        onClick={() =>
+                          void run("Zapisuję…", async () => {
+                            await save();
+                            setNotice("Zapisano wersję roboczą.");
+                          })
+                        }
+                      >
+                        Zapisz i dokończ później
+                      </button>
+                    )}
+                    {step < 5 && (
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={!!busy}
+                        onClick={nextStep}
+                      >
+                        {step === 4 ? "Przejdź do podsumowania →" : "Dalej →"}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-            <p
-              role="status"
-              className="mt-3 text-center text-xs text-slate-500 dark:text-slate-400"
-            >
-              {busy ||
-                (dirty
-                  ? "Masz niezapisane zmiany"
-                  : "Wszystkie zmiany zapisane")}
-            </p>
+            )}
           </div>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }

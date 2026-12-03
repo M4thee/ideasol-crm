@@ -107,7 +107,7 @@ export const PME2_SECTIONS: {
         label: "Adres montażu",
         type: "textarea",
         max: 500,
-        hint: "Dane poniżej muszą odpowiadać temu adresowi — to one trafią do załączników.",
+        hint: "",
       },
     ],
   },
@@ -177,8 +177,7 @@ export const PME2_SECTIONS: {
   {
     id: "osd",
     title: "Dane z OSD",
-    description:
-      "Operator i PPE są pobierane z umowy. Uzupełnij datę przyłączenia wymaganą we wzorze protokołu.",
+    description: "Sprawdź dane w zaświadczeniu operatora.",
     fields: [
       {
         key: "osdName",
@@ -213,8 +212,7 @@ export const PME2_SECTIONS: {
   {
     id: "scope",
     title: "Zakres prac",
-    description:
-      "Wykonawca: IdeaSol Sp. z o.o., ul. Złota 23/101, 25-015 Kielce, NIP 9592095104. Dane i pieczątki są uzupełniane automatycznie.",
+    description: "Wykonawca: IdeaSol Sp. z o.o.",
     fields: [
       {
         key: "storageType",
@@ -422,8 +420,7 @@ export const PME2_SECTIONS: {
   {
     id: "ems",
     title: "System EMS",
-    description:
-      "Odpowiedzi muszą wynikać z dokumentacji i stanu instalacji. Nie zaznaczamy oświadczeń automatycznie.",
+    description: "Zaznacz odpowiedzi zgodne z zamontowaną instalacją.",
     fields: [
       ...[
         ["emsInverter", "Zarządzanie wbudowane w falownik"],

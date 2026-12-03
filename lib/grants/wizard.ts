@@ -35,10 +35,10 @@ export const GRANT_STEPS = [
     sections: ["ems", "attorney"],
   },
   {
-    title: "Sprawdzenie i dokumenty",
+    title: "Sprawdź i zakończ",
     short: "Podsumowanie",
     description:
-      "Sprawdź kompletność danych, wygeneruj PDF i przygotuj folder klienta.",
+      "Sprawdź listę załączników i zapisz gotowy pakiet na OneDrive.",
     sections: [],
   },
 ] as const;
