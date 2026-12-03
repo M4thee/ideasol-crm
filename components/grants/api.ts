@@ -69,6 +69,7 @@ export type Delivery = {
   folder_ready: boolean;
   prepared_at: string | null;
   folder_name: string | null;
+  folder_url?: string | null;
   email_state: string;
   sms_state: string;
   last_error: string | null;

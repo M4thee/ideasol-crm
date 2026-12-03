@@ -932,6 +932,66 @@ export default function GrantEditor({
                     <p className="mt-1">{saved.data.phone || "—"}</p>
                   </div>
                 </div>
+                {delivery?.folder_url && (
+                  <div className="my-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
+                    <label
+                      htmlFor="grant-folder-link"
+                      className="text-sm font-semibold"
+                    >
+                      Link do folderu klienta
+                    </label>
+                    <input
+                      id="grant-folder-link"
+                      type="text"
+                      readOnly
+                      value={delivery.folder_url}
+                      onFocus={(event) => event.currentTarget.select()}
+                      className="mt-2 w-full min-w-0 rounded-xl border border-emerald-200 bg-white p-3 text-sm text-slate-800 dark:border-emerald-800 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      <a
+                        href={delivery.folder_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={button}
+                      >
+                        Otwórz folder klienta ↗
+                      </a>
+                      <button
+                        type="button"
+                        className={secondary}
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run("Kopiuję link…", async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                delivery.folder_url!,
+                              );
+                              setNotice("Skopiowano link do folderu klienta.");
+                            } catch {
+                              throw new Error(
+                                "Nie udało się skopiować linku. Zaznacz go w polu powyżej i skopiuj ręcznie.",
+                              );
+                            }
+                          })
+                        }
+                      >
+                        Kopiuj link
+                      </button>
+                    </div>
+                    <p className="mt-3 text-sm text-emerald-900 dark:text-emerald-200">
+                      To link do folderu tego klienta, zabezpieczony hasłem. Ten
+                      sam link znajdzie się w wiadomości e-mail.
+                    </p>
+                    {(!delivery.folder_ready || !ready) && (
+                      <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">
+                        Folder zawiera ostatnio przygotowany pakiet. Po zmianie
+                        danych lub załączników przygotuj go ponownie przed
+                        przekazaniem linku klientowi.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {saved.status !== "sent" && (
                   <div className="my-5">
                     <button

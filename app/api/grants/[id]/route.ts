@@ -11,37 +11,49 @@ import {
 } from "@/lib/grants/auth";
 import { validateGrantData } from "@/lib/grants/pme2";
 import { grantPackageFingerprint } from "@/lib/grants/preparation";
+import { grantFolderLink } from "@/lib/grants/folder-link";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: Context) {
   try {
     const actor = await grantActor(request),
       c = await accessibleCase(actor, (await context.params).id);
-    const { data: d } = await supabaseAdmin
+    const { data: d, error: deliveryError } = await supabaseAdmin
       .from("grant_deliveries")
       .select(
-        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint",
+        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint,encrypted_secret",
       )
       .eq("case_id", c.id)
       .maybeSingle();
+    if (deliveryError)
+      throw new GrantError(
+        "Nie udało się odczytać stanu folderu klienta.",
+        503,
+      );
+    const folderReady = !!(
+      d?.uploaded && d.prepared_fingerprint === grantPackageFingerprint(c)
+    );
     return Response.json(
       {
         case: c,
         delivery: d
           ? {
               folder_name: d.folder_name,
+              folder_url: grantFolderLink(
+                d.encrypted_secret,
+                c.id,
+                !!d.uploaded && !!d.prepared_at,
+              ),
               email_state: d.email_state,
               sms_state: d.sms_state,
               email_sent_at: d.email_sent_at,
               sms_sent_at: d.sms_sent_at,
               last_error: d.last_error,
               prepared_at: d.prepared_at,
-              folder_ready:
-                d.uploaded &&
-                d.prepared_fingerprint === grantPackageFingerprint(c),
+              folder_ready: folderReady,
             }
           : null,
       },
-      { headers: { "Cache-Control": "no-store" } },
+      { headers: { "Cache-Control": "no-store, private" } },
     );
   } catch (e) {
     return grantErrorResponse(e);

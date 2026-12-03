@@ -38,6 +38,7 @@ registerHooks({
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
 process.env.GRANTS_SECRET_KEY = "12".repeat(32);
+const { grantFolderLink } = await import("../lib/grants/folder-link.ts");
 const {
   normalizeGrantData,
   hasGrantDataChanges,
@@ -57,6 +58,36 @@ const { deliverGrantOnce } = await import("../lib/grants/delivery.ts");
 const { encryptGrantSecret, decryptGrantSecret, grantPassword } = await import(
   "../lib/grants/secret.ts"
 );
+test("folder link is available only for a prepared protected package and never exposes its password", () => {
+  const caseId = "test-folder-case";
+  const url = "https://ideasolpv.sharepoint.com/:f:/s/test/CLIENT-ONLY?e=test";
+  const secret = { url, password: "Ab1234xy", passwordAppliedVersion: 1 };
+  const encrypted = encryptGrantSecret(secret, caseId);
+  assert.equal(grantFolderLink(encrypted, caseId, true), url);
+  assert.equal(grantFolderLink(encrypted, caseId, false), null);
+  assert.equal(grantFolderLink(encrypted, "another-client", true), null);
+  assert.equal(grantFolderLink(null, caseId, true), null);
+  assert.equal(grantFolderLink("damaged", caseId, true), null);
+  for (const change of [
+    { passwordAppliedVersion: undefined },
+    { password: "" },
+    { url: "https://ideasolpv.sharepoint.com/Dotacje/PME2" },
+    { url: "https://another.sharepoint.com/:f:/s/test/CLIENT-ONLY" },
+    { url: "https://ideasolpv.sharepoint.com.attacker.invalid/:f:/x" },
+    { url: "http://ideasolpv.sharepoint.com/:f:/x" },
+    { url: "https://user:password@ideasolpv.sharepoint.com/:f:/x" },
+    { url: "javascript:alert(1)" },
+  ]) {
+    assert.equal(
+      grantFolderLink(
+        encryptGrantSecret({ ...secret, ...change }, caseId),
+        caseId,
+        true,
+      ),
+      null,
+    );
+  }
+});
 const { verifyProtectedLink } = await import("../lib/grants/onedrive.ts");
 const { grantMailbox, grantSmsText, grantMailText, grantMailHtml } =
   await import("../lib/grants/message-content.ts");
