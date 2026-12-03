@@ -196,7 +196,7 @@ test("preparation sends no messages; repeated preparation keeps folder, password
     await prepareGrantFolder(h.actor, c, h.drive);
     assert.equal(h.calls.filter((x) => x === "create").length, 1);
     assert.equal(h.calls.filter((x) => x === "protect").length, 1);
-    assert.equal(h.calls.filter((x) => x.startsWith("put:")).length, 4);
+    assert.equal(h.calls.filter((x) => x.startsWith("put:")).length, 3);
     assert.deepEqual(
       decryptGrantSecret(h.row.encrypted_secret, c.id),
       firstSecret,
@@ -221,7 +221,7 @@ test("failed upload resumes with the same protected folder", async () => {
     h.restore();
   }
 });
-test("new document revision refreshes files and removes only previously tracked removed attachments", async () => {
+test("supporting documents stay in CRM and legacy folder copies are removed without reuploading signatures", async () => {
   const h = harness(),
     c = grantCase();
   try {
@@ -236,6 +236,20 @@ test("new document revision refreshes files and removes only previously tracked 
     ];
     await prepareGrantFolder(h.actor, c, h.drive);
     const secret = h.row.encrypted_secret;
+    assert(!h.calls.includes("put:01-FAKTURA.pdf"));
+    assert(!h.calls.includes("put:04-Instrukcja-podpisania.pdf"));
+    h.row.uploaded_files["01-FAKTURA.pdf"] = {
+      id: "file-01-FAKTURA.pdf",
+      eTag: "etag",
+    };
+    h.row.uploaded_files["04-Instrukcja-podpisania.pdf"] = {
+      id: "file-instruction",
+      eTag: "etag",
+    };
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert(h.calls.includes("remove:file-instruction"));
+    assert.equal(h.calls.filter((x) => x.startsWith("put:")).length, 3);
+    assert.equal(Object.keys(h.row.uploaded_files).length, 3);
     c.supporting_documents = [];
     c.supporting_revision++;
     await prepareGrantFolder(h.actor, c, h.drive);
@@ -410,4 +424,53 @@ test("an unsent password is applied before recording its version, and a failed u
   } finally {
     h.restore();
   }
+});
+
+test("folder cleanup preserves modified files, persists progress, and never invokes messaging", async () => {
+  const { pruneGrantClientFolder } = await import(
+    "../lib/grants/client-folder.ts"
+  );
+  const signatures = Object.fromEntries(
+    ["dnsh.pdf", "protocol.pdf", "attorney.pdf"].map((name) => [
+      name,
+      { id: name, eTag: "unchanged" },
+    ]),
+  );
+  let files = {
+    ...signatures,
+    "invoice.pdf": { id: "invoice", eTag: "old" },
+    "photos.pdf": { id: "photos", eTag: "old" },
+  };
+  const calls = [];
+  const input = {
+    drive: {
+      removePreparedDocument: async (folderId, id, eTag) => {
+        assert.equal(folderId, "client-folder");
+        assert.equal(eTag, "old");
+        calls.push(id);
+        if (id === "photos") throw Error("modified document");
+      },
+    },
+    folderId: "client-folder",
+    files,
+    documentNames: Object.keys(signatures),
+    save: async (value) => {
+      files = structuredClone(value);
+    },
+  };
+  await assert.rejects(
+    () => pruneGrantClientFolder(input),
+    /modified document/,
+  );
+  assert.deepEqual(calls, ["invoice", "photos"]);
+  assert.deepEqual(files, {
+    ...signatures,
+    "photos.pdf": { id: "photos", eTag: "old" },
+  });
+  calls.length = 0;
+  await assert.rejects(
+    () => pruneGrantClientFolder({ ...input, documentNames: ["dnsh.pdf"] }),
+    /trzech dokumentów/,
+  );
+  assert.equal(calls.length, 0);
 });

@@ -877,8 +877,9 @@ export default function GrantEditor({
               <section className={panel}>
                 <h3 className="text-xl font-bold">Dokumenty i wysyłka</h3>
                 <p className="mt-2 text-slate-500">
-                  DNSH, protokół odbioru i pełnomocnictwo. Po wysłaniu klient
-                  otrzyma pliki PDF oraz instrukcję podpisania.
+                  Folder klienta zawiera tylko trzy pliki PDF do podpisu: DNSH,
+                  protokół odbioru i pełnomocnictwo. Instrukcja jest
+                  załącznikiem do e-maila. Pozostałe dokumenty pozostają w CRM.
                 </p>
                 <div className="my-5 flex flex-wrap gap-3">
                   {saved.documents.map((d) => (
@@ -1035,12 +1036,43 @@ export default function GrantEditor({
                     </p>
                   </div>
                 )}
+                {!!delivery?.extra_document_count && (
+                  <div className="my-5 rounded-xl border border-amber-300 p-4">
+                    <p className="mb-3 text-sm">
+                      W folderze jest jeszcze {delivery.extra_document_count}{" "}
+                      dodatkowych plików z wcześniejszego pakietu. Ich kopie
+                      pozostaną w CRM. Porządkowanie nie wysyła e-maila ani
+                      SMS-a.
+                    </p>
+                    <button
+                      className={secondary}
+                      disabled={!!busy}
+                      onClick={() =>
+                        void run("Porządkuję folder klienta…", async () => {
+                          try {
+                            await grantApi(`/${saved.id}/folder/cleanup`, {
+                              method: "POST",
+                              body: JSON.stringify({ version: saved.version }),
+                            });
+                            setNotice(
+                              "W folderze pozostawiono tylko DNSH, protokół odbioru i pełnomocnictwo. Nie wysłano żadnych wiadomości.",
+                            );
+                          } finally {
+                            await refresh();
+                          }
+                        })
+                      }
+                    >
+                      Pozostaw tylko 3 dokumenty do podpisu
+                    </button>
+                  </div>
+                )}
                 {delivery && (
                   <div className="my-4 space-y-2 text-sm">
                     <p>
                       E-mail:{" "}
                       {delivery.email_state === "sent"
-                        ? "wysłano"
+                        ? "przekazano do wysyłki"
                         : delivery.email_state === "new"
                           ? "oczekuje"
                           : "wymaga sprawdzenia"}{" "}
@@ -1051,6 +1083,33 @@ export default function GrantEditor({
                           ? "oczekuje"
                           : "wymaga sprawdzenia"}
                     </p>
+                    {delivery.email_sent_at && (
+                      <p>
+                        E-mail — potwierdzenie serwera pocztowego:{" "}
+                        {new Date(delivery.email_sent_at).toLocaleString(
+                          "pl-PL",
+                          { timeZone: "Europe/Warsaw" },
+                        )}
+                        .
+                      </p>
+                    )}
+                    {delivery.sms_sent_at && (
+                      <p>
+                        SMS — potwierdzenie przyjęcia:{" "}
+                        {new Date(delivery.sms_sent_at).toLocaleString(
+                          "pl-PL",
+                          { timeZone: "Europe/Warsaw" },
+                        )}
+                        .
+                      </p>
+                    )}
+                    {delivery.email_sent_at && (
+                      <p className="text-slate-500 dark:text-slate-400">
+                        Przyjęcie e-maila do wysyłki nie potwierdza jeszcze
+                        doręczenia ani odczytania. Szczegóły wysyłki zapisano w
+                        historii kontaktów klienta.
+                      </p>
+                    )}
                     {delivery.last_error && (
                       <p className="text-amber-700 dark:text-amber-300">
                         {delivery.last_error}

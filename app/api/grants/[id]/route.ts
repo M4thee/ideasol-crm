@@ -20,7 +20,7 @@ export async function GET(request: Request, context: Context) {
     const { data: d, error: deliveryError } = await supabaseAdmin
       .from("grant_deliveries")
       .select(
-        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint,encrypted_secret",
+        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint,encrypted_secret,uploaded_files",
       )
       .eq("case_id", c.id)
       .maybeSingle();
@@ -38,6 +38,12 @@ export async function GET(request: Request, context: Context) {
         delivery: d
           ? {
               folder_name: d.folder_name,
+              extra_document_count: Object.keys(d.uploaded_files || {}).filter(
+                (name) =>
+                  !c.documents.some(
+                    (doc: { fileName: string }) => doc.fileName === name,
+                  ),
+              ).length,
               folder_url: grantFolderLink(
                 d.encrypted_secret,
                 c.id,

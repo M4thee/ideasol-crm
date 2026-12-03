@@ -70,6 +70,7 @@ export type Delivery = {
   prepared_at: string | null;
   folder_name: string | null;
   folder_url?: string | null;
+  extra_document_count?: number;
   email_state: string;
   sms_state: string;
   last_error: string | null;

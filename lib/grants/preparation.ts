@@ -9,12 +9,8 @@ import {
   validGrantPassword,
 } from "./secret";
 import { GrantOneDrive } from "./onedrive";
-import { instructionPdf } from "./instruction";
-import {
-  ATTACHMENT_BUCKET,
-  attachmentSection,
-  type GrantAttachment,
-} from "./attachment-spec";
+import type { GrantAttachment } from "./attachment-spec";
+import { pruneGrantClientFolder } from "./client-folder";
 
 type Document = {
   path: string;
@@ -222,23 +218,14 @@ export async function prepareGrantFolder(
     const name = await drive.rename(d.folder_id, folderName, collisionSuffix);
     await save({ folder_name: name });
   }
+  const files = await pruneGrantClientFolder({
+    drive,
+    folderId: d.folder_id,
+    files: d.uploaded_files || {},
+    documentNames: c.documents.map((doc) => doc.fileName),
+    save: (uploaded_files) => save({ uploaded_files }),
+  });
   if (!d.uploaded) {
-    const files: Record<string, { id: string; eTag: string }> = {
-      ...(d.uploaded_files || {}),
-    };
-    const wantedNames = new Set([
-      ...c.documents.map((doc) => doc.fileName),
-      ...(c.supporting_documents || []).map((doc) => doc.fileName),
-      "04-Instrukcja-podpisania.pdf",
-    ]);
-    // Remove only unchanged files previously uploaded by this integration.
-    // Preserve signed or manually changed customer documents.
-    for (const [name, file] of Object.entries(files)) {
-      if (wantedNames.has(name)) continue;
-      await drive.removePreparedDocument(d.folder_id, file.id, file.eTag);
-      delete files[name];
-      await save({ uploaded_files: { ...files } });
-    }
     async function upload(name: string, bytes: Uint8Array) {
       const item = await drive.put(
         d.folder_id,
@@ -279,31 +266,6 @@ export async function prepareGrantFolder(
         );
       await upload(doc.fileName, bytes);
     }
-    for (const doc of (c.supporting_documents || []) as GrantAttachment[]) {
-      const section = attachmentSection(doc.kind);
-      if (
-        !section ||
-        doc.fileName !== section.fileName ||
-        !doc.path.startsWith(`${c.id}/${doc.kind}/${doc.id}/`)
-      )
-        throw new GrantError("Nieprawidłowy załącznik pakietu.", 409);
-      const stored = await supabaseAdmin.storage
-        .from(ATTACHMENT_BUCKET)
-        .download(doc.path);
-      if (stored.error || !stored.data)
-        throw new GrantError(
-          "Nie udało się pobrać dodatkowych dokumentów.",
-          503,
-        );
-      const bytes = Buffer.from(await stored.data.arrayBuffer());
-      if (
-        createHash("sha256").update(bytes).digest("hex") !== doc.sha256 ||
-        bytes.subarray(0, 5).toString() !== "%PDF-"
-      )
-        throw new GrantError("Załącznik zmienił się po przygotowaniu.", 409);
-      await upload(doc.fileName, bytes);
-    }
-    await upload("04-Instrukcja-podpisania.pdf", await instructionPdf());
     await save({ uploaded: true });
   }
   await drive.verify(d.folder_id, secret.linkId!);

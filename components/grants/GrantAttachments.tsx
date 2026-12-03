@@ -144,8 +144,9 @@ export default function GrantAttachments({
       </div>
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
         Możesz dodać dokumenty przed uzupełnieniem danych. Ustawiona kolejność
-        będzie kolejnością stron w PDF. Gotowe dokumenty trafią do folderu
-        klienta po kliknięciu „Przygotuj folder i dokumenty”.
+        będzie kolejnością stron w PDF. Te załączniki pozostają w CRM do
+        przygotowania wniosku. Klient otrzyma tylko DNSH, protokół odbioru i
+        pełnomocnictwo do podpisu.
       </p>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
         PDF, JPG, PNG lub WebP · do 30 plików w sekcji · 20 MB na plik · 80 MB
