@@ -46,6 +46,7 @@ export type GrantCase = {
   id: string;
   client_id: string;
   program: string;
+  storage_layout?: number;
   data: Record<string, string>;
   source_sale_id?: string | null;
   source_meta?: {

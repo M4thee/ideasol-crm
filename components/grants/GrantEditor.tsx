@@ -15,6 +15,7 @@ import {
 import GrantInvoiceReview from "./GrantInvoiceReview";
 import type { InvoiceAmounts } from "@/lib/grants/invoice-amounts";
 import GrantAttachments from "./GrantAttachments";
+import { hasSplitGrantFolders } from "@/lib/grants/folder-layout";
 import { useEffect, useRef, useState } from "react";
 import {
   GRANT_DELIVERY_PAUSED,
@@ -877,10 +878,31 @@ export default function GrantEditor({
               <section className={panel}>
                 <h3 className="text-xl font-bold">Dokumenty i wysyłka</h3>
                 <p className="mt-2 text-slate-500">
-                  Folder klienta zawiera tylko trzy pliki PDF do podpisu: DNSH,
-                  protokół odbioru i pełnomocnictwo. Instrukcja jest
-                  załącznikiem do e-maila. Pozostałe dokumenty pozostają w CRM.
+                  {hasSplitGrantFolders(saved)
+                    ? "W folderze sprzedaży powstaną dwa osobne podfoldery. Klient otrzyma link wyłącznie do dokumentów do podpisu."
+                    : "Folder klienta zawiera tylko trzy pliki PDF do podpisu: DNSH, protokół odbioru i pełnomocnictwo. Pozostałe dokumenty pozostają w CRM."}{" "}
+                  Instrukcja jest załącznikiem do e-maila.
                 </p>
+                {hasSplitGrantFolders(saved) && (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
+                      <p className="font-semibold">Komplet dokumentów</p>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        Faktury, płatności, OSD, zdjęcia, karta produktu,
+                        potwierdzenie rachunku i instrukcja. Tylko do użytku
+                        wewnętrznego.
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
+                      <p className="font-semibold">Dokumenty do podpisu</p>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        DNSH, protokół odbioru i pełnomocnictwo. Link dla
+                        klienta z hasłem, bez dostępu do folderu SID i
+                        pozostałych dokumentów.
+                      </p>
+                    </div>
+                  </div>
+                )}
                 <div className="my-5 flex flex-wrap gap-3">
                   {saved.documents.map((d) => (
                     <button
@@ -904,11 +926,16 @@ export default function GrantEditor({
                 <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-3 dark:bg-slate-900">
                   <div>
                     <p className="text-xs uppercase text-slate-500">
-                      Folder klienta
+                      {hasSplitGrantFolders(saved)
+                        ? "Folder dokumentów do podpisu"
+                        : "Folder klienta"}
                     </p>
                     <p className="mt-1 break-words font-semibold">
                       {delivery?.folder_name ||
                         "Folder nie został jeszcze utworzony"}
+                      {hasSplitGrantFolders(saved) &&
+                        delivery?.folder_name &&
+                        " / Dokumenty do podpisu"}
                     </p>
                     <p className="mt-1 text-sm text-slate-500">
                       {delivery?.folder_ready && ready

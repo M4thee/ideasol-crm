@@ -65,7 +65,7 @@ function grantCase() {
     supporting_documents: [],
   };
 }
-function harness() {
+function harness(split = false) {
   let row = null,
     calls = [],
     failUpload = false;
@@ -114,24 +114,50 @@ function harness() {
     driveId: "drive",
     async createFolder() {
       calls.push("create");
-      return { id: "folder" };
+      return { id: split ? "case-folder" : "folder" };
     },
-    async protect(id, password) {
+    async createCaseSubfolder(parent, name) {
+      assert.equal(parent, "case-folder");
+      calls.push(`subfolder:${name}`);
+      return { id: name === "Dokumenty do podpisu" ? "folder" : "internal" };
+    },
+    async verifyPrivateCaseFolder(id) {
+      assert.equal(id, "case-folder");
+      calls.push("private-root");
+    },
+    async verifyPrivateDocuments(parent, id) {
+      assert.equal(parent, "case-folder");
+      assert.equal(id, "internal");
+      calls.push("private-documents");
+    },
+    async protect(id, password, parent) {
+      assert.equal(id, "folder");
+      assert.equal(parent, split ? "case-folder" : undefined);
       calls.push("protect");
       assert.match(password, /[A-Z]/);
       assert.equal(password.length, 8);
       return { linkId: "link", url: "https://test.sharepoint.com/secret" };
     },
-    async verify() {
+    async verify(id, link, parent) {
+      assert.equal(id, "folder");
+      assert.equal(parent, split ? "case-folder" : undefined);
       calls.push("verify");
     },
     async rename(id, name) {
       calls.push("rename");
       assert.equal(name, "SID000128");
+      assert.equal(id, split ? "case-folder" : "folder");
       return name;
     },
     async put(id, name) {
       calls.push(`put:${name}`);
+      if (split)
+        assert.equal(
+          id,
+          ["dnsh.pdf", "protocol.pdf", "attorney.pdf"].includes(name)
+            ? "folder"
+            : "internal",
+        );
       if (failUpload) {
         failUpload = false;
         throw new Error("upload interrupted");
@@ -139,7 +165,7 @@ function harness() {
       return { id: `file-${name}`, eTag: "etag" };
     },
     async removePreparedDocument(folder, id, eTag) {
-      assert.equal(folder, "folder");
+      assert(["folder", "internal"].includes(folder));
       assert.equal(eTag, "etag");
       calls.push(`remove:${id}`);
     },
@@ -473,4 +499,122 @@ test("folder cleanup preserves modified files, persists progress, and never invo
     /trzech dokumentów/,
   );
   assert.equal(calls.length, 0);
+});
+
+function invoiceAttachment() {
+  return {
+    id: "invoice",
+    kind: "invoices",
+    path: "case/invoices/invoice/01-FAKTURA.pdf",
+    fileName: "01-FAKTURA.pdf",
+    mimeType: "application/pdf",
+    sha256: hash,
+  };
+}
+test("new cases keep signatures separate from private attachments and resume without changing link or password", async () => {
+  const h = harness(true),
+    c = {
+      ...grantCase(),
+      storage_layout: 2,
+      supporting_documents: [invoiceAttachment()],
+    };
+  try {
+    h.failNextUpload();
+    await assert.rejects(
+      () => prepareGrantFolder(h.actor, c, h.drive),
+      /upload interrupted/,
+    );
+    const secret = h.row.encrypted_secret;
+    assert.equal(h.row.uploaded, false);
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(h.row.case_folder_id, "case-folder");
+    assert.equal(h.row.folder_id, "folder");
+    assert.equal(h.row.internal_folder_id, "internal");
+    assert.deepEqual(Object.keys(h.row.uploaded_files).sort(), [
+      "attorney.pdf",
+      "dnsh.pdf",
+      "protocol.pdf",
+    ]);
+    assert.deepEqual(Object.keys(h.row.internal_uploaded_files).sort(), [
+      "01-FAKTURA.pdf",
+      "04-Instrukcja-podpisania.pdf",
+    ]);
+    assert.equal(h.row.uploaded, true);
+    const puts = h.calls.filter((x) => x.startsWith("put:")).length;
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.equal(h.calls.filter((x) => x.startsWith("put:")).length, puts);
+    assert.equal(h.calls.filter((x) => x === "create").length, 1);
+    assert.equal(h.calls.filter((x) => x.startsWith("subfolder:")).length, 2);
+    assert.equal(h.calls.filter((x) => x === "protect").length, 1);
+    assert.equal(h.row.encrypted_secret, secret);
+    assert.equal(h.row.email_state, "new");
+    assert.equal(h.row.sms_state, "new");
+    c.supporting_documents = [];
+    c.supporting_revision++;
+    await prepareGrantFolder(h.actor, c, h.drive);
+    assert.deepEqual(Object.keys(h.row.internal_uploaded_files), [
+      "04-Instrukcja-podpisania.pdf",
+    ]);
+    assert.equal(h.row.encrypted_secret, secret);
+  } finally {
+    h.restore();
+  }
+});
+test("started legacy cases cannot be converted to the split layout, even before sending", async () => {
+  const h = harness(),
+    c = grantCase();
+  try {
+    await prepareGrantFolder(h.actor, c, h.drive);
+    const before = structuredClone(h.row),
+      calls = h.calls.length;
+    await assert.rejects(
+      () => prepareGrantFolder(h.actor, { ...c, storage_layout: 2 }, h.drive),
+      /Nie przenosimy/,
+    );
+    assert.deepEqual(h.row, before);
+    assert.equal(h.calls.length, calls);
+  } finally {
+    h.restore();
+  }
+});
+test("a public internal folder blocks preparing the client package", async () => {
+  const h = harness(true),
+    c = { ...grantCase(), storage_layout: 2 };
+  try {
+    h.drive.verifyPrivateDocuments = async () => {
+      throw Error("public internal folder");
+    };
+    await assert.rejects(
+      () => prepareGrantFolder(h.actor, c, h.drive),
+      /public internal folder/,
+    );
+    assert(!h.calls.includes("protect"));
+    assert(!h.calls.some((x) => x.startsWith("put:")));
+    assert.equal(h.row.email_state, "new");
+  } finally {
+    h.restore();
+  }
+});
+test("foreign-case attachments and altered PDFs never enter the internal folder", async () => {
+  for (const patch of [
+    { path: "another-case/invoices/file.pdf" },
+    { sha256: "altered" },
+  ]) {
+    const h = harness(true),
+      c = {
+        ...grantCase(),
+        storage_layout: 2,
+        supporting_documents: [{ ...invoiceAttachment(), ...patch }],
+      };
+    try {
+      await assert.rejects(
+        () => prepareGrantFolder(h.actor, c, h.drive),
+        /załącznik|Załącznik/,
+      );
+      assert(!h.calls.includes("put:01-FAKTURA.pdf"));
+      assert.equal(h.row.uploaded, false);
+    } finally {
+      h.restore();
+    }
+  }
 });

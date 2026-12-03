@@ -10,6 +10,7 @@ import {
 import { GrantOneDrive } from "@/lib/grants/onedrive";
 import { decryptGrantSecret } from "@/lib/grants/secret";
 import { pruneGrantClientFolder } from "@/lib/grants/client-folder";
+import { hasSplitGrantFolders } from "@/lib/grants/folder-layout";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -51,7 +52,7 @@ export async function POST(
     const { data: d, error } = await supabaseAdmin
       .from("grant_deliveries")
       .select(
-        "drive_id,folder_id,uploaded_files,encrypted_secret,email_state,sms_state",
+        "drive_id,folder_id,case_folder_id,internal_folder_id,uploaded_files,encrypted_secret,email_state,sms_state",
       )
       .eq("case_id", c.id)
       .single();
@@ -78,7 +79,16 @@ export async function POST(
     );
     if (!secret.linkId)
       throw new GrantError("Nie potwierdzono zabezpieczeń folderu.", 409);
-    await drive.verify(d.folder_id, secret.linkId);
+    const caseFolderId = hasSplitGrantFolders(c) ? d.case_folder_id : undefined;
+    if (hasSplitGrantFolders(c)) {
+      if (!caseFolderId || !d.internal_folder_id)
+        throw new GrantError(
+          "Nie potwierdzono struktury folderów sprawy.",
+          409,
+        );
+      await drive.verifyPrivateDocuments(caseFolderId, d.internal_folder_id);
+    }
+    await drive.verify(d.folder_id, secret.linkId, caseFolderId);
     const files = await pruneGrantClientFolder({
       drive,
       folderId: d.folder_id,

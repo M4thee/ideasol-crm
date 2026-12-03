@@ -9,8 +9,19 @@ import {
   validGrantPassword,
 } from "./secret";
 import { GrantOneDrive } from "./onedrive";
-import type { GrantAttachment } from "./attachment-spec";
+import {
+  ATTACHMENT_BUCKET,
+  attachmentSection,
+  type GrantAttachment,
+} from "./attachment-spec";
 import { pruneGrantClientFolder } from "./client-folder";
+import {
+  GRANT_INTERNAL_FOLDER,
+  GRANT_SIGNATURE_FOLDER,
+  hasSplitGrantFolders,
+} from "./folder-layout";
+import { instructionPdf } from "./instruction";
+import type { UploadedGrantFiles } from "./client-folder";
 
 type Document = {
   path: string;
@@ -29,6 +40,7 @@ export type PreparedCase = {
   supporting_documents?: GrantAttachment[];
   data: Record<string, string>;
   status: string;
+  storage_layout?: number;
 };
 type Secret = {
   password: string;
@@ -47,6 +59,7 @@ export function grantPackageFingerprint(c: PreparedCase) {
         c.generated_version,
         c.supporting_revision,
         files,
+        ...(hasSplitGrantFolders(c) ? [2] : []),
       ]),
     )
     .digest("hex");
@@ -118,6 +131,15 @@ export async function prepareGrantFolder(
   const d = loaded.data;
   if (loaded.error || !d)
     throw new GrantError("Stan pakietu wymaga sprawdzenia.", 409);
+  const split = hasSplitGrantFolders(c);
+  if (
+    (split && d.folder_id && !d.case_folder_id) ||
+    (!split && d.case_folder_id)
+  )
+    throw new GrantError(
+      "Zapisana struktura folderów nie odpowiada sprawie. Nie przenosimy rozpoczętych pakietów.",
+      409,
+    );
   if (
     [d.email_state, d.sms_state].some(
       (s) => s === "pending" || s === "uncertain",
@@ -167,15 +189,37 @@ export async function prepareGrantFolder(
     : { password: grantPassword() };
   if (!d.encrypted_secret)
     await save({ encrypted_secret: encryptGrantSecret(secret, c.id) });
-  if (!d.folder_id) {
+  if (!(split ? d.case_folder_id : d.folder_id)) {
     const folder = await drive.createFolder(c.id);
-    await save({ drive_id: drive.driveId, folder_id: folder.id });
+    await save({
+      drive_id: drive.driveId,
+      [split ? "case_folder_id" : "folder_id"]: folder.id,
+    });
   }
   if (d.drive_id !== drive.driveId)
     throw new GrantError(
       "Zmieniono dysk OneDrive. Nie można kontynuować poprzedniej wysyłki.",
       409,
     );
+  const caseFolderId: string | undefined = split ? d.case_folder_id : undefined;
+  if (split) {
+    await drive.verifyPrivateCaseFolder(caseFolderId!);
+    if (!d.internal_folder_id) {
+      const folder = await drive.createCaseSubfolder(
+        caseFolderId!,
+        GRANT_INTERNAL_FOLDER,
+      );
+      await save({ internal_folder_id: folder.id });
+    }
+    if (!d.folder_id) {
+      const folder = await drive.createCaseSubfolder(
+        caseFolderId!,
+        GRANT_SIGNATURE_FOLDER,
+      );
+      await save({ folder_id: folder.id });
+    }
+    await drive.verifyPrivateDocuments(caseFolderId!, d.internal_folder_id);
+  }
   if (
     !validGrantPassword(secret.password) ||
     (secret.linkId && secret.passwordAppliedVersion !== 1)
@@ -194,6 +238,7 @@ export async function prepareGrantFolder(
             d.folder_id,
             secret.linkId,
             password,
+            caseFolderId,
           )
         : {};
     Object.assign(secret, link, { password, passwordAppliedVersion: 1 });
@@ -203,19 +248,27 @@ export async function prepareGrantFolder(
     });
   }
   if (!secret.linkId) {
-    const link = await drive.protect(d.folder_id, secret.password);
+    const link = await drive.protect(
+      d.folder_id,
+      secret.password,
+      caseFolderId,
+    );
     Object.assign(secret, link, { passwordAppliedVersion: 1 });
     await save({
       link_id: link.linkId,
       encrypted_secret: encryptGrantSecret(secret, c.id),
     });
   }
-  await drive.verify(d.folder_id, secret.linkId!);
+  await drive.verify(d.folder_id, secret.linkId!, caseFolderId);
   const collisionSuffix = c.id.slice(0, 8);
   if (
     ![folderName, `${folderName} (${collisionSuffix})`].includes(d.folder_name)
   ) {
-    const name = await drive.rename(d.folder_id, folderName, collisionSuffix);
+    const name = await drive.rename(
+      caseFolderId || d.folder_id,
+      folderName,
+      collisionSuffix,
+    );
     await save({ folder_name: name });
   }
   const files = await pruneGrantClientFolder({
@@ -266,9 +319,72 @@ export async function prepareGrantFolder(
         );
       await upload(doc.fileName, bytes);
     }
+    if (split) {
+      await drive.verifyPrivateDocuments(caseFolderId!, d.internal_folder_id);
+      const internalFiles: UploadedGrantFiles = {
+        ...(d.internal_uploaded_files || {}),
+      };
+      const attachments = c.supporting_documents || [];
+      const instructionName = "04-Instrukcja-podpisania.pdf";
+      const wanted = new Set([
+        instructionName,
+        ...attachments.map((doc) => doc.fileName),
+      ]);
+      for (const [name, file] of Object.entries(internalFiles)) {
+        if (wanted.has(name)) continue;
+        await drive.removePreparedDocument(
+          d.internal_folder_id,
+          file.id,
+          file.eTag,
+        );
+        delete internalFiles[name];
+        await save({ internal_uploaded_files: { ...internalFiles } });
+      }
+      async function uploadInternal(name: string, bytes: Uint8Array) {
+        const item = await drive.put(
+          d.internal_folder_id,
+          name,
+          bytes,
+          "application/pdf",
+          internalFiles[name]?.eTag,
+        );
+        if (!item.id || !item.eTag)
+          throw new GrantError(
+            "OneDrive nie potwierdził zapisu załącznika.",
+            503,
+          );
+        internalFiles[name] = { id: item.id, eTag: item.eTag };
+        await save({ internal_uploaded_files: { ...internalFiles } });
+      }
+      for (const doc of attachments) {
+        if (
+          doc.fileName !== attachmentSection(doc.kind)?.fileName ||
+          !doc.path.startsWith(`${c.id}/${doc.kind}/`) ||
+          doc.path.includes("..") ||
+          doc.mimeType !== "application/pdf" ||
+          c.documents.some((signature) => signature.fileName === doc.fileName)
+        )
+          throw new GrantError("Nieprawidłowy załącznik wewnętrzny.", 409);
+        const stored = await supabaseAdmin.storage
+          .from(ATTACHMENT_BUCKET)
+          .download(doc.path);
+        if (stored.error || !stored.data)
+          throw new GrantError("Nie udało się pobrać załącznika z CRM.", 503);
+        const bytes = Buffer.from(await stored.data.arrayBuffer());
+        if (
+          createHash("sha256").update(bytes).digest("hex") !== doc.sha256 ||
+          !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))
+        )
+          throw new GrantError("Załącznik zmienił się po przygotowaniu.", 409);
+        await uploadInternal(doc.fileName, bytes);
+      }
+      await uploadInternal(instructionName, await instructionPdf());
+    }
     await save({ uploaded: true });
   }
-  await drive.verify(d.folder_id, secret.linkId!);
+  if (split)
+    await drive.verifyPrivateDocuments(caseFolderId!, d.internal_folder_id);
+  await drive.verify(d.folder_id, secret.linkId!, caseFolderId);
   await save({
     prepared_fingerprint: fingerprint,
     prepared_at: new Date().toISOString(),

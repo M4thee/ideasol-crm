@@ -1,4 +1,5 @@
 import { GRANT_MICROSOFT_ACCOUNT } from "./microsoft-account";
+import { GRANT_INTERNAL_FOLDER, GRANT_SIGNATURE_FOLDER } from "./folder-layout";
 import { GrantError } from "./auth";
 import {
   readGrantMicrosoftConnection,
@@ -312,13 +313,15 @@ export class GrantOneDrive {
       );
     return (await r.json()) as DriveItem;
   }
-  private async spBase(id: string) {
+  private async spBase(id: string, caseFolderId?: string) {
+    if (caseFolderId) await this.verifyPrivateCaseFolder(caseFolderId);
     const item = await this.item(id),
       s = item.sharepointIds;
     if (
       !item.folder ||
       id === this.root.id ||
-      item.parentReference?.id !== this.root.id ||
+      item.parentReference?.id !== (caseFolderId || this.root.id) ||
+      (caseFolderId && item.name !== GRANT_SIGNATURE_FOLDER) ||
       item.parentReference?.driveId !== this.driveId
     )
       throw new GrantError(
@@ -336,6 +339,100 @@ export class GrantOneDrive {
         503,
       );
     return `${s.siteUrl.replace(/\/$/, "")}/_api/web/lists('${s.listId}')/GetItemById(${s.listItemId})`;
+  }
+  async verifyPrivateCaseFolder(id: string) {
+    await this.verifyPrivateRoot();
+    const item = await this.item(id);
+    if (
+      id === this.root.id ||
+      !item.folder ||
+      item.parentReference?.id !== this.root.id ||
+      item.parentReference?.driveId !== this.driveId
+    )
+      throw new GrantError(
+        "Folder SID nie znajduje się w skonfigurowanym folderze PME2.",
+        503,
+      );
+    await this.verifyNoPublicLink(id);
+  }
+  private async verifyNoPublicLink(id: string) {
+    const r = await this.graph(`/items/${encodeURIComponent(id)}/permissions`);
+    if (!r.ok)
+      throw await oneDriveError(
+        r,
+        "verify-private-folder",
+        "Nie udało się potwierdzić prywatności folderu wewnętrznego.",
+      );
+    const permissions = await r.json();
+    if (!Array.isArray(permissions.value) || permissions["@odata.nextLink"])
+      throw new GrantError(
+        "Nie potwierdzono pełnej listy uprawnień folderu wewnętrznego.",
+        503,
+      );
+    if (
+      permissions.value.some(
+        (p: unknown) => object(object(p).link).scope === "anonymous",
+      )
+    )
+      throw new GrantError(
+        "Folder SID lub Komplet dokumentów ma link publiczny. Operacja została wstrzymana.",
+        503,
+      );
+  }
+  async verifyPrivateDocuments(caseFolderId: string, id: string) {
+    await this.verifyPrivateCaseFolder(caseFolderId);
+    const item = await this.item(id);
+    if (
+      !item.folder ||
+      item.name !== GRANT_INTERNAL_FOLDER ||
+      item.parentReference?.id !== caseFolderId ||
+      item.parentReference?.driveId !== this.driveId
+    )
+      throw new GrantError(
+        "Nie potwierdzono położenia folderu Komplet dokumentów.",
+        503,
+      );
+    await this.verifyNoPublicLink(id);
+  }
+  async createCaseSubfolder(caseFolderId: string, name: string) {
+    if (![GRANT_INTERNAL_FOLDER, GRANT_SIGNATURE_FOLDER].includes(name))
+      throw new GrantError("Nieprawidłowy podfolder dokumentacji.", 409);
+    await this.verifyPrivateCaseFolder(caseFolderId);
+    const response = await this.graph(
+      `/items/${encodeURIComponent(caseFolderId)}/children`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          folder: {},
+          "@microsoft.graph.conflictBehavior": "fail",
+        }),
+      },
+    );
+    const result =
+      response.status === 409
+        ? await this.graph(
+            `/items/${encodeURIComponent(caseFolderId)}:/${encodeURIComponent(name)}`,
+          )
+        : response;
+    if (!result.ok)
+      throw await oneDriveError(
+        result,
+        "create-subfolder",
+        "Nie udało się utworzyć podfolderu dokumentacji.",
+      );
+    const item = (await result.json()) as DriveItem;
+    if (
+      !item.folder ||
+      item.name !== name ||
+      item.parentReference?.id !== caseFolderId ||
+      item.parentReference?.driveId !== this.driveId
+    )
+      throw new GrantError(
+        "Nie potwierdzono utworzonego podfolderu dokumentacji.",
+        503,
+      );
+    return item;
   }
   private async sp(url: string, init: RequestInit = {}) {
     if (new URL(url).origin !== this.origin)
@@ -391,8 +488,8 @@ export class GrantOneDrive {
       );
     return (await r.json()) as DriveItem;
   }
-  async protect(id: string, password: string) {
-    const base = await this.spBase(id);
+  async protect(id: string, password: string, caseFolderId?: string) {
+    const base = await this.spBase(id, caseFolderId);
     // Only a new, empty CRM-owned folder reaches this branch. Retain the connecting owner's control, not parent sharing links.
     await this.sp(
       `${base}/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)`,
@@ -404,13 +501,18 @@ export class GrantOneDrive {
         "Nie potwierdzono osobnych uprawnień folderu klienta.",
         503,
       );
-    return this.passwordLink(id, base, password);
+    return this.passwordLink(id, base, password, caseFolderId);
   }
-  async changeProtectedPassword(id: string, linkId: string, password: string) {
+  async changeProtectedPassword(
+    id: string,
+    linkId: string,
+    password: string,
+    caseFolderId?: string,
+  ) {
     // Only unsent packages reach this operation. SharePoint can return an existing
     // link without applying a changed password, so retire it before creating its
     // replacement. The folder stays private between these steps.
-    const info = await this.protectedFolderLinks(id);
+    const info = await this.protectedFolderLinks(id, caseFolderId);
     const anonymous = info.filter(
       (x) => x.IsActive === true && x.AllowsAnonymousAccess === true,
     );
@@ -467,7 +569,7 @@ export class GrantOneDrive {
         );
     }
     // A retry after retiring the old link may find no anonymous link at all.
-    const remaining = await this.protectedFolderLinks(id);
+    const remaining = await this.protectedFolderLinks(id, caseFolderId);
     if (
       remaining.some(
         (x) => x.IsActive === true && x.AllowsAnonymousAccess === true,
@@ -477,12 +579,18 @@ export class GrantOneDrive {
         "Poprzedni link jest nadal aktywny. Zmiana hasła została wstrzymana.",
         503,
       );
-    return this.passwordLink(id, await this.spBase(id), password);
+    return this.passwordLink(
+      id,
+      await this.spBase(id, caseFolderId),
+      password,
+      caseFolderId,
+    );
   }
   private async passwordLink(
     id: string,
     base: string,
     password: string,
+    caseFolderId?: string,
   ) {
     const response = await this.sp(`${base}/ShareLink`, {
       method: "POST",
@@ -507,11 +615,11 @@ export class GrantOneDrive {
         result.sharingLinkInfo || result.SharingLinkInfo,
         this.origin,
       );
-    await this.verify(id, link.ShareId);
+    await this.verify(id, link.ShareId, caseFolderId);
     return { url: link.Url, linkId: link.ShareId };
   }
-  async verify(id: string, linkId: string) {
-    const info = await this.protectedFolderLinks(id);
+  async verify(id: string, linkId: string, caseFolderId?: string) {
+    const info = await this.protectedFolderLinks(id, caseFolderId);
     const wanted = info.find((x) => x.ShareId === linkId);
     const link = verifyProtectedLink(wanted, this.origin);
     if (
@@ -528,9 +636,9 @@ export class GrantOneDrive {
       );
     return { url: link.Url, linkId: link.ShareId };
   }
-  private async protectedFolderLinks(id: string) {
+  private async protectedFolderLinks(id: string, caseFolderId?: string) {
     await this.verifyPrivateRoot();
-    const base = await this.spBase(id),
+    const base = await this.spBase(id, caseFolderId),
       isolated = await this.sp(`${base}?$select=HasUniqueRoleAssignments`);
     if (isolated.HasUniqueRoleAssignments !== true)
       throw new GrantError(

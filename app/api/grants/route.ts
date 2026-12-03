@@ -75,6 +75,7 @@ export async function POST(request: Request) {
         source_sale_id: source.source.saleId || null,
         source_meta: { ...source.source, warnings: source.warnings },
         program: body.program,
+        storage_layout: 2,
         data,
         created_by: actor.id,
         updated_by: actor.id,
