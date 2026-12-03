@@ -18,41 +18,8 @@ import {
 } from "@/lib/calculator/arimr2026";
 import { deriveIncognitoOwnersCount } from "@/lib/incognitoSales";
 
-const ROLES = ["owner", "admin", "manager", "seller", "cc"] as const;
-const STICKY_NOTE_COLORS = [
-  ["yellow", "Żółty", "#fff2a8"], ["mint", "Miętowy", "#ccebdc"],
-  ["blue", "Niebieski", "#cdebf7"], ["pink", "Różowy", "#ffd7df"],
-  ["lavender", "Lawendowy", "#e8ddff"], ["peach", "Brzoskwiniowy", "#ffd8b8"],
-  ["coral", "Koralowy", "#ffc9c2"], ["aqua", "Turkusowy", "#c8f0ee"],
-  ["sage", "Szałwiowy", "#dce8c5"], ["lilac", "Liliowy", "#f0d6f2"],
-  ["apricot", "Morelowy", "#ffe2a8"], ["stone", "Kamienny", "#e8e3dc"],
-] as const;
-type StickyNoteColor = (typeof STICKY_NOTE_COLORS)[number][0];
-
-type Role = (typeof ROLES)[number];
-
-type Profile = {
-  id: string;
-  user_number: number;
-  display_name: string | null;
-  email: string | null;
-  role: Role;
-  manager_id: string | null;
-  is_active?: boolean;
-  hidden_from_assignment?: boolean | null;
-  realization_access: boolean;
-  sms_access: boolean;
-  ideasign_prepare_access: boolean;
-  ideasign_send_access: boolean;
-  custom_mode_access: boolean;
-  arimr_calculator_access: boolean;
-  grants_access: boolean;
-  grants_view_access: boolean;
-  incognito_sales_access: boolean;
-  ideasol_access: boolean;
-  ideatermo_access: boolean;
-  sticky_note_color: StickyNoteColor;
-};
+import UserManagement from "@/components/admin/users/UserManagement";
+import { ROLE_NAMES, STICKY_NOTE_COLORS, type Profile, type Role, type NewUser } from "@/components/admin/users/types";
 
 type ClientTag = {
   id: string;
@@ -199,7 +166,7 @@ export default function AdminUsersPage() {
 
   const [resettingPassword, setResettingPassword] = useState(false);
 
-  const [newUser, setNewUser] = useState({
+  const [newUser, setNewUser] = useState<NewUser>({
     display_name: "",
     email: "",
     password: "",
@@ -216,6 +183,15 @@ export default function AdminUsersPage() {
     loadPricingSettings();
     loadIncognitoPricingSettings();
   }, []);
+
+  useEffect(() => {
+    if (!Object.keys(editedProfiles).length) return;
+    const protectDrafts = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", protectDrafts);
+    return () => window.removeEventListener("beforeunload", protectDrafts);
+  }, [editedProfiles]);
 
   async function apiAuthHeaders() {
     const { data } = await supabase.auth.getSession();
@@ -863,135 +839,135 @@ export default function AdminUsersPage() {
     values: Partial<Profile>
   ) {
     setSavingUserId(userId);
-
-    const {
-      realization_access: realizationAccess,
-      sms_access: smsAccess,
-      ideasign_prepare_access: ideaSignPrepareAccess,
-      ideasign_send_access: ideaSignSendAccess,
-      custom_mode_access: customModeAccess,
-      arimr_calculator_access: arimrCalculatorAccess,
-      grants_access: grantsAccess,
-      grants_view_access: grantsViewAccess,
-      incognito_sales_access: incognitoSalesAccess,
-      ideasol_access: ideaSolAccess,
-      ideatermo_access: ideaTermoAccess,
-      ...profileValues
-    } = values;
-    const payload: Partial<Profile> = profileValues;
-
-    console.log("UPDATE USER ID", userId);
-    console.log("UPDATE PROFILE PAYLOAD", payload);
-
-    if (Object.keys(payload).length > 0) {
-      const response = await fetch("/api/admin/users/update", {
-        method: "POST",
-        headers: await apiAuthHeaders(),
-        body: JSON.stringify({
-          current_user_role: "admin",
-          user_id: userId,
-          values: payload,
-        }),
-      });
-
-      const result = await response.json();
-
-      console.log("UPDATE API RESULT", result);
-
-      if (!response.ok) {
-        console.error(
-          "Błąd aktualizacji użytkownika",
-          JSON.stringify(result, null, 2)
-        );
-
-        alert(result.error || "Nie udało się zapisać zmian.");
-        setSavingUserId(null);
-        return;
-      }
-    }
-
-    if (
-      realizationAccess !== undefined ||
-      smsAccess !== undefined ||
-      ideaSignPrepareAccess !== undefined ||
-      ideaSignSendAccess !== undefined ||
-      customModeAccess !== undefined ||
-      arimrCalculatorAccess !== undefined
-      || grantsAccess !== undefined
-      || grantsViewAccess !== undefined
-      || incognitoSalesAccess !== undefined
-      || ideaSolAccess !== undefined
-      || ideaTermoAccess !== undefined
-    ) {
+    try {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        realization_access: realizationAccess,
+        sms_access: smsAccess,
+        ideasign_prepare_access: ideaSignPrepareAccess,
+        ideasign_send_access: ideaSignSendAccess,
+        custom_mode_access: customModeAccess,
+        arimr_calculator_access: arimrCalculatorAccess,
+        grants_access: grantsAccess,
+        grants_view_access: grantsViewAccess,
+        incognito_sales_access: incognitoSalesAccess,
+        ideasol_access: ideaSolAccess,
+        ideatermo_access: ideaTermoAccess,
+        ...profileValues
+      } = values;
+      const payload: Partial<Profile> = profileValues;
 
-      if (!user) {
-        alert("Sesja wygasła. Zaloguj się ponownie.");
-        setSavingUserId(null);
-        return;
-      }
-
-      const currentProfile = profiles.find((profile) => profile.id === userId);
-      const { error: permissionError } = await supabase
-        .from("user_permissions")
-        .upsert(
-          {
+      if (Object.keys(payload).length > 0) {
+        const response = await fetch("/api/admin/users/update", {
+          method: "POST",
+          headers: await apiAuthHeaders(),
+          body: JSON.stringify({
+            current_user_role: "admin",
             user_id: userId,
-            realization:
-              realizationAccess ?? currentProfile?.realization_access ?? false,
-            sms: smsAccess ?? currentProfile?.sms_access ?? false,
-            ideasign_prepare:
-              ideaSignPrepareAccess ?? currentProfile?.ideasign_prepare_access ?? false,
-            ideasign_send:
-              ideaSignSendAccess ?? currentProfile?.ideasign_send_access ?? false,
-            custom_mode:
-              customModeAccess ?? currentProfile?.custom_mode_access ?? false,
-            arimr_calculator:
-              arimrCalculatorAccess ??
-              currentProfile?.arimr_calculator_access ??
-              false,
-            grants_view: grantsViewAccess ?? currentProfile?.grants_view_access ?? false,
-            grants: grantsAccess ?? currentProfile?.grants_access ?? false,
-            incognito_sales:
-              incognitoSalesAccess ?? currentProfile?.incognito_sales_access ?? false,
-            ideasol: ideaSolAccess ?? currentProfile?.ideasol_access ?? true,
-            ideatermo: ideaTermoAccess ?? currentProfile?.ideatermo_access ?? false,
-            updated_by: user.id,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        );
+            values: payload,
+          }),
+        });
 
-      if (permissionError) {
-        console.error("Błąd zapisu uprawnień dodatkowych", permissionError);
-        alert("Nie udało się zapisać uprawnień dodatkowych.");
-        setSavingUserId(null);
-        return;
+        const result = await response.json();
+
+        if (!response.ok) {
+          console.error(
+            "Błąd aktualizacji użytkownika",
+            JSON.stringify(result, null, 2)
+          );
+
+          alert(result.error || "Nie udało się zapisać zmian.");
+          setSavingUserId(null);
+          return false;
+        }
       }
+
+      if (
+        realizationAccess !== undefined ||
+        smsAccess !== undefined ||
+        ideaSignPrepareAccess !== undefined ||
+        ideaSignSendAccess !== undefined ||
+        customModeAccess !== undefined ||
+        arimrCalculatorAccess !== undefined
+        || grantsAccess !== undefined
+        || grantsViewAccess !== undefined
+        || incognitoSalesAccess !== undefined
+        || ideaSolAccess !== undefined
+        || ideaTermoAccess !== undefined
+      ) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!user) {
+          alert("Sesja wygasła. Zaloguj się ponownie.");
+          setSavingUserId(null);
+          return false;
+        }
+
+        const currentProfile = profiles.find((profile) => profile.id === userId);
+        const { error: permissionError } = await supabase
+          .from("user_permissions")
+          .upsert(
+            {
+              user_id: userId,
+              realization:
+                realizationAccess ?? currentProfile?.realization_access ?? false,
+              sms: smsAccess ?? currentProfile?.sms_access ?? false,
+              ideasign_prepare:
+                ideaSignPrepareAccess ?? currentProfile?.ideasign_prepare_access ?? false,
+              ideasign_send:
+                ideaSignSendAccess ?? currentProfile?.ideasign_send_access ?? false,
+              custom_mode:
+                customModeAccess ?? currentProfile?.custom_mode_access ?? false,
+              arimr_calculator:
+                arimrCalculatorAccess ??
+                currentProfile?.arimr_calculator_access ??
+                false,
+              grants_view: grantsViewAccess ?? currentProfile?.grants_view_access ?? false,
+              grants: grantsAccess ?? currentProfile?.grants_access ?? false,
+              incognito_sales:
+                incognitoSalesAccess ?? currentProfile?.incognito_sales_access ?? false,
+              ideasol: ideaSolAccess ?? currentProfile?.ideasol_access ?? true,
+              ideatermo: ideaTermoAccess ?? currentProfile?.ideatermo_access ?? false,
+              updated_by: user.id,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "user_id" }
+          );
+
+        if (permissionError) {
+          console.error("Błąd zapisu uprawnień dodatkowych", permissionError);
+          alert("Nie udało się zapisać uprawnień dodatkowych.");
+          setSavingUserId(null);
+          return false;
+        }
+      }
+
+      await loadProfiles();
+
+      return true;
+    } catch (error) {
+      console.error("Błąd zapisu ustawień użytkownika", error);
+      alert("Nie udało się zapisać ustawień. Twoje zmiany pozostały w formularzu.");
+      return false;
+    } finally {
+      setSavingUserId(null);
     }
-
-    await loadProfiles();
-
-    setSavingUserId(null);
   }
 
-  function updateEditedProfile(
-    userId: string,
-    values: Partial<Profile>
-  ) {
-    setEditedProfiles((current) => ({
-      ...current,
-      [userId]: {
-        ...current[userId],
-        ...values,
-      },
-    }));
-
-    setSelectedProfileIds((current) =>
-      current.includes(userId) ? current : [...current, userId]
-    );
+  function updateEditedProfile(userId: string, values: Partial<Profile>) {
+    setEditedProfiles((current) => {
+      const original = profiles.find((p) => p.id === userId);
+      if (!original) return current;
+      const changes = { ...current[userId], ...values };
+      for (const key of Object.keys(changes) as (keyof Profile)[]) {
+        if (changes[key] === original[key]) delete changes[key];
+      }
+      const next = { ...current };
+      if (Object.keys(changes).length) next[userId] = changes;
+      else delete next[userId];
+      return next;
+    });
   }
 
   function toggleSelectedProfile(userId: string) {
@@ -1036,23 +1012,18 @@ export default function AdminUsersPage() {
     }
 
     for (const profile of profilesToSave) {
-      await updateProfile(profile.id, editedProfiles[profile.id]);
-    }
-
-    setEditedProfiles((current) => {
-      const copy = { ...current };
-
-      profilesToSave.forEach((profile) => {
+      if (!(await updateProfile(profile.id, editedProfiles[profile.id]))) return;
+      setEditedProfiles((current) => {
+        const copy = { ...current };
         delete copy[profile.id];
+        return copy;
       });
-
-      return copy;
-    });
+    }
   }
 
-  function deactivateSelectedProfiles() {
+  function deactivateSelectedProfiles(ids: string[] = selectedProfileIds) {
     const profilesToDeactivate = profiles.filter((profile) =>
-      selectedProfileIds.includes(profile.id)
+      ids.includes(profile.id)
     );
 
     if (profilesToDeactivate.length === 0) {
@@ -1156,9 +1127,9 @@ export default function AdminUsersPage() {
     }
   }
 
-  async function activateSelectedProfiles() {
+  async function activateSelectedProfiles(ids: string[] = selectedProfileIds) {
     const profilesToActivate = profiles.filter((profile) =>
-      selectedProfileIds.includes(profile.id)
+      ids.includes(profile.id)
     );
 
     if (profilesToActivate.length === 0) {
@@ -1184,9 +1155,9 @@ export default function AdminUsersPage() {
     setSelectedProfileIds([]);
   }
 
-  async function restoreSelectedProfilesFromDeactivationLog() {
+  async function restoreSelectedProfilesFromDeactivationLog(ids: string[] = selectedProfileIds) {
     const profilesToRestore = profiles.filter((profile) =>
-      selectedProfileIds.includes(profile.id)
+      ids.includes(profile.id)
     );
 
     if (profilesToRestore.length === 0) {
@@ -1400,23 +1371,12 @@ export default function AdminUsersPage() {
     }
   }
 
-  function resetPasswordForSelectedProfile() {
-    if (selectedProfileIds.length !== 1) {
-      alert("Reset hasła można wykonać tylko dla jednego zaznaczonego użytkownika.");
-      return;
-    }
-
-    setResetPasswordUserId(selectedProfileIds[0]);
-    setResetPasswordValue("");
-    setResetPasswordConfirmValue("");
-  }
-
   async function saveProfileChanges(profile: Profile) {
     const changes = editedProfiles[profile.id];
 
     if (!changes || Object.keys(changes).length === 0) {
       alert("Brak zmian do zapisania.");
-      return;
+      return false;
     }
 
     const changeLines: string[] = [];
@@ -1579,17 +1539,17 @@ export default function AdminUsersPage() {
     );
 
     if (!confirmed) {
-      return;
+      return false;
     }
 
-    console.log("SAVE CHANGES", changes);
-    await updateProfile(profile.id, changes);
+    if (!(await updateProfile(profile.id, changes))) return false;
 
     setEditedProfiles((current) => {
       const copy = { ...current };
       delete copy[profile.id];
       return copy;
     });
+    return true;
   }
 
   async function createUser() {
@@ -1619,7 +1579,7 @@ export default function AdminUsersPage() {
       if (!response.ok) {
         alert(data.error || "Nie udało się utworzyć użytkownika");
         setCreatingUser(false);
-        return;
+        return false;
       }
 
       setNewUser({
@@ -1635,9 +1595,11 @@ export default function AdminUsersPage() {
       await loadProfiles();
 
       alert("Użytkownik został utworzony.");
+      return true;
     } catch (error) {
       console.error("Błąd create user", error);
       alert("Błąd tworzenia użytkownika.");
+      return false;
     } finally {
       setCreatingUser(false);
     }
@@ -1722,57 +1684,6 @@ export default function AdminUsersPage() {
     }
   }
 
-  async function deleteUser(profile: Profile) {
-    const confirmed = window.confirm(
-      `Czy na pewno chcesz dezaktywować użytkownika:\n\n${profile.display_name || profile.email}`
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      setSavingUserId(profile.id);
-
-      const response = await fetch("/api/admin/users/update", {
-        method: "POST",
-        headers: await apiAuthHeaders(),
-        body: JSON.stringify({
-          current_user_role: "admin",
-          user_id: profile.id,
-          values: {
-            is_active: false,
-            hidden_from_assignment: true,
-          },
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        alert(
-          typeof data.error === "object"
-            ? JSON.stringify(data.error, null, 2)
-            : data.error || "Nie udało się dezaktywować użytkownika"
-        );
-
-        console.error("DEACTIVATE USER RESPONSE", data);
-
-        setSavingUserId(null);
-        return;
-      }
-
-      await loadProfiles();
-
-      alert("Użytkownik został dezaktywowany.");
-    } catch (error) {
-      console.error("Błąd dezaktywacji użytkownika", error);
-      alert("Błąd dezaktywacji użytkownika.");
-    } finally {
-      setSavingUserId(null);
-    }
-  }
-
   const filteredProfiles = profiles
     .filter((profile) => {
       const search = searchTerm.toLowerCase().trim();
@@ -1787,7 +1698,8 @@ export default function AdminUsersPage() {
         (profile.email || "")
           .toLowerCase()
           .includes(search) ||
-        profile.role.toLowerCase().includes(search)
+        profile.role.toLowerCase().includes(search) ||
+        (ROLE_NAMES[profile.role] || "").toLowerCase().includes(search)
       );
     })
     .sort((a, b) => {
@@ -1808,23 +1720,11 @@ export default function AdminUsersPage() {
       }
 
       if (sortConfig.key === "role") {
-        return a.role.localeCompare(b.role, "pl") * direction;
+        return ROLE_NAMES[a.role].localeCompare(ROLE_NAMES[b.role], "pl") * direction;
       }
 
       return 0;
     });
-
-  function toggleSort(
-    key: "user_number" | "display_name" | "role"
-  ) {
-    setSortConfig((current) => ({
-      key,
-      direction:
-        current.key === key && current.direction === "asc"
-          ? "desc"
-          : "asc",
-    }));
-  }
 
   const managers = profiles.filter(
     (profile) => profile.role === "manager"
@@ -1857,9 +1757,9 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-100 p-6">
+    <main className="min-h-screen bg-slate-100 p-3 sm:p-6">
       <div className="mx-auto max-w-7xl">
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-6">
           <div className="mb-6 flex flex-col gap-4 border-b border-slate-100 pb-5 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">
@@ -1991,153 +1891,6 @@ export default function AdminUsersPage() {
               </Link>
             </div>
           </div>
-            {activeSection === "users" && (
-              <>
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                Użytkownicy CRM
-              </h1>
-
-              <p className="mt-1 text-sm text-slate-500">
-                Zarządzanie rolami i przypisaniem sellerów do managerów.
-              </p>
-            </div>
-
-            <button
-              onClick={createUser}
-              disabled={creatingUser}
-              className="rounded-2xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
-            >
-              {creatingUser ? "Tworzenie..." : "Dodaj użytkownika"}
-            </button>
-          </div>
-
-          <div className="mt-6 rounded-3xl border border-slate-200 bg-slate-50 p-5">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Nowy użytkownik
-            </h2>
-
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-              <input
-                type="text"
-                placeholder="Imię i nazwisko"
-                value={newUser.display_name}
-                onChange={(e) =>
-                  setNewUser((current) => ({
-                    ...current,
-                    display_name: e.target.value,
-                  }))
-                }
-                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-400"
-              />
-
-              <input
-                type="email"
-                placeholder="Email"
-                value={newUser.email}
-                onChange={(e) =>
-                  setNewUser((current) => ({
-                    ...current,
-                    email: e.target.value,
-                  }))
-                }
-                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-400"
-              />
-
-              <input
-                type="text"
-                placeholder="Hasło"
-                value={newUser.password}
-                onChange={(e) =>
-                  setNewUser((current) => ({
-                    ...current,
-                    password: e.target.value,
-                  }))
-                }
-                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-400"
-              />
-
-              <select
-                value={newUser.role}
-                onChange={(e) =>
-                  setNewUser((current) => ({
-                    ...current,
-                    role: e.target.value as Role,
-                    manager_id:
-                      e.target.value === "seller"
-                        ? current.manager_id
-                        : "",
-                  }))
-                }
-                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-400"
-              >
-                {ROLES.map((role) => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </select>
-
-              {newUser.role === "seller" ? (
-                <select
-                  value={newUser.manager_id}
-                  onChange={(e) =>
-                    setNewUser((current) => ({
-                      ...current,
-                      manager_id: e.target.value,
-                    }))
-                  }
-                  className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-400"
-                >
-                  <option value="">Brak managera</option>
-
-                  {managers.map((manager) => (
-                    <option key={manager.id} value={manager.id}>
-                      {manager.display_name || manager.email}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="flex items-center rounded-2xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm text-slate-400">
-                  Manager nie dotyczy
-                </div>
-              )}
-
-              <label className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-bold text-sky-900">
-                <input
-                  type="checkbox"
-                  checked={newUser.ideasol_access}
-                  onChange={(event) =>
-                    setNewUser((current) => ({
-                      ...current,
-                      ideasol_access: event.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-sky-700"
-                />
-                IdeaSol
-              </label>
-
-              <label className="flex items-center gap-3 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-bold text-orange-900">
-                <input
-                  type="checkbox"
-                  checked={newUser.ideatermo_access}
-                  onChange={(event) =>
-                    setNewUser((current) => ({
-                      ...current,
-                      ideatermo_access: event.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-orange-600"
-                />
-                IdeaTermo
-              </label>
-            </div>
-          </div>
-              </>
-            )}
-
             {activeSection === "tags" && (
               <>
           {/* --- Client Tags Admin Section --- */}
@@ -2377,537 +2130,37 @@ export default function AdminUsersPage() {
             {activeSection === "audit" && <AuditLogsAdmin />}
 
             {activeSection === "users" && (
-              <>
-
-          <div className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative w-full lg:max-w-md">
-              <input
-                type="text"
-                placeholder="Szukaj po UID, nazwisku, emailu, roli..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-400"
+              <UserManagement
+                profiles={filteredProfiles}
+                allProfiles={profiles}
+                edits={editedProfiles}
+                loading={loading}
+                busy={!!savingUserId || processingDeactivation || processingRestoreSelection || creatingUser}
+                search={searchTerm}
+                onSearch={setSearchTerm}
+                sort={sortConfig}
+                onSort={setSortConfig}
+                selectedIds={selectedProfileIds}
+                onToggleSelected={toggleSelectedProfile}
+                onToggleAll={toggleAllVisibleProfiles}
+                onClearSelected={() => setSelectedProfileIds([])}
+                onEdit={updateEditedProfile}
+                onDiscard={(id) => setEditedProfiles((current) => {const next = { ...current }; delete next[id]; return next;})}
+                onSave={saveProfileChanges}
+                onSaveSelected={saveSelectedProfileChanges}
+                onDeactivate={deactivateSelectedProfiles}
+                onActivate={activateSelectedProfiles}
+                onRestore={restoreSelectedProfilesFromDeactivationLog}
+                onResetPassword={(id) => {
+                  setResetPasswordUserId(id);
+                  setResetPasswordValue("");
+                  setResetPasswordConfirmValue("");
+                }}
+                newUser={newUser}
+                onNewUserChange={setNewUser}
+                onCreate={createUser}
+                creating={creatingUser}
               />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
-              <span>Wyniki: {filteredProfiles.length}</span>
-              <span>•</span>
-              <span>Zaznaczono: {selectedProfileIds.length}</span>
-            </div>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
-            <button
-              type="button"
-              onClick={saveSelectedProfileChanges}
-              disabled={selectedProfileIds.length === 0}
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Zapisz zaznaczonych
-            </button>
-
-            <button
-              type="button"
-              onClick={deactivateSelectedProfiles}
-              disabled={selectedProfileIds.length === 0}
-              className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Wyłącz zaznaczonych
-            </button>
-
-            <button
-              type="button"
-              onClick={activateSelectedProfiles}
-              disabled={selectedProfileIds.length === 0}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Włącz zaznaczonych
-            </button>
-
-            <button
-              type="button"
-              onClick={restoreSelectedProfilesFromDeactivationLog}
-              disabled={selectedProfileIds.length === 0}
-              className="rounded-xl bg-purple-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Przywróć z logu
-            </button>
-
-            <button
-              type="button"
-              onClick={resetPasswordForSelectedProfile}
-              disabled={selectedProfileIds.length !== 1}
-              className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Reset hasła
-            </button>
-          </div>
-          {loading ? (
-            <div className="py-16 text-center text-slate-500">
-              Ładowanie użytkowników...
-            </div>
-          ) : (
-            <div className="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-              <table className="min-w-[1280px] divide-y divide-slate-200">
-                <thead>
-                  <tr className="text-left text-sm font-semibold text-slate-600">
-                    <th className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        checked={
-                          filteredProfiles.length > 0 &&
-                          filteredProfiles.every((profile) =>
-                            selectedProfileIds.includes(profile.id)
-                          )
-                        }
-                        onChange={toggleAllVisibleProfiles}
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                    </th>
-                    <th className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("user_number")}
-                        className="flex items-center gap-2 font-semibold text-slate-600 transition hover:text-slate-900"
-                      >
-                        UID
-                        <span className="text-xs">
-                          {sortConfig.key === "user_number"
-                            ? sortConfig.direction === "asc"
-                              ? "↑"
-                              : "↓"
-                            : "↕"}
-                        </span>
-                      </button>
-                    </th>
-                    <th className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("display_name")}
-                        className="flex items-center gap-2 font-semibold text-slate-600 transition hover:text-slate-900"
-                      >
-                        Użytkownik
-                        <span className="text-xs">
-                          {sortConfig.key === "display_name"
-                            ? sortConfig.direction === "asc"
-                              ? "A-Z"
-                              : "Z-A"
-                            : "↕"}
-                        </span>
-                      </button>
-                    </th>
-                    <th className="px-4 py-3">Email</th>
-                    <th className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("role")}
-                        className="flex items-center gap-2 font-semibold text-slate-600 transition hover:text-slate-900"
-                      >
-                        Rola
-                        <span className="text-xs">
-                          {sortConfig.key === "role"
-                            ? sortConfig.direction === "asc"
-                              ? "A-Z"
-                              : "Z-A"
-                            : "↕"}
-                        </span>
-                      </button>
-                    </th>
-                    <th className="px-4 py-3 text-center">Realizacja</th>
-                    <th className="px-4 py-3 text-center">IdeaSol</th>
-                    <th className="px-4 py-3 text-center">IdeaTermo</th>
-                    <th className="px-4 py-3 text-center">Dotacje</th>
-                    <th className="px-4 py-3 text-center">Kalkulator ARiMR</th>
-                    <th className="px-4 py-3 text-center">Sprzedaż incognito</th>
-                    <th className="px-4 py-3">Kolor karteczek</th>
-                    <th className="px-4 py-3 text-center">IdeaSign: przygotuj</th>
-                    <th className="px-4 py-3 text-center">IdeaSign: wyślij</th>
-                    <th className="px-4 py-3 text-center">SMS</th>
-                    <th className="px-4 py-3 text-center">Custom Mode</th>
-                    <th className="px-4 py-3">Manager</th>
-                    <th className="px-4 py-3">
-  Widoczny w przypisaniach
-</th>
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {filteredProfiles.map((profile) => {
-                    const isSeller = profile.role === "seller";
-                    const editedProfile = editedProfiles[profile.id] || {};
-
-                    return (
-                      <tr
-                        key={profile.id}
-                        className={
-                          editedProfiles[profile.id]
-                            ? "bg-amber-50"
-                            : profile.is_active === false
-                              ? "bg-red-50"
-                              : undefined
-                        }
-                      >
-                        <td className="px-4 py-4">
-                          <input
-                            type="checkbox"
-                            checked={selectedProfileIds.includes(profile.id)}
-                            onChange={() => toggleSelectedProfile(profile.id)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                          />
-                        </td>
-                        <td className="px-4 py-4">
-                          <div className="inline-flex min-w-[56px] items-center justify-center rounded-2xl bg-slate-100 px-3 py-2 text-sm font-bold text-slate-700">
-                            #{profile.user_number}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4">
-                          <input
-                            type="text"
-                            value={editedProfile.display_name ?? profile.display_name ?? ""}
-                            onChange={(e) => {
-                              updateEditedProfile(profile.id, {
-                                display_name: e.target.value,
-                              });
-                            }}
-                            className={
-                              profile.is_active === false
-                                ? "min-w-[180px] w-full rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 outline-none focus:border-red-400"
-                                : "min-w-[180px] w-full rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-900 outline-none focus:border-blue-400"
-                            }
-                          />
-                          {profile.is_active === false && (
-                            <div className="mt-2 inline-flex rounded-full bg-red-100 px-2 py-1 text-xs font-bold text-red-700">
-                              NIEAKTYWNY
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-4">
-                          <input
-                            type="email"
-                            value={editedProfile.email ?? profile.email ?? ""}
-                            onChange={(e) => {
-                              updateEditedProfile(profile.id, {
-                                email: e.target.value,
-                              });
-                            }}
-                            className="min-w-[280px] w-full rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-900 outline-none focus:border-blue-400"
-                          />
-                        </td>
-
-
-                        <td className="px-4 py-4">
-                          <select
-                            value={editedProfile.role ?? profile.role}
-                            onChange={(e) => {
-                              const nextRole = e.target.value as Role;
-
-                              updateEditedProfile(profile.id, {
-                                role: nextRole,
-                                manager_id:
-                                  nextRole === "seller"
-                                    ? profile.manager_id
-                                    : null,
-                              });
-                            }}
-                            className="rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-900 outline-none focus:border-blue-400"
-                          >
-                            {ROLES.map((role) => (
-                              <option key={role} value={role}>
-                                {role}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-                            <input
-                              type="checkbox"
-                              checked={
-                                editedProfile.realization_access ??
-                                profile.realization_access
-                              }
-                              onChange={(event) => {
-                                updateEditedProfile(profile.id, {
-                                  realization_access: event.target.checked,
-                                });
-                              }}
-                              className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                            />
-                            {(
-                              editedProfile.realization_access ??
-                              profile.realization_access
-                            )
-                              ? "Tak"
-                              : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.ideasol_access ?? profile.ideasol_access}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                ideasol_access: event.target.checked,
-                              })}
-                              className="h-4 w-4 rounded border-slate-300 accent-sky-700"
-                            />
-                            {(editedProfile.ideasol_access ?? profile.ideasol_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-900">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.ideatermo_access ?? profile.ideatermo_access}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                ideatermo_access: event.target.checked,
-                              })}
-                              className="h-4 w-4 rounded border-slate-300 accent-orange-600"
-                            />
-                            {(editedProfile.ideatermo_access ?? profile.ideatermo_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <div className="flex flex-col items-start gap-2 whitespace-nowrap">
-                            <label className="inline-flex items-center gap-2 text-sm">
-                              <input type="checkbox" aria-label={`Dotacje — podgląd — ${profile.display_name || profile.email}`} checked={(editedProfile.grants_view_access ?? profile.grants_view_access) || (editedProfile.grants_access ?? profile.grants_access)} disabled={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_view_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
-                              Podgląd
-                            </label>
-                            <label className="inline-flex items-center gap-2 text-sm">
-                              <input type="checkbox" aria-label={`Dotacje — edycja — ${profile.display_name || profile.email}`} checked={editedProfile.grants_access ?? profile.grants_access} onChange={event => updateEditedProfile(profile.id, {grants_access:event.target.checked})} className="h-4 w-4 accent-emerald-700" />
-                              Edycja
-                            </label>
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-[#102a43]">
-                            <input
-                              type="checkbox"
-                              checked={
-                                editedProfile.arimr_calculator_access ??
-                                profile.arimr_calculator_access
-                              }
-                              onChange={(event) => {
-                                updateEditedProfile(profile.id, {
-                                  arimr_calculator_access: event.target.checked,
-                                });
-                              }}
-                              className="h-4 w-4 rounded border-slate-300 accent-[#102a43]"
-                            />
-                            {(
-                              editedProfile.arimr_calculator_access ??
-                              profile.arimr_calculator_access
-                            )
-                              ? "Tak"
-                              : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.incognito_sales_access ?? profile.incognito_sales_access}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                incognito_sales_access: event.target.checked,
-                              })}
-                              className="h-4 w-4 rounded border-slate-300 accent-violet-700"
-                            />
-                            {(editedProfile.incognito_sales_access ?? profile.incognito_sales_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4">
-                          <label className="flex min-w-[190px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2">
-                            <span
-                              className="h-6 w-6 shrink-0 rounded-md border border-black/10"
-                              style={{
-                                backgroundColor: STICKY_NOTE_COLORS.find(
-                                  ([value]) => value === (editedProfile.sticky_note_color ?? profile.sticky_note_color)
-                                )?.[2],
-                              }}
-                              aria-hidden="true"
-                            />
-                            <select
-                              value={editedProfile.sticky_note_color ?? profile.sticky_note_color ?? "yellow"}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                sticky_note_color: event.target.value as StickyNoteColor,
-                              })}
-                              aria-label={`Kolor karteczek użytkownika ${profile.display_name || profile.email || profile.user_number}`}
-                              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-slate-800 outline-none"
-                            >
-                              {STICKY_NOTE_COLORS.map(([value, label]) => (
-                                <option key={value} value={value}>{label}</option>
-                              ))}
-                            </select>
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.ideasign_prepare_access ?? profile.ideasign_prepare_access}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                ideasign_prepare_access: event.target.checked,
-                              })}
-                              className="h-4 w-4 rounded border-slate-300 accent-sky-700"
-                            />
-                            {(editedProfile.ideasign_prepare_access ?? profile.ideasign_prepare_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.ideasign_send_access ?? profile.ideasign_send_access}
-                              onChange={(event) => updateEditedProfile(profile.id, {
-                                ideasign_send_access: event.target.checked,
-                              })}
-                              className="h-4 w-4 rounded border-slate-300 accent-blue-700"
-                            />
-                            {(editedProfile.ideasign_send_access ?? profile.ideasign_send_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-                            <input
-                              type="checkbox"
-                              checked={editedProfile.sms_access ?? profile.sms_access}
-                              onChange={(event) => {
-                                updateEditedProfile(profile.id, {
-                                  sms_access: event.target.checked,
-                                });
-                              }}
-                              className="h-4 w-4 rounded border-slate-300 accent-fuchsia-700"
-                            />
-                            {(editedProfile.sms_access ?? profile.sms_access) ? "Tak" : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4 text-center">
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
-                            <input
-                              type="checkbox"
-                              checked={
-                                editedProfile.custom_mode_access ??
-                                profile.custom_mode_access
-                              }
-                              onChange={(event) => {
-                                updateEditedProfile(profile.id, {
-                                  custom_mode_access: event.target.checked,
-                                });
-                              }}
-                              className="h-4 w-4 rounded border-slate-300 accent-violet-700"
-                            />
-                            {(
-                              editedProfile.custom_mode_access ??
-                              profile.custom_mode_access
-                            )
-                              ? "Tak"
-                              : "Nie"}
-                          </label>
-                        </td>
-
-                        <td className="px-4 py-4">
-                          {isSeller ? (
-                            <select
-                              value={editedProfile.manager_id ?? profile.manager_id ?? ""}
-                              onChange={(e) => {
-                                const managerId = e.target.value || null;
-
-                                updateEditedProfile(profile.id, {
-                                  manager_id: managerId,
-                                });
-                              }}
-                              className="rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-900 outline-none focus:border-blue-400"
-                            >
-                              <option value="">Brak managera</option>
-
-                              {managers.map((manager) => (
-                                <option key={manager.id} value={manager.id}>
-                                  {manager.display_name || manager.email}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span className="text-sm text-slate-400">
-                              Nie dotyczy
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-  <button
-    type="button"
-    onClick={() => {
-      const currentlyVisible =
-        editedProfile.hidden_from_assignment !== undefined
-          ? !editedProfile.hidden_from_assignment
-          : !(profile.hidden_from_assignment ?? false);
-
-      updateEditedProfile(profile.id, {
-        hidden_from_assignment: currentlyVisible,
-      });
-    }}
-    title={
-      (editedProfile.hidden_from_assignment !== undefined
-        ? !editedProfile.hidden_from_assignment
-        : !(profile.hidden_from_assignment ?? false))
-        ? "Widoczny w przypisaniach"
-        : "Ukryty w przypisaniach"
-    }
-    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 hover:text-slate-950"
-  >
-    {(editedProfile.hidden_from_assignment !== undefined
-      ? !editedProfile.hidden_from_assignment
-      : !(profile.hidden_from_assignment ?? false)) ? (
-      <svg
-        viewBox="0 0 24 24"
-        className="h-5 w-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    ) : (
-      <svg
-        viewBox="0 0 24 24"
-        className="h-5 w-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M3 3l18 18" />
-        <path d="M10.6 10.6A3 3 0 0 0 13.4 13.4" />
-        <path d="M9.9 4.2A10.8 10.8 0 0 1 12 4c6.5 0 10 8 10 8a17.8 17.8 0 0 1-3.1 4.3" />
-        <path d="M6.1 6.1C3.5 7.9 2 12 2 12s3.5 8 10 8a10.8 10.8 0 0 0 5.9-1.8" />
-      </svg>
-    )}
-  </button>
-</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-              </>
             )}
         </div>
       </div>
