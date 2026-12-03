@@ -1072,21 +1072,37 @@ export default function GrantEditor({
                       <input
                         type="checkbox"
                         checked={confirmed}
-                        disabled={GRANT_DELIVERY_PAUSED || !ready || !!busy}
+                        disabled={
+                          GRANT_DELIVERY_PAUSED ||
+                          !ready ||
+                          pendingFiles ||
+                          !!busy
+                        }
                         onChange={(e) => setConfirmed(e.target.checked)}
                         className="mt-1 h-5 w-5 accent-emerald-700"
                       />
                       <span>
                         Sprawdziłem dokumenty, adres e-mail i numer telefonu
-                        klienta.
+                        klienta. Chcę wysłać link i instrukcję e-mailem oraz
+                        hasło SMS-em.
                       </span>
                     </label>
                     <button
                       className={button}
                       disabled={
-                        GRANT_DELIVERY_PAUSED || !ready || !confirmed || !!busy
+                        GRANT_DELIVERY_PAUSED ||
+                        !ready ||
+                        pendingFiles ||
+                        !confirmed ||
+                        !!busy
                       }
-                      onClick={() =>
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\nSMS z hasłem: ${saved.data.phone}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
+                          )
+                        )
+                          return;
                         void run("Przygotowuję folder i wysyłam…", async () => {
                           try {
                             await grantApi(`/${saved.id}/send`, {
@@ -1102,11 +1118,12 @@ export default function GrantEditor({
                               "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
                             );
                           } finally {
+                            setConfirmed(false);
                             await onHistoryChange?.();
                             await refresh();
                           }
-                        })
-                      }
+                        });
+                      }}
                     >
                       {GRANT_DELIVERY_PAUSED
                         ? "Wysyłka wstrzymana"

@@ -44,9 +44,6 @@ const { prepareGrantFolder, grantPackageFingerprint, validatePreparedCase } =
 const { supabaseAdmin } = await import("../lib/supabase/admin.ts");
 const { decryptGrantSecret, encryptGrantSecret, validGrantPassword } =
   await import("../lib/grants/secret.ts");
-const { GRANT_DELIVERY_PAUSED } = await import(
-  "../lib/grants/delivery-policy.ts"
-);
 const bytes = Buffer.from("%PDF-1.7 synthetic preparation fixture");
 const hash = createHash("sha256").update(bytes).digest("hex");
 function grantCase() {
@@ -180,11 +177,10 @@ function harness() {
     },
   };
 }
-test("preparation works while messages are paused; repeated preparation keeps folder, password and uploads", async () => {
+test("preparation sends no messages; repeated preparation keeps folder, password and uploads", async () => {
   const h = harness(),
     c = grantCase();
   try {
-    assert.equal(GRANT_DELIVERY_PAUSED, true);
     await prepareGrantFolder(h.actor, c, h.drive);
     const firstSecret = decryptGrantSecret(h.row.encrypted_secret, c.id);
     assert.equal(h.row.uploaded, true);
@@ -379,13 +375,15 @@ test("legacy passwords rotate only before any message; each case uses its own ra
 });
 
 test("an unsent password is applied before recording its version, and a failed update is retryable", async () => {
-  const h = harness(), c = grantCase();
+  const h = harness(),
+    c = grantCase();
   try {
     await prepareGrantFolder(h.actor, c, h.drive);
     const saved = decryptGrantSecret(h.row.encrypted_secret, c.id);
     delete saved.passwordAppliedVersion;
     h.row.encrypted_secret = encryptGrantSecret(saved, c.id);
-    let failed = true, attempts = 0;
+    let failed = true,
+      attempts = 0;
     h.drive.changeProtectedPassword = async (_id, linkId, password) => {
       attempts++;
       assert.equal(password, saved.password);
@@ -393,12 +391,23 @@ test("an unsent password is applied before recording its version, and a failed u
       if (failed) throw new Error("provider refused update");
       return { url: saved.url, linkId };
     };
-    await assert.rejects(() => prepareGrantFolder(h.actor, c, h.drive), /provider refused/);
-    assert.equal(decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion, undefined);
+    await assert.rejects(
+      () => prepareGrantFolder(h.actor, c, h.drive),
+      /provider refused/,
+    );
+    assert.equal(
+      decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion,
+      undefined,
+    );
     failed = false;
     await prepareGrantFolder(h.actor, c, h.drive);
-    assert.equal(decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion, 1);
+    assert.equal(
+      decryptGrantSecret(h.row.encrypted_secret, c.id).passwordAppliedVersion,
+      1,
+    );
     await prepareGrantFolder(h.actor, c, h.drive);
     assert.equal(attempts, 2);
-  } finally { h.restore(); }
+  } finally {
+    h.restore();
+  }
 });

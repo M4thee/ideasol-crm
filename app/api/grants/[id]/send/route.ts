@@ -39,11 +39,13 @@ export async function POST(
     const actor = await grantActor(request);
     if (GRANT_DELIVERY_PAUSED)
       throw new GrantError(GRANT_DELIVERY_PAUSED_MESSAGE, 409);
-    const c = await accessibleCase(actor, (await context.params).id),
-      body = await grantJson(request);
-    caseId = c.id;
+    const body = await grantJson(request);
     if (body.confirmed !== true)
-      throw new GrantError("Potwierdź sprawdzenie danych i dokumentów.");
+      throw new GrantError(
+        "Potwierdź sprawdzenie danych i dokumentów oraz chęć wysłania e-maila i SMS-a klientowi.",
+      );
+    const c = await accessibleCase(actor, (await context.params).id);
+    caseId = c.id;
     if (
       body.version !== c.version ||
       body.supportingRevision !== c.supporting_revision ||

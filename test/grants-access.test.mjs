@@ -274,27 +274,68 @@ test("view-only account (even an admin) is refused by every sensitive route befo
     permissions = { grants_view: true, grants: false };
     assert.equal((await configuration.POST(request())).status, 403);
     permissions = { grants: true, grants_view: false };
-    // An authorized editor must also be stopped before reading a real case,
-    // creating a folder, claiming a delivery or contacting either provider.
+    // Even an editor must explicitly confirm before any case/provider access.
     const { POST: send } = await import("../app/api/grants/[id]/send/route.ts");
     const originalFetch = globalThis.fetch;
     globalThis.fetch = () => {
-      assert.fail("Paused grant delivery must not contact external services");
+      assert.fail(
+        "Unconfirmed grant delivery must not contact external services",
+      );
     };
     try {
-      const response = await send(request(), context);
-      assert.equal(response.status, 409);
-      assert.match((await response.json()).error, /tymczasowo wstrzymana/);
-      const { grantMessenger } = await import("../lib/grants/messages.ts");
-      assert.throws(
-        () =>
-          grantMessenger(
-            { phone: "500100200", email: "test@example.invalid" },
-            "test-case",
-          ),
-        (error) =>
-          error.status === 409 && /tymczasowo wstrzymana/.test(error.message),
+      const sendRequest = (body) =>
+        new Request("https://example.invalid/api/grants/case/send", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer test",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+      for (const confirmed of [undefined, false, "true", 1, null]) {
+        const response = await send(sendRequest({ confirmed }), context);
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, /Potwierdź sprawdzenie/);
+      }
+      // Confirmed requests now pass the pause gate. A completed delivery
+      // returns success without contacting either messaging provider again.
+      let caseReads = 0;
+      globalThis.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        assert.equal(url.origin, "https://test.supabase.co");
+        assert.equal(url.pathname, "/rest/v1/grant_cases");
+        assert.equal(init?.method || "GET", "GET");
+        caseReads++;
+        return Response.json({
+          id: "00000000-0000-4000-8000-000000000002",
+          status: "sent",
+          version: 2,
+          supporting_revision: 3,
+          generated_version: 2,
+          documents: ["dnsh", "protocol", "attorney"].map((name) => ({
+            fileName: `${name}.pdf`,
+            mimeType: "application/pdf",
+          })),
+        });
+      };
+      for (const revision of [
+        { version: 1, supportingRevision: 3 },
+        { version: 2, supportingRevision: 2 },
+      ]) {
+        const response = await send(
+          sendRequest({ confirmed: true, ...revision }),
+          context,
+        );
+        assert.equal(response.status, 409);
+        assert.match((await response.json()).error, /aktualny pakiet/);
+      }
+      const response = await send(
+        sendRequest({ confirmed: true, version: 2, supportingRevision: 3 }),
+        context,
       );
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { sent: true });
+      assert.equal(caseReads, 3);
     } finally {
       globalThis.fetch = originalFetch;
     }
