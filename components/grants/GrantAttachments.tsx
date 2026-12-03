@@ -214,14 +214,42 @@ export default function GrantAttachments({
               <p className="mt-1 text-sm">{doc.productName}</p>
             )}
           </div>
-          <button
-            type="button"
-            className={secondary}
-            disabled={busy}
-            onClick={() => void run("Pobieram dokument…", download)}
-          >
-            Pobierz PDF
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={secondary}
+              disabled={busy}
+              onClick={() => void run("Pobieram dokument…", download)}
+            >
+              Pobierz PDF
+            </button>
+            {!locked && (
+              <button
+                type="button"
+                className={`${secondary} border-red-200 text-red-700 dark:text-red-300`}
+                disabled={busy || selected.length > 0 || catalogPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Usunąć dokument „${s.title}” i wszystkie pliki użyte do jego przygotowania z tego procesu?`,
+                    )
+                  )
+                    void run("Usuwam dokument…", () => mutate(s.id, "remove"));
+                }}
+              >
+                Usuń dokument
+              </button>
+            )}
+          </div>
+          {!!doc.sources?.length && (
+            <ul className="w-full space-y-1 border-t border-emerald-200 pt-3 text-sm text-emerald-900 dark:border-emerald-800 dark:text-emerald-100">
+              {doc.sources.map((file, i) => (
+                <li key={file.path} className="break-words">
+                  {i + 1}. {file.name}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {!locked && (
@@ -407,19 +435,6 @@ export default function GrantAttachments({
           </button>
         </div>
       </div>
-      {!locked && doc && !selected.length && !catalogPending && (
-        <button
-          type="button"
-          className="mt-4 text-sm text-slate-500 underline-offset-4 hover:text-red-700 hover:underline disabled:opacity-50"
-          disabled={busy}
-          onClick={() => {
-            if (window.confirm("Usunąć ten dokument z pakietu?"))
-              void run("Usuwam dokument…", () => mutate(s.id, "remove"));
-          }}
-        >
-          Usuń obecny dokument
-        </button>
-      )}
     </GrantStepSurface>
   );
 }

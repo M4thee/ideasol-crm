@@ -61,6 +61,7 @@ export type GrantCase = {
   version: number;
   generated_version: number | null;
   status: string;
+  completed_at?: string | null;
   updated_at: string;
   documents: { id: string; name: string; fileName: string }[];
   supporting_documents?: GrantAttachment[];

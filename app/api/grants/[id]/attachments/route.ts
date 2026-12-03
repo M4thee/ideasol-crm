@@ -51,9 +51,11 @@ export async function POST(
       );
     const section = attachmentSection(ticket?.kind || body.kind);
     if (
-      !section ||
-      !["finalize", "remove", "catalog"].includes(String(body.action)) ||
-      (body.action === "catalog" && section.id !== "product")
+      (!section && body.action !== "reset") ||
+      !["finalize", "remove", "catalog", "reset"].includes(
+        String(body.action),
+      ) ||
+      (body.action === "catalog" && section?.id !== "product")
     )
       throw new GrantError("Niepoprawna operacja.", 422);
     assertAttachmentEditable(
@@ -82,8 +84,11 @@ export async function POST(
         409,
       );
     lock = claimId;
-    let next = documents.filter((d) => d.kind !== section.id);
-    if (body.action !== "remove") {
+    let next =
+      body.action === "reset"
+        ? []
+        : documents.filter((d) => d.kind !== section!.id);
+    if (body.action !== "remove" && body.action !== "reset" && section) {
       const inputs: PdfInput[] = [];
       let sources: AttachmentFile[] = [],
         productName: string | undefined;

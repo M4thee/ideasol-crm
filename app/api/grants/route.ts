@@ -31,9 +31,36 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false });
     if (error)
       throw new GrantError("Nie udało się pobrać spraw dotacyjnych.", 503);
+    let processes: Record<string, unknown> = {};
+    if (actor.canEdit && data?.length) {
+      const details = await actor.db
+        .from("grant_cases")
+        .select("id,status,completed_at,source_meta")
+        .eq("client_id", clientId)
+        .in(
+          "id",
+          data.map((item) => item.case_id),
+        );
+      if (details.error)
+        throw new GrantError("Nie udało się pobrać listy procesów.", 503);
+      processes = Object.fromEntries(
+        (details.data || []).map((item) => [
+          item.id,
+          {
+            status: item.status,
+            completedAt: item.completed_at,
+            saleNumber:
+              item.source_meta?.saleFolderName ||
+              item.source_meta?.saleNumber ||
+              null,
+          },
+        ]),
+      );
+    }
     return Response.json(
       {
         cases: data || [],
+        processes,
         canEdit: actor.canEdit,
         isAdmin: actor.isAdmin,
         canCheckConnection: actor.canCheckConnection,
@@ -61,6 +88,41 @@ export async function POST(request: Request) {
       .maybeSingle();
     if (c.error || !c.data)
       throw new GrantError("Nie masz dostępu do tego klienta.", 403);
+    if (
+      body.requestId !== undefined &&
+      (typeof body.requestId !== "string" || !uuid(body.requestId))
+    )
+      throw new GrantError("Niepoprawny identyfikator operacji.", 422);
+    const id =
+      typeof body.requestId === "string" ? body.requestId : randomUUID();
+    const findExisting = async () => {
+      const existing = await actor.db
+        .from("grant_cases")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+      if (existing.error)
+        throw new GrantError("Nie udało się sprawdzić zapisu procesu.", 503);
+      if (
+        existing.data &&
+        (existing.data.created_by !== actor.id ||
+          existing.data.client_id !== body.clientId ||
+          existing.data.program !== body.program ||
+          (typeof body.saleId === "string" &&
+            existing.data.source_sale_id !== body.saleId))
+      )
+        throw new GrantError(
+          "Ta operacja została już wykorzystana. Odśwież listę.",
+          409,
+        );
+      return existing.data;
+    };
+    const existing = await findExisting();
+    if (existing)
+      return Response.json(
+        { case: existing },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     const source = await grantSource(
       actor,
       body.clientId,
@@ -70,7 +132,7 @@ export async function POST(request: Request) {
     const result = await supabaseAdmin
       .from("grant_cases")
       .insert({
-        id: randomUUID(),
+        id,
         client_id: body.clientId,
         source_sale_id: source.source.saleId || null,
         source_meta: { ...source.source, warnings: source.warnings },
@@ -83,18 +145,15 @@ export async function POST(request: Request) {
       .select("*")
       .single();
     if (result.error?.code === "23505") {
-      const existing = await actor.db
-        .from("grant_cases")
-        .select("id")
-        .eq("client_id", body.clientId)
-        .eq("program", body.program)
-        .maybeSingle();
-      return Response.json(
-        {
-          error: "Dla tego klienta istnieje już sprawa PME2.",
-          existingId: existing.data?.id,
-        },
-        { status: 409 },
+      const existing = await findExisting();
+      if (existing)
+        return Response.json(
+          { case: existing },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      throw new GrantError(
+        "Nie udało się rozpocząć kolejnego procesu. Odśwież listę.",
+        409,
       );
     }
     if (result.error)

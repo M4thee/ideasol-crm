@@ -69,7 +69,11 @@ export default function GrantEditor({
     [fields, setFields] = useState<Record<string, string>>({}),
     [confirmed, setConfirmed] = useState(false);
   const [step, setStep] = useState(initial.status === "draft" ? 0 : 5);
-  const [welcome, setWelcome] = useState(initial.status === "draft");
+  const [welcome, setWelcome] = useState(
+    initial.status === "draft" &&
+      initial.version === 1 &&
+      !initial.supporting_documents?.length,
+  );
   const [attachmentIndex, setAttachmentIndex] = useState(0);
   const [finishing, setFinishing] = useState("");
   const [pendingFiles, setPendingFiles] = useState(false);
@@ -268,6 +272,27 @@ export default function GrantEditor({
     setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
     return r.case;
   }
+  async function resetFiles() {
+    const result = await grantApi<{ case: GrantCase }>(
+      `/${saved.id}/attachments`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          action: "reset",
+          version: saved.version,
+          revision: saved.supporting_revision || 0,
+        }),
+      },
+    );
+    setSaved(result.case);
+    onChange(result.case);
+    setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
+    setConfirmed(false);
+    setInvoiceAmounts(null);
+    setAttachmentIndex(0);
+    goToStep(0);
+    setNotice("Usunięto wgrane pliki z tego procesu. Możesz dodać nowe.");
+  }
   async function finish() {
     let preparing = false;
     try {
@@ -330,12 +355,43 @@ export default function GrantEditor({
               onBack();
           }}
         >
-          ← Powrót do wniosku
+          ← Lista procesów
         </button>
         <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-900">
           Pakiet dokumentów · {statusLabel[saved.status]}
         </span>
       </div>
+      {!welcome &&
+        !locked &&
+        !!saved.supporting_documents?.length &&
+        (step === 0 || step === 5) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-950">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Możesz wymienić dokumenty lub dodać je od początku.
+            </p>
+            <button
+              type="button"
+              disabled={!!busy || pendingFiles}
+              className="rounded-lg px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Usunąć wszystkie wgrane załączniki z tego procesu i dodać je od początku? Dane formularza zostaną zachowane.",
+                  )
+                )
+                  void run("Usuwam wgrane pliki…", resetFiles);
+              }}
+            >
+              Usuń wszystkie wgrane pliki
+            </button>
+          </div>
+        )}
+      {locked && (
+        <p className="rounded-2xl bg-slate-100 p-4 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          Wysyłka tego pakietu została rozpoczęta. Aby przygotować nowe
+          dokumenty, wróć do listy i rozpocznij nowy proces.
+        </p>
+      )}
       {!welcome && (
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-700">
           <div>
@@ -846,7 +902,14 @@ export default function GrantEditor({
                             }}
                             className="shrink-0 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-300 dark:hover:bg-emerald-950"
                           >
-                            {document ? "Sprawdź" : "Uzupełnij"} →
+                            {document
+                              ? locked
+                                ? "Sprawdź"
+                                : "Edytuj pliki"
+                              : locked
+                                ? "Zobacz"
+                                : "Uzupełnij"}{" "}
+                            →
                           </button>
                         </div>
                       );
@@ -1243,6 +1306,20 @@ export default function GrantEditor({
                         Zapisz i dokończ później
                       </button>
                     )}
+                    {step === 5 &&
+                      !dirty &&
+                      !pendingFiles &&
+                      ((delivery?.folder_ready && ready) ||
+                        saved.status === "sent") && (
+                        <button
+                          type="button"
+                          className={button}
+                          disabled={!!busy}
+                          onClick={onBack}
+                        >
+                          Gotowe — wróć do listy procesów
+                        </button>
+                      )}
                     {step < 5 && (
                       <button
                         type="button"

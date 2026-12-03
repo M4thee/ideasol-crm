@@ -72,6 +72,7 @@ export async function POST(
       .from("grant_cases")
       .update({
         status: "ready",
+        completed_at: new Date().toISOString(),
         updated_by: actor.id,
         updated_at: new Date().toISOString(),
       })
