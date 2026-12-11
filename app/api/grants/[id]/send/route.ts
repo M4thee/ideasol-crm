@@ -45,7 +45,7 @@ export async function POST(
     const body = await grantJson(request);
     if (body.confirmed !== true)
       throw new GrantError(
-        "Potwierdź sprawdzenie danych i dokumentów oraz chęć wysłania e-maila i SMS-a klientowi.",
+        "Potwierdź sprawdzenie danych i dokumentów oraz chęć przekazania ich klientowi.",
       );
     const c = await accessibleCase(actor, (await context.params).id);
     caseId = c.id;
@@ -122,6 +122,7 @@ export async function POST(
       ? await prepareGrantFolder(actor, c, await GrantOneDrive.connect())
       : await prepareGrantPortal(actor, c);
     await deliverGrantOnce({
+      channels: legacy ? ["email", "sms"] : ["email"],
       state: {
         email: d.email_state as DeliveryState,
         sms: d.sms_state as DeliveryState,
@@ -143,7 +144,7 @@ export async function POST(
       send: (channel) =>
         channel === "email"
           ? messenger.email(secret.url!)
-          : messenger.sms(secret.password),
+          : messenger.sms(secret.password || ""),
       sent: async (channel, id) => {
         const sentAt = new Date().toISOString();
         await confirmGrantDelivery({

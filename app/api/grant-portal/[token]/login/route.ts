@@ -1,7 +1,4 @@
 import { GrantError } from "@/lib/grants/auth";
-import { grantsKey } from "@/lib/grants/secret";
-import { createHmac } from "node:crypto";
-import { isIP } from "node:net";
 import {
   loadPortal,
   portalError,
@@ -10,35 +7,42 @@ import {
   requireOrigin,
 } from "@/lib/grants/portal/server";
 import {
-  verifyPassword,
   createSession,
   cookieHeader,
   privateHeaders,
   digest,
   validToken,
 } from "@/lib/grants/portal/security";
+import {
+  consumeOtp,
+  limitOtpIp,
+  maskedPhone,
+  portalPhone,
+} from "@/lib/grants/portal/otp";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ token: string }> };
+export async function GET(_request: Request, context: Context) {
+  try {
+    const p = await loadPortal((await context.params).token);
+    return Response.json(
+      { phoneHint: maskedPhone(portalPhone(p)) },
+      { headers: privateHeaders },
+    );
+  } catch (e) {
+    return portalError(e);
+  }
+}
 export async function POST(request: Request, context: Context) {
   try {
     requireOrigin(request);
     const { token } = await context.params;
-    const raw =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "";
-    const ip = isIP(raw) ? raw : "unknown";
-    const key = createHmac("sha256", grantsKey())
-      .update(`grant-portal-ip:${ip}`)
-      .digest("hex");
-    await limitPortal(`ip:${key}`, 40);
+    await limitOtpIp(request, "login");
     const body = await portalJson(request);
     await limitPortal(`login:${digest(token)}`, 12);
     const p = await loadPortal(token);
-    if (
-      typeof body.password !== "string" ||
-      !(await verifyPassword(body.password, p.password_hash))
-    )
+    if (!(await consumeOtp(p, body.code)))
       throw new GrantError(
-        "Nieprawidłowe hasło. Wpisz hasło otrzymane SMS-em.",
+        "Kod jest nieprawidłowy, wykorzystany lub wygasł. Spróbuj ponownie albo wyślij nowy kod.",
         401,
       );
     return Response.json(

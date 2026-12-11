@@ -4,12 +4,13 @@ export class DeliveryUncertainError extends Error {}
 /** A persisted pending state is never retried automatically: SMTP/API may have accepted the message. */
 export async function deliverGrantOnce(options: {
   state: Record<DeliveryChannel, DeliveryState>;
+  channels?: DeliveryChannel[];
   claim: (channel: DeliveryChannel) => Promise<boolean>;
   send: (channel: DeliveryChannel) => Promise<string>;
   sent: (channel: DeliveryChannel, providerId: string) => Promise<void>;
   uncertain: (channel: DeliveryChannel) => Promise<void>;
 }) {
-  for (const channel of ["email", "sms"] as const) {
+  for (const channel of options.channels || ["email", "sms"]) {
     if (options.state[channel] === "sent") continue;
     if (options.state[channel] !== "new")
       throw new DeliveryUncertainError(

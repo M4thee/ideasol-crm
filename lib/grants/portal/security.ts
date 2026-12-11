@@ -68,11 +68,17 @@ export type SessionPortal = {
   case_id: string;
   token_hash: string;
   password_hash: string;
+  phone_binding?: string;
+  version?: number;
 };
+export const phoneBinding = (phone: string) =>
+  createHmac("sha256", grantsKey())
+    .update(`grant-portal-phone:${phone}`)
+    .digest("hex");
 function mac(p: SessionPortal, payload: string) {
   return createHmac("sha256", grantsKey())
     .update(
-      `grant-portal-session:${p.case_id}:${p.token_hash}:${p.password_hash}:${payload}`,
+      `grant-portal-session:otp-v1:${p.case_id}:${p.token_hash}:${p.password_hash}:${p.phone_binding || ""}:${p.version || 0}:${payload}`,
     )
     .digest("hex");
 }

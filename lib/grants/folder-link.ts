@@ -12,6 +12,7 @@ export function grantFolderLink(
   try {
     const secret = decryptGrantSecret<{
       mode?: string;
+      auth?: string;
       token?: string;
       url?: string;
       password?: string;
@@ -20,7 +21,7 @@ export function grantFolderLink(
     if (secret.mode === "portal")
       return secret.url &&
         secret.token &&
-        validGrantPassword(secret.password || "") &&
+        (secret.auth === "sms_otp" || validGrantPassword(secret.password || "")) &&
         isPortalUrl(secret.url) &&
         portalUrlMatchesToken(secret.url, secret.token)
         ? secret.url

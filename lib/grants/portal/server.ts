@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { normalizePolishPhoneNumber } from "@/lib/smsapi";
 import { GrantError, grantErrorResponse } from "../auth";
 import {
   cookieValue,
@@ -8,6 +9,7 @@ import {
   privateHeaders,
   sameOrigin,
   DOCUMENT_IDS,
+  phoneBinding,
 } from "./security";
 export type PortalDocument = {
   id: string;
@@ -25,7 +27,14 @@ export type Portal = {
   documents: PortalDocument[];
   active: boolean;
   expires_at: string;
+  recipient_phone: string;
+  phone_binding: string;
 };
+export class PortalRateError extends GrantError {
+  constructor(public retryAfter: number) {
+    super("Za dużo prób. Spróbuj ponownie później.", 429);
+  }
+}
 export async function limitPortal(key: string, limit: number, seconds = 900) {
   const r = await supabaseAdmin.rpc("claim_grant_portal_limit", {
     p_key: digest(key),
@@ -37,11 +46,7 @@ export async function limitPortal(key: string, limit: number, seconds = 900) {
       "Nie można teraz otworzyć dokumentów. Spróbuj ponownie później.",
       503,
     );
-  if (r.data !== true)
-    throw new GrantError(
-      "Za dużo prób. Odczekaj 15 minut i spróbuj ponownie.",
-      429,
-    );
+  if (r.data !== true) throw new PortalRateError(seconds);
 }
 export function requireOrigin(request: Request) {
   if (!sameOrigin(request))
@@ -131,7 +136,7 @@ export async function loadPortal(token: string): Promise<Portal> {
     );
   const c = await supabaseAdmin
     .from("grant_cases")
-    .select("version,generated_version,documents")
+    .select("version,generated_version,documents,data")
     .eq("id", p.case_id)
     .maybeSingle();
   if (c.error) throw new GrantError("Dokumenty są chwilowo niedostępne.", 503);
@@ -158,13 +163,14 @@ export async function loadPortal(token: string): Promise<Portal> {
       "Dokumenty są aktualizowane. Spróbuj ponownie później.",
       409,
     );
-  return p;
+  const phone = normalizePolishPhoneNumber(c.data.data?.phone || "");
+  return { ...p, recipient_phone: phone, phone_binding: phoneBinding(phone) };
 }
 export async function authorizedPortal(request: Request, token: string) {
   const p = await loadPortal(token);
   if (!validSession(p, cookieValue(request, token)))
     throw new GrantError(
-      "Wpisz hasło otrzymane SMS-em, aby otworzyć dokumenty.",
+      "Zaloguj się kodem jednorazowym, aby otworzyć dokumenty.",
       401,
     );
   return p;
@@ -173,7 +179,11 @@ export function portalError(error: unknown) {
   const response = grantErrorResponse(error);
   for (const [k, v] of Object.entries(privateHeaders))
     response.headers.set(k, v);
-  if (response.status === 429) response.headers.set("Retry-After", "900");
+  if (response.status === 429)
+    response.headers.set(
+      "Retry-After",
+      String(error instanceof PortalRateError ? error.retryAfter : 900),
+    );
   return response;
 }
 export async function receivedUploads(caseId: string) {

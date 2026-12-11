@@ -2,6 +2,7 @@ export type SmsApiSendMessageInput = {
   to: string;
   message: string;
   sender?: string;
+  timeoutMs?: number;
 };
 
 export type SmsApiSendMessageResult = {
@@ -243,6 +244,7 @@ export async function sendSmsApiMessage(input: SmsApiSendMessageInput): Promise<
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body: params.toString(),
+    ...(input.timeoutMs ? { signal: AbortSignal.timeout(input.timeoutMs) } : {}),
   });
 
   const responseText = await response.text();

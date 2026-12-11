@@ -640,6 +640,13 @@ test("powtórne kliknięcie nie wysyła ponownie maila ani SMS", async () => {
   await deliverGrantOnce(t.options);
   assert.deepEqual(t.calls, ["email", "sms"]);
 });
+test("portal wysyła tylko e-mail; kod SMS jest zamawiany przez klienta", async () => {
+  const t = transport();
+  await deliverGrantOnce({...t.options, channels:["email"]});
+  await deliverGrantOnce({...t.options, channels:["email"]});
+  assert.deepEqual(t.calls,["email"]);
+  assert.equal(t.state.sms,"new");
+});
 test("równoległe wysyłki mają tylko jednego zwycięzcę", async () => {
   const t = transport();
   await Promise.allSettled([

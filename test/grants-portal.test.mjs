@@ -47,6 +47,11 @@ registerHooks({
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
 process.env.GRANTS_SECRET_KEY = "12".repeat(32);
+process.env.SMSAPI_TOKEN = "test-only";
+process.env.SMSAPI_BASE_URL = "https://sms.example.invalid";
+process.env.SMS_TEST_MODE = "false";
+let sentCodes = [];
+let smsFailure = false;
 
 const security = await import("../lib/grants/portal/security.ts");
 const { supabaseAdmin } = await import("../lib/supabase/admin.ts");
@@ -65,6 +70,8 @@ const { grantPassword, validGrantPassword } = await import(
   "../lib/grants/secret.ts"
 );
 const login = await import("../app/api/grant-portal/[token]/login/route.ts");
+const codes = await import("../app/api/grant-portal/[token]/code/route.ts");
+const otp = await import("../lib/grants/portal/otp.ts");
 const listing = await import("../app/api/grant-portal/[token]/route.ts");
 const document = await import(
   "../app/api/grant-portal/[token]/documents/[documentId]/route.ts"
@@ -86,7 +93,7 @@ function fixture(id = caseId) {
     version: 1,
     generated_version: 1,
     supporting_revision: 0,
-    data: {},
+    data: { phone: "500000001" },
     status: "ready",
     documents: security.DOCUMENT_IDS.map((id, i) => ({
       id,
@@ -104,6 +111,8 @@ function harness(c = fixture()) {
       grant_deliveries: [],
       grant_portals: [],
       grant_portal_uploads: [],
+      grant_portal_otps: [],
+      client_activities: [],
     },
     objects = new Map(
       c.documents.map((d) => ["grant-documents/" + d.path, original]),
@@ -116,8 +125,22 @@ function harness(c = fixture()) {
     rpc: supabaseAdmin.rpc,
     fetch: globalThis.fetch,
   };
-  globalThis.fetch = () => {
-    throw Error("Network forbidden: no customer messages allowed");
+  sentCodes = [];
+  smsFailure = false;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(
+      url,
+      "https://sms.example.invalid/sms.do",
+      "No real network allowed",
+    );
+    const body = new URLSearchParams(init.body);
+    assert.equal(body.get("to"), "48500000001");
+    const code = body.get("message").match(/kod do dokumentow: (\d{6})/)[1];
+    sentCodes.push(code);
+    if (smsFailure) throw Error("simulated timeout");
+    return Response.json({
+      list: [{ id: "test-receipt-" + sentCodes.length }],
+    });
   };
   supabaseAdmin.from = (table) => {
     assert.ok(tables[table], table);
@@ -246,6 +269,76 @@ function harness(c = fixture()) {
       rates.set(args.p_key, n);
       return { data: n <= args.p_limit, error: null };
     }
+    const p = tables.grant_portals.find((r) => r.case_id === args.p_case_id);
+    const o = tables.grant_portal_otps.find(
+      (r) => r.case_id === args.p_case_id,
+    );
+    if (name === "claim_grant_portal_otp") {
+      if (
+        !p?.active ||
+        p.token_hash !== args.p_token_hash ||
+        p.version !== args.p_version ||
+        (o && Date.parse(o.requested_at) > Date.now() - 60000)
+      )
+        return { data: false, error: null };
+      const row = {
+        case_id: args.p_case_id,
+        challenge_id: args.p_challenge_id,
+        token_hash: args.p_token_hash,
+        version: args.p_version,
+        phone_hash: args.p_phone_hash,
+        code_hash: args.p_code_hash,
+        state: "sending",
+        requested_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+        attempts: 0,
+        consumed_at: null,
+      };
+      if (o) Object.assign(o, row);
+      else tables.grant_portal_otps.push(row);
+      return { data: true, error: null };
+    }
+    if (name === "confirm_grant_portal_otp") {
+      if (
+        !o ||
+        o.challenge_id !== args.p_challenge_id ||
+        !["sending", "sent"].includes(o.state)
+      )
+        return { data: false, error: null };
+      o.state = "sent";
+      if (
+        !tables.client_activities.some((r) => r.grant_otp_id === o.challenge_id)
+      )
+        tables.client_activities.push({
+          grant_otp_id: o.challenge_id,
+          description: otp.otpMessage("******"),
+        });
+      return { data: true, error: null };
+    }
+    if (name === "consume_grant_portal_otp") {
+      if (
+        !p?.active ||
+        !o ||
+        o.state !== "sent" ||
+        o.challenge_id !== args.p_challenge_id ||
+        o.token_hash !== args.p_token_hash ||
+        o.version !== args.p_version ||
+        o.phone_hash !== args.p_phone_hash ||
+        o.expires_at <= new Date().toISOString() ||
+        o.attempts >= 5 ||
+        o.consumed_at ||
+        !o.code_hash
+      )
+        return { data: false, error: null };
+      if (o.code_hash !== args.p_code_hash) {
+        o.attempts++;
+        if (o.attempts >= 5) o.code_hash = null;
+        return { data: false, error: null };
+      }
+      o.consumed_at = new Date().toISOString();
+      o.code_hash = null;
+      return { data: true, error: null };
+    }
     assert.equal(name, "receive_grant_portal_upload");
     const row = tables.grant_portal_uploads.find(
       (r) => r.id === args.p_id && r.case_id === args.p_case_id,
@@ -295,10 +388,15 @@ function req(
   );
 }
 async function open(secret) {
+  const sent = await codes.POST(
+    req(secret.token, "/code", { method: "POST" }),
+    ctx(secret.token),
+  );
+  assert.equal(sent.status, 200, await sent.clone().text());
   const r = await login.POST(
     req(secret.token, "/login", {
       method: "POST",
-      body: { password: secret.password },
+      body: { code: sentCodes.at(-1) },
     }),
     ctx(secret.token),
   );
@@ -330,6 +428,8 @@ test("random credentials, salted password verification and sessions cannot be re
     { ...p, case_id: "B" },
     { ...p, token_hash: security.digest("B") },
     { ...p, password_hash: b },
+    { ...p, version: 2 },
+    { ...p, phone_binding: "changed" },
   ])
     assert.equal(security.validSession(q, session, now), false);
   assert.equal(security.validSession(p, session, now + 7200000), false);
@@ -369,7 +469,9 @@ test("preparation is idempotent and credentials never leak through the document 
     assert.equal(h.tables.grant_portals.length, 1);
     const p = h.tables.grant_portals[0];
     assert.equal(p.token_hash, security.digest(first.secret.token));
-    assert.notEqual(p.password_hash, first.secret.password);
+    assert.equal(first.secret.password, undefined);
+    assert.equal(first.secret.auth, "sms_otp");
+    assert.ok(p.password_hash);
     assert.equal(
       grantFolderLink(first.delivery.encrypted_secret, c.id, true),
       first.secret.url,
@@ -412,7 +514,7 @@ test("preparation is idempotent and credentials never leak through the document 
     h.restore();
   }
 });
-test("no data download before password; wrong origin, wrong password, revoked/expired/stale links are rejected", async () => {
+test("no data download before OTP; wrong origin, wrong OTP, revoked/expired/stale links are rejected", async () => {
   const c = fixture(),
     h = harness(c);
   try {
@@ -430,7 +532,7 @@ test("no data download before password; wrong origin, wrong password, revoked/ex
         await login.POST(
           req(token, "", {
             method: "POST",
-            body: { password: secret.password },
+            body: { code: sentCodes.at(-1) },
             origin: "https://evil.example",
           }),
           ctx(token),
@@ -441,7 +543,7 @@ test("no data download before password; wrong origin, wrong password, revoked/ex
     assert.equal(
       (
         await login.POST(
-          req(token, "", { method: "POST", body: { password: "bad" } }),
+          req(token, "", { method: "POST", body: { code: "bad" } }),
           ctx(token),
         )
       ).status,
@@ -481,7 +583,7 @@ test("brute-force limit remains enforced across requests", async () => {
           await login.POST(
             req(secret.token, "", {
               method: "POST",
-              body: { password: "wrong" },
+              body: { code: "wrong" },
             }),
             ctx(secret.token),
           )
@@ -493,7 +595,7 @@ test("brute-force limit remains enforced across requests", async () => {
         await login.POST(
           req(secret.token, "", {
             method: "POST",
-            body: { password: secret.password },
+            body: { code: sentCodes.at(-1) },
           }),
           ctx(secret.token),
         )
@@ -879,6 +981,179 @@ test("internal archive never creates sharing links and an archive failure does n
     );
   } finally {
     GrantOneDrive.connect = old;
+    h.restore();
+  }
+});
+
+test("OTP metadata is masked, GET sends nothing, same-origin is required and double clicks send once", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      t = secret.token;
+    assert.deepEqual(await (await login.GET(req(t), ctx(t))).json(), {
+      phoneHint: "5** *** 001",
+    });
+    assert.equal(sentCodes.length, 0);
+    assert.equal(
+      (
+        await codes.POST(
+          req(t, "/code", { method: "POST", origin: "https://evil.example" }),
+          ctx(t),
+        )
+      ).status,
+      403,
+    );
+    assert.equal(sentCodes.length, 0);
+    const results = await Promise.all([
+      codes.POST(req(t, "/code", { method: "POST" }), ctx(t)),
+      codes.POST(req(t, "/code", { method: "POST" }), ctx(t)),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 429]);
+    assert.equal(sentCodes.length, 1);
+    const result = await results.find((r) => r.status === 200).json();
+    assert.deepEqual(Object.keys(result).sort(), [
+      "expiresIn",
+      "phoneHint",
+      "retryAfter",
+      "sent",
+    ]);
+    const row = h.tables.grant_portal_otps[0];
+    assert.match(row.code_hash, /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(h.tables).includes(sentCodes[0]));
+    assert.match(h.tables.client_activities[0].description, /\*{6}/);
+    assert.equal(otp.maskedPhone("+48 516 760 754"), "5** *** 754");
+    for (let i = 0; i < 100; i++) assert.match(otp.newOtp(), /^\d{6}$/);
+  } finally {
+    h.restore();
+  }
+});
+test("OTP can be used once; old static passwords and sessions for a changed phone cannot authorize", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      t = secret.token;
+    await codes.POST(req(t, "/code", { method: "POST" }), ctx(t));
+    assert.equal(
+      (
+        await login.POST(
+          req(t, "/login", {
+            method: "POST",
+            body: { password: sentCodes[0] },
+          }),
+          ctx(t),
+        )
+      ).status,
+      401,
+    );
+    const responses = await Promise.all(
+      [1, 2].map(() =>
+        login.POST(
+          req(t, "/login", { method: "POST", body: { code: sentCodes[0] } }),
+          ctx(t),
+        ),
+      ),
+    );
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 401]);
+    const cookie = responses
+      .find((r) => r.status === 200)
+      .headers.get("set-cookie")
+      .split(";")[0];
+    h.tables.grant_cases[0].data.phone = "500000002";
+    assert.equal(
+      (await listing.GET(req(t, "", { cookie }), ctx(t))).status,
+      401,
+    );
+  } finally {
+    h.restore();
+  }
+});
+test("OTP expires, five wrong attempts block it and resend invalidates an earlier challenge", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      t = secret.token;
+    const check = (code) =>
+      login.POST(req(t, "/login", { method: "POST", body: { code } }), ctx(t));
+    const send = () => codes.POST(req(t, "/code", { method: "POST" }), ctx(t));
+    await send();
+    const first = sentCodes[0],
+      row = h.tables.grant_portal_otps[0];
+    row.expires_at = "2020-01-01";
+    assert.equal((await check(first)).status, 401);
+    row.requested_at = "2020-01-01";
+    await send();
+    assert.equal((await check(first)).status, 401);
+    const wrong = sentCodes.at(-1) === "999999" ? "111111" : "999999";
+    for (let i = 0; i < 4; i++) assert.equal((await check(wrong)).status, 401);
+    assert.equal(row.attempts, 5);
+    assert.equal(row.code_hash, null);
+    assert.equal((await check(sentCodes.at(-1))).status, 401);
+    row.requested_at = "2020-01-01";
+    await send();
+    assert.equal((await check(sentCodes.at(-1))).status, 200);
+  } finally {
+    h.restore();
+  }
+});
+test("SMS provider uncertainty fails closed, cooldown prevents retry and phone limits apply across links", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      t = secret.token;
+    smsFailure = true;
+    const send = () => codes.POST(req(t, "/code", { method: "POST" }), ctx(t));
+    assert.equal((await send()).status, 503);
+    const row = h.tables.grant_portal_otps[0];
+    assert.equal(row.state, "uncertain");
+    assert.equal(row.code_hash, null);
+    assert.equal((await send()).status, 429);
+    assert.equal(sentCodes.length, 1);
+    assert.equal(h.tables.client_activities.length, 0);
+    smsFailure = false;
+    for (let i = 0; i < 4; i++) {
+      row.requested_at = "2020-01-01";
+      assert.equal((await send()).status, 200);
+    }
+    row.requested_at = "2020-01-01";
+    const blocked = await send();
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("Retry-After"), "3600");
+    assert.equal(sentCodes.length, 5);
+  } finally {
+    h.restore();
+  }
+});
+test("OTP rejects a changed recipient and never routes authentication codes to a different test phone", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      t = secret.token;
+    await codes.POST(req(t, "/code", { method: "POST" }), ctx(t));
+    h.tables.grant_cases[0].data.phone = "500000002";
+    assert.equal(
+      (
+        await login.POST(
+          req(t, "/login", { method: "POST", body: { code: sentCodes[0] } }),
+          ctx(t),
+        )
+      ).status,
+      401,
+    );
+    process.env.SMS_TEST_MODE = "true";
+    process.env.SMS_TEST_PHONE = "500000003";
+    assert.equal(
+      (await codes.POST(req(t, "/code", { method: "POST" }), ctx(t))).status,
+      503,
+    );
+    assert.equal(sentCodes.length, 1);
+  } finally {
+    process.env.SMS_TEST_MODE = "false";
+    delete process.env.SMS_TEST_PHONE;
     h.restore();
   }
 });

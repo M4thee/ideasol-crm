@@ -612,3 +612,48 @@
     margin-bottom: 12px;
   }
 }
+
+.phoneHint {
+  white-space: nowrap;
+  color: var(--ink, #153751);
+}
+.codeSent {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #eaf5ff;
+  color: #15548c;
+}
+.otpInput {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 15px;
+  border: 1px solid #b7cde0;
+  border-radius: 12px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-align: center;
+  color: #153751;
+  background: #fff;
+}
+.otpInput:focus {
+  outline: 3px solid #bee0fc;
+  border-color: #006abb;
+}
+.resend {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #bdd3e7;
+  border-radius: 12px;
+  color: #006abb;
+  background: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.resend:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

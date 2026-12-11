@@ -1,10 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { GrantError, type GrantActor } from "../auth";
-import {
-  encryptGrantSecret,
-  decryptGrantSecret,
-  grantPassword,
-} from "../secret";
+import { encryptGrantSecret, decryptGrantSecret } from "../secret";
 import { grantPackageFingerprint, type PreparedCase } from "../preparation";
 import { grantFolderName } from "../pme2";
 import { portalManifest } from "./server";
@@ -19,7 +15,8 @@ export type PortalSecret = {
   mode: "portal";
   token: string;
   url: string;
-  password: string;
+  auth?: "sms_otp";
+  password?: string;
 };
 // Holds no transport. Only the separately confirmed send endpoint sends messages.
 export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
@@ -121,7 +118,7 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
       mode: "portal",
       token,
       url: portalUrl(token),
-      password: grantPassword(),
+      auth: "sms_otp",
     };
   }
   if (previous.data && previous.data.token_hash !== digest(secret.token))
@@ -168,7 +165,13 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
       throw new GrantError("Nie udało się zapisać stanu pakietu.", 503);
     Object.assign(d, values);
   }
-  // Persist the encrypted credentials before publication so a retry never loses the password.
+  // Preserve issued links; static portal passwords are no longer used.
+  secret = {
+    mode: "portal",
+    token: secret.token,
+    url: secret.url,
+    auth: "sms_otp",
+  };
   await save({
     sharing_mode: "portal",
     version: c.version,
@@ -180,7 +183,7 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
       case_id: c.id,
       token_hash: digest(secret.token),
       password_hash:
-        previous.data?.password_hash || (await hashPassword(secret.password)),
+        previous.data?.password_hash || (await hashPassword(newToken())),
       version: c.version,
       documents: docs,
       ...(!previous.data

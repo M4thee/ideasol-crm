@@ -21,7 +21,7 @@ const passwordInfo =
 const returnInfo =
   "Podpisane elektronicznie dokumenty prosimy odesłać w odpowiedzi na ten e-mail lub w przypadku dokumentów papierowych na adres";
 const portalPasswordInfo =
-  "Do otwarcia swojej strony dokumentów użyj hasła otrzymanego SMS-em na numer telefonu z umowy. Nie potrzebujesz konta ani loginu do CRM.";
+  "Po otwarciu linku kliknij „Wyślij kod”. Jednorazowy kod prześlemy SMS-em na numer telefonu z umowy. Kod jest ważny 10 minut. Nie potrzebujesz konta ani loginu do CRM.";
 const portalReturnInfo =
   "Po podpisaniu dokumentów wróć pod ten sam link i wgraj podpisane pliki PDF przy odpowiednich dokumentach. Na stronie zobaczysz potwierdzenie ich odbioru. W razie pytań odpowiedz na ten e-mail.";
 export function grantMailText(url: string) {

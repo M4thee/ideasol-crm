@@ -1193,7 +1193,7 @@ export default function GrantEditor({
                       </div>
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">
-                          SMS · hasło do dokumentów
+                          {delivery?.sharing_mode === "onedrive" ? "SMS · hasło do dokumentów" : "SMS · kod na żądanie klienta"}
                         </dt>
                         <dd className="mt-1 font-medium">
                           {saved.data.phone || "Brak numeru"}
@@ -1262,8 +1262,7 @@ export default function GrantEditor({
                           />
                           <span className="text-sm leading-6">
                             Sprawdziłem dokumenty i dane kontaktowe. Chcę wysłać
-                            klientowi link i instrukcję e-mailem oraz hasło
-                            SMS-em.
+                            klientowi link i instrukcję e-mailem. {delivery?.sharing_mode === "onedrive" ? "Hasło otrzyma SMS-em." : "Jednorazowy kod SMS klient zamówi na stronie dokumentów."}
                           </span>
                         </label>
                         <button
@@ -1280,7 +1279,7 @@ export default function GrantEditor({
                           onClick={() => {
                             if (
                               !window.confirm(
-                                `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\nSMS z hasłem: ${saved.data.phone}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
+                                `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\n${delivery?.sharing_mode === "onedrive" ? `SMS z hasłem: ${saved.data.phone}` : `Kod SMS na żądanie klienta: ${saved.data.phone}`}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
                               )
                             )
                               return;
@@ -1296,7 +1295,7 @@ export default function GrantEditor({
                                   }),
                                 });
                                 setNotice(
-                                  "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em.",
+                                  delivery?.sharing_mode === "onedrive" ? "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em." : "Wysłano klientowi link i instrukcję e-mailem. Kod SMS otrzyma po kliknięciu „Wyślij kod” na swojej stronie dokumentów.",
                                 );
                               } finally {
                                 setConfirmed(false);

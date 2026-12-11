@@ -60,6 +60,7 @@ class PortalError extends Error {
   constructor(
     message: string,
     public status: number,
+    public retryAfter = 0,
   ) {
     super(message);
   }
@@ -68,8 +69,11 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
   const base = `/api/grant-portal/${encodeURIComponent(token || "")}`;
   const [pack, setPack] = useState<Package | null>(null),
     [checking, setChecking] = useState(!!token),
-    [password, setPassword] = useState(""),
-    [visible, setVisible] = useState(false),
+    [code, setCode] = useState(""),
+    [phoneHint, setPhoneHint] = useState(""),
+    [codeSent, setCodeSent] = useState(false),
+    [resendAt, setResendAt] = useState(0),
+    [resendIn, setResendIn] = useState(0),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [uploading, setUploading] = useState<string | null>(null),
@@ -105,6 +109,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       throw new PortalError(
         data.error || "Nie udało się wykonać operacji. Spróbuj ponownie.",
         r.status,
+        Number(r.headers.get("Retry-After")) || 0,
       );
     }
     return data;
@@ -122,7 +127,16 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         if (r.ok) {
           setPack(d);
           setDownloaded(savedDownloads(token));
-        } else if (r.status !== 401)
+        } else if (r.status === 401) {
+          const info = await fetch(base + "/login", {
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          });
+          const login = await info.json();
+          if (info.ok) setPhoneHint(login.phoneHint);
+          else setError(login.error || "Nie udało się sprawdzić dostępu.");
+        } else
           setError(
             d.error || "Link jest nieaktywny. Skontaktuj się z IdeaSol.",
           );
@@ -138,6 +152,25 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       });
     return () => controller.abort();
   }, [base, token]);
+  useEffect(() => {
+    if (!token || pack || checking || phoneHint) return;
+    const controller = new AbortController();
+    fetch(base + "/login", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (r) => {
+        const data = await r.json();
+        if (r.ok) setPhoneHint(data.phoneHint);
+        else setError(data.error || "Nie udało się sprawdzić dostępu.");
+      })
+      .catch((e) => {
+        if (e.name !== "AbortError")
+          setError("Nie udało się połączyć. Odśwież stronę.");
+      });
+    return () => controller.abort();
+  }, [base, token, pack, checking, phoneHint]);
   const verificationPending =
     pack?.documents.some((d) =>
       d.uploads.some(
@@ -173,6 +206,34 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       controller.abort();
     };
   }, [base, verificationPending]);
+  useEffect(() => {
+    const update = () =>
+      setResendIn(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
+    update();
+    if (!resendAt) return;
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [resendAt]);
+  async function sendCode() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ phoneHint: string; retryAfter: number }>(
+        "/code",
+        { method: "POST" },
+      );
+      setPhoneHint(result.phoneHint);
+      setCodeSent(true);
+      setCode("");
+      setResendAt(Date.now() + result.retryAfter * 1000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Nie udało się wysłać kodu.");
+      if (e instanceof PortalError && e.retryAfter)
+        setResendAt(Date.now() + e.retryAfter * 1000);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function unlock(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -180,9 +241,9 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     try {
       await request("/login", {
         method: "POST",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ code }),
       });
-      setPassword("");
+      setCode("");
       setPack(await request<Package>());
       setDownloaded(savedDownloads(token || ""));
     } catch (e) {
@@ -198,6 +259,10 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     try {
       await request("/login", { method: "DELETE" });
       setPack(null);
+      setCodeSent(false);
+      setCode("");
+      const info = await request<{ phoneHint: string }>("/login");
+      setPhoneHint(info.phoneHint);
       setError("");
     } catch {
       setError("Nie udało się zamknąć sesji. Spróbuj ponownie.");
@@ -389,46 +454,75 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
             <div className={styles.lockIcon} aria-hidden="true">
               ⌑
             </div>
-            <h2>Otwórz swoje dokumenty</h2>
-            <p>Wpisz hasło otrzymane SMS-em. Nie potrzebujesz konta w CRM.</p>
-            <form onSubmit={unlock}>
-              <label htmlFor="portal-password">Hasło z SMS-a</label>
-              <div className={styles.password}>
+            <h2>Zaloguj się do dokumentów</h2>
+            <p>
+              Zalogowanie wymaga hasła jednorazowego, które wyślemy na numer
+              telefonu{" "}
+              {phoneHint ? (
+                <strong className={styles.phoneHint}>{phoneHint}</strong>
+              ) : (
+                "z umowy"
+              )}
+              .
+            </p>
+            {codeSent && (
+              <p role="status" className={styles.codeSent}>
+                Kod został wysłany SMS-em. Wpisz go poniżej. Jest ważny 10
+                minut.
+              </p>
+            )}
+            {codeSent && (
+              <form onSubmit={unlock}>
+                <label htmlFor="portal-code">Jednorazowy kod z SMS-a</label>
                 <input
-                  id="portal-password"
-                  type={visible ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  autoCapitalize="none"
+                  id="portal-code"
+                  className={styles.otpInput}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  value={code}
+                  onChange={(e) =>
+                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  autoComplete="one-time-code"
                   spellCheck={false}
                   required
-                  maxLength={128}
-                  aria-describedby={error ? "portal-error" : undefined}
+                  maxLength={6}
+                  aria-describedby={error ? "portal-error" : "portal-code-help"}
                 />
-                <button
-                  type="button"
-                  onClick={() => setVisible((v) => !v)}
-                  aria-label={visible ? "Ukryj hasło" : "Pokaż hasło"}
-                >
-                  {visible ? "Ukryj" : "Pokaż"}
-                </button>
-              </div>
-              {error && (
-                <p id="portal-error" role="alert" className={styles.error}>
-                  {error}
+                <p id="portal-code-help" className={styles.help}>
+                  Wpisz 6 cyfr z ostatniej wiadomości.
                 </p>
-              )}
-              <button
-                className={styles.primary}
-                disabled={busy || !password.trim()}
-              >
-                {busy ? "Otwieramy…" : "Otwórz dokumenty →"}
-              </button>
-            </form>
+                <button
+                  className={styles.primary}
+                  disabled={busy || code.length !== 6}
+                >
+                  {busy ? "Sprawdzamy…" : "Zaloguj się"}
+                </button>
+              </form>
+            )}
+            {error && (
+              <p id="portal-error" role="alert" className={styles.error}>
+                {error}
+              </p>
+            )}
+            <button
+              type="button"
+              className={codeSent ? styles.resend : styles.primary}
+              disabled={busy || !phoneHint || resendIn > 0}
+              onClick={() => void sendCode()}
+            >
+              {resendIn > 0
+                ? `Wyślij kod ponownie za ${resendIn} s`
+                : busy
+                  ? "Wysyłamy…"
+                  : codeSent
+                    ? "Wyślij kod ponownie"
+                    : "Wyślij kod"}
+            </button>
             <p className={styles.help}>
-              Nie masz hasła?{" "}
-              <a href="mailto:dotacje@ideasol.pl">Skontaktuj się z nami</a>
+              Nie masz dostępu do tego numeru?{" "}
+              <a href="tel:+48412020238">Zadzwoń: 41 202 02 38</a>.
             </p>
           </section>
         ) : (

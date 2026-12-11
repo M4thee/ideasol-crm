@@ -46,7 +46,7 @@ export async function portalInstructionPdf() {
   const steps = [
     [
       "1. Otwórz swoją stronę dokumentów",
-      "Skorzystaj z indywidualnego linku w wiadomości e-mail od IdeaSol. Wpisz hasło otrzymane SMS-em. Nie potrzebujesz konta ani loginu do CRM.",
+      "Skorzystaj z indywidualnego linku w wiadomości e-mail od IdeaSol. Kliknij „Wyślij kod” i wpisz jednorazowy kod z SMS-a. Kod jest ważny 10 minut. Nie potrzebujesz konta ani loginu do CRM.",
     ],
     [
       "2. Pobierz trzy dokumenty",
@@ -74,7 +74,7 @@ export async function portalInstructionPdf() {
   text("Rządowa usługa podpisywania:", 10, bold);
   text(SIGNING_URL, 8);
   text(
-    "Potwierdzenie odbioru pliku nie oznacza jeszcze sprawdzenia podpisu. Dokumenty zweryfikuje zespół IdeaSol.",
+    "Po przesłaniu pliku zobaczysz status sprawdzenia podpisu. Jeżeli dokument wymaga wyjaśnienia, pomoże Ci zespół IdeaSol.",
     10,
   );
   page.drawLine({
@@ -83,7 +83,7 @@ export async function portalInstructionPdf() {
     color: rgb(0.85, 0.89, 0.88),
     thickness: 1,
   });
-  page.drawText("Pomoc: dotacje@ideasol.pl  |  IdeaSol Sp. z o.o.", {
+  page.drawText("Pomoc: dotacje@ideasol.pl  |  41 202 02 38", {
     x: 55,
     y: 48,
     size: 10,
