@@ -3,18 +3,21 @@ import type { NextRequest } from "next/server";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const documentHost = request.nextUrl.hostname === "dokumenty.ideasol.pl";
+  const documentHost =
+    request.nextUrl.hostname === "dokumenty.ideasol.pl" ||
+    request.headers.get("host")?.toLowerCase().split(":")[0] ===
+      "dokumenty.ideasol.pl";
   const publicDocuments =
     path === "/dokumenty" || path.startsWith("/dokumenty/");
   const publicDocumentApi = path.startsWith("/api/grant-portal/");
   if (documentHost && path === "/")
-    return NextResponse.redirect(new URL("/dokumenty", request.url));
+    return NextResponse.redirect("https://dokumenty.ideasol.pl/dokumenty");
   if (
     documentHost &&
     !publicDocuments &&
     !publicDocumentApi &&
     !path.startsWith("/_next/") &&
-    !["/favicon.ico", "/logo.png", "/manifest.webmanifest", "/sw.js"].includes(
+    !["/favicon.ico", "/logo.png", "/brand/ideasol-portal.png", "/manifest.webmanifest", "/sw.js"].includes(
       path,
     )
   ) {
@@ -30,7 +33,7 @@ export async function proxy(request: NextRequest) {
       },
     );
   }
-  if (publicDocuments || publicDocumentApi) {
+  if (publicDocuments || publicDocumentApi || (documentHost && path === "/brand/ideasol-portal.png")) {
     const response = NextResponse.next();
     const storageOrigin = new URL(
       process.env.NEXT_PUBLIC_SUPABASE_URL || "https://invalid.example",

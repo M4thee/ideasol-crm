@@ -8,8 +8,8 @@ import {
 import { promisify } from "node:util";
 import { grantsKey } from "../secret";
 const PORTAL_ORIGINS = [
-  "https://crm.ideasol.pl",
   "https://dokumenty.ideasol.pl",
+  "https://crm.ideasol.pl",
 ];
 export function portalOrigin() {
   const origin = process.env.GRANT_PORTAL_ORIGIN || PORTAL_ORIGINS[0];

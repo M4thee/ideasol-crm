@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import styles from "./portal.module.css";
 type Upload = { id: string; file_name: string; received_at: string };
 type Document = {
@@ -193,8 +194,16 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     <main className={styles.page}>
       <header className={styles.header}>
         <div className={styles.brand}>
-          Idea<span>Sol</span>
-          <small>DOKUMENTY</small>
+          <Image
+            src="/brand/ideasol-portal.png"
+            alt="IdeaSol"
+            width={720}
+            height={706}
+            className={styles.logo}
+            unoptimized
+            loading="eager"
+          />
+          <span className={styles.brandLabel}>Dokumenty do dotacji</span>
         </div>
         <div className={styles.private}>Twoja bezpieczna przestrzeń</div>
       </header>

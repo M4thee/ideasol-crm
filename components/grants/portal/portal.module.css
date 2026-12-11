@@ -1,7 +1,8 @@
 .page {
   min-height: 100vh;
-  background: #f4f7f6;
-  color: #172c30;
+  border-top: 4px solid #ffa300;
+  background: #f3f7fb;
+  color: #143650;
   color-scheme: light;
   font-family: Arial, Helvetica, sans-serif;
   line-height: 1.55;
@@ -11,30 +12,32 @@
 }
 .header {
   max-width: 1120px;
-  padding: 26px 32px;
+  padding: 16px 32px;
   margin: auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid #dce5e1;
+  border-bottom: 1px solid #dce5ed;
 }
 .brand {
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -1.3px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
 }
-.brand > span {
-  color: #008568;
-}
-.brand small {
+.logo {
+  width: 116px;
+  height: auto;
   display: block;
-  font-size: 9px;
-  letter-spacing: 3.3px;
+}
+.brandLabel {
+  color: #0069ad;
+  font-size: 15px;
   font-weight: 600;
-  margin-top: -3px;
+  border-left: 1px solid #dce5ed;
+  padding-left: 20px;
 }
 .private {
-  color: #55716a;
+  color: #506a7d;
   font-size: 13px;
 }
 .content {
@@ -45,7 +48,7 @@
 .eyebrow {
   font-size: 11px;
   font-weight: 700;
-  color: #57746a;
+  color: #0069ad;
   letter-spacing: 1.5px;
   margin-bottom: 16px;
 }
@@ -61,7 +64,7 @@
 .lead {
   max-width: 620px;
   font-size: 17px;
-  color: #577069;
+  color: #506a7d;
   margin: 0 0 32px;
 }
 .login {
@@ -69,9 +72,9 @@
   background: white;
   max-width: 480px;
   padding: 32px;
-  border: 1px solid #dce5e1;
+  border: 1px solid #dce5ed;
   border-radius: 20px;
-  box-shadow: 0 16px 48px #17372b08;
+  box-shadow: 0 16px 48px #005c9910;
 }
 .page h2 {
   font-size: 21px;
@@ -80,7 +83,7 @@
   margin: 0 0 14px;
 }
 .login p {
-  color: #577069;
+  color: #506a7d;
   font-size: 14px;
 }
 .login label {
@@ -91,7 +94,7 @@
 }
 .password {
   display: flex;
-  border: 1px solid #aebfb7;
+  border: 1px solid #a9bdcd;
   border-radius: 9px;
   overflow: hidden;
 }
@@ -102,21 +105,21 @@
   background: white;
   font-size: 18px;
   letter-spacing: 2px;
-  color: #172c30;
+  color: #143650;
 }
 .password button {
   padding: 10px;
   font-size: 12px;
   cursor: pointer;
-  background: #f4f7f6;
-  color: #315d4d;
+  background: #f3f7fb;
+  color: #0069ad;
 }
 .page button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 .primary {
-  background: #00795d;
+  background: #0069ad;
   color: white;
   border-radius: 9px;
   padding: 14px 18px;
@@ -126,19 +129,18 @@
   margin-top: 18px;
   cursor: pointer;
 }
-.primary:hover:not(:disabled),
-.upload:hover {
-  background: #00624b;
+.primary:hover:not(:disabled) {
+  background: #005388;
 }
 .lockIcon {
-  background: #e5f1eb;
+  background: #e7f2fc;
   border-radius: 13px;
   width: 44px;
   height: 44px;
   display: grid;
   place-items: center;
   font-size: 28px;
-  color: #00795d;
+  color: #0069ad;
   margin-bottom: 18px;
 }
 .login .help {
@@ -150,7 +152,7 @@
 }
 .help a,
 .footer a {
-  color: #00795d;
+  color: #0069ad;
   text-decoration: underline;
 }
 .toolbar {
@@ -162,12 +164,12 @@
   margin: 12px 0 26px;
 }
 .toolbar button {
-  color: #5d7169;
+  color: #506a7d;
   text-decoration: underline;
   cursor: pointer;
 }
 .textLink {
-  color: #00795d;
+  color: #0069ad;
   font-weight: 600;
 }
 .steps {
@@ -175,8 +177,8 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 20px;
   padding: 22px 0;
-  border-top: 1px solid #dce5e1;
-  border-bottom: 1px solid #dce5e1;
+  border-top: 1px solid #dce5ed;
+  border-bottom: 1px solid #dce5ed;
   list-style: none;
   margin: 0 0 38px;
 }
@@ -187,13 +189,21 @@
   font-size: 12px;
 }
 .steps b {
-  background: #e1eee7;
-  color: #00795d;
+  background: #e7f2fc;
+  color: #0069ad;
   border-radius: 50%;
   min-width: 30px;
   height: 30px;
   text-align: center;
   padding-top: 5px;
+}
+.steps li:nth-child(2) b {
+  background: #fff0c7;
+  color: #855000;
+}
+.steps li:nth-child(3) b {
+  background: #e9f6ec;
+  color: #157633;
 }
 .steps strong {
   display: block;
@@ -201,10 +211,10 @@
   margin-bottom: 5px;
 }
 .steps span {
-  color: #577069;
+  color: #506a7d;
 }
 .steps a {
-  color: #00795d;
+  color: #0069ad;
   text-decoration: underline;
 }
 .sectionHeading {
@@ -219,16 +229,16 @@
 }
 .sectionHeading > span {
   font-size: 12px;
-  color: #527066;
+  color: #506a7d;
   white-space: nowrap;
 }
 .card {
   background: white;
-  border: 1px solid #dce5e1;
+  border: 1px solid #dce5ed;
   border-radius: 16px;
   padding: 24px;
   margin-bottom: 16px;
-  box-shadow: 0 3px 8px #17372b03;
+  box-shadow: 0 3px 8px #005c9905;
 }
 .documentTitle {
   display: flex;
@@ -238,7 +248,7 @@
 .documentTitle small {
   font-size: 10px;
   letter-spacing: 1px;
-  color: #5e766c;
+  color: #506a7d;
   font-weight: 600;
 }
 .documentTitle h3 {
@@ -248,13 +258,13 @@
   font-weight: 650;
 }
 .pdfIcon {
-  border: 1px solid #d6e5dc;
+  border: 1px solid #cfe1ef;
   border-radius: 9px;
-  background: #f4f8f6;
+  background: #eef6fc;
   padding: 14px 8px;
   font-size: 10px;
   font-weight: 700;
-  color: #46745f;
+  color: #0069ad;
 }
 .received,
 .waiting {
@@ -265,12 +275,12 @@
   padding: 5px 10px;
 }
 .received {
-  background: #e5f3ea;
-  color: #1b6d45;
+  background: #e9f6ec;
+  color: #157633;
 }
 .waiting {
-  background: #f4f2e9;
-  color: #7e6933;
+  background: #fff3d4;
+  color: #855000;
 }
 .actions {
   display: grid;
@@ -288,19 +298,22 @@
   border-radius: 9px;
 }
 .download {
-  border: 1px solid #bacfc4;
-  color: #00795d;
+  border: 1px solid #a8cbe2;
+  color: #0069ad;
   background: white;
 }
 .download:hover {
-  background: #f4f8f6;
+  background: #eef6fc;
 }
 .upload {
-  background: #00795d;
+  background: #187b36;
   color: white;
   position: relative;
   display: grid;
   place-items: center;
+}
+.upload:hover {
+  background: #11612a;
 }
 .upload input {
   position: absolute;
@@ -315,16 +328,16 @@
   cursor: default;
 }
 .receipt {
-  border-top: 1px solid #e1e9e4;
+  border-top: 1px solid #dce5ed;
   margin-top: 20px;
   padding-top: 16px;
   font-size: 12px;
-  color: #527066;
+  color: #506a7d;
   overflow-wrap: anywhere;
 }
 .receipt strong {
   font-weight: 600;
-  color: #1f6849;
+  color: #157633;
 }
 .receipt p {
   margin: 6px 0;
@@ -342,11 +355,11 @@
   gap: 15px;
   margin-top: 16px;
   font-size: 12px;
-  color: #527066;
+  color: #506a7d;
 }
 .uploadProgress progress {
   width: 55%;
-  accent-color: #00795d;
+  accent-color: #0069ad;
 }
 .page .error {
   background: #fff0ee;
@@ -360,23 +373,23 @@
 .note {
   margin-top: 30px;
   padding: 22px 24px;
-  border-left: 3px solid #86b69b;
+  border-left: 3px solid #ffa300;
   font-size: 14px;
-  background: #eaf2ed;
+  background: #fff8e9;
   border-radius: 0 12px 12px 0;
 }
 .note p {
   margin: 5px 0 12px;
-  color: #527066;
+  color: #506a7d;
 }
 .note small {
-  color: #527066;
+  color: #506a7d;
   font-size: 12px;
 }
 .footer {
   padding: 30px 24px;
   text-align: center;
-  border-top: 1px solid #dce5e1;
+  border-top: 1px solid #dce5ed;
   font-size: 13px;
   display: flex;
   flex-direction: column;
@@ -384,24 +397,35 @@
 }
 .footer span {
   font-size: 11px;
-  color: #62796f;
+  color: #506a7d;
   margin-top: 8px;
 }
 .page :focus-visible {
-  outline: 3px solid #edae40;
+  outline: 3px solid #ffb300;
   outline-offset: 3px;
 }
 .upload:focus-within {
-  outline: 3px solid #edae40;
+  outline: 3px solid #ffb300;
   outline-offset: 3px;
 }
 @media (max-width: 600px) {
   .header {
     padding: 20px;
   }
+  .logo {
+    width: 92px;
+  }
+  .brand {
+    gap: 12px;
+  }
+  .brandLabel {
+    font-size: 12px;
+    max-width: 100px;
+    padding-left: 12px;
+  }
   .private {
     font-size: 11px;
-    max-width: 110px;
+    max-width: 90px;
     text-align: right;
   }
   .content {

@@ -330,11 +330,11 @@ test("random credentials, salted password verification and sessions cannot be re
     false,
   );
 });
-test("portal link works on public CRM route and preserves previously issued subdomain links", () => {
+test("portal link uses document subdomain and preserves previously issued CRM links", () => {
   const token = security.newToken();
   assert.equal(
     security.portalUrl(token),
-    `https://crm.ideasol.pl/dokumenty/${token}`,
+    `https://dokumenty.ideasol.pl/dokumenty/${token}`,
   );
   for (const origin of [
     "https://crm.ideasol.pl",
@@ -755,6 +755,14 @@ test("public pages never redirect to CRM login, including maintenance; the new s
       (await proxy(new NextRequest("https://crm.ideasol.pl/clients"))).status,
       307,
     );
+    for (const path of ["/", "/clients", "/login", "/brand/ideasol-portal.png"]) {
+      const r = await proxy(new NextRequest("http://localhost:3918" + path, {
+        headers: { host: "dokumenty.ideasol.pl" },
+      }));
+      if (path === "/") assert.equal(r.headers.get("location"), "https://dokumenty.ideasol.pl/dokumenty");
+      else if (path.endsWith(".png")) assert.equal(r.status, 200);
+      else assert.equal(r.status, 404);
+    }
   } finally {
     if (old === undefined) delete process.env.MAINTENANCE_MODE;
     else process.env.MAINTENANCE_MODE = old;
