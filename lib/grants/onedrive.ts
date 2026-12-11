@@ -355,6 +355,9 @@ export class GrantOneDrive {
       );
     await this.verifyNoPublicLink(id);
   }
+  async verifyPrivateFolderLink(id: string) {
+    await this.verifyNoPublicLink(id);
+  }
   private async verifyNoPublicLink(id: string) {
     const r = await this.graph(`/items/${encodeURIComponent(id)}/permissions`);
     if (!r.ok)

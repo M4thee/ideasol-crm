@@ -1,0 +1,463 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import styles from "./portal.module.css";
+type Upload = { id: string; file_name: string; received_at: string };
+type Document = {
+  id: string;
+  name: string;
+  fileName: string;
+  uploads: Upload[];
+};
+type Package = { expiresAt: string; documents: Document[] };
+const signingUrl =
+  "https://www.gov.pl/web/gov/podpisz-dokument-elektronicznie-wykorzystaj-podpis-zaufany";
+class PortalError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+export default function ClientDocumentPortal({ token }: { token?: string }) {
+  const base = `/api/grant-portal/${encodeURIComponent(token || "")}`;
+  const [pack, setPack] = useState<Package | null>(null),
+    [checking, setChecking] = useState(!!token),
+    [password, setPassword] = useState(""),
+    [visible, setVisible] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [uploading, setUploading] = useState<string | null>(null),
+    [progress, setProgress] = useState(0),
+    [uploadError, setUploadError] = useState<Record<string, string>>({});
+  const mounted = useRef(true),
+    xhr = useRef<XMLHttpRequest | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      xhr.current?.abort();
+    };
+  }, []);
+  async function request<T>(suffix = "", init: RequestInit = {}): Promise<T> {
+    const r = await fetch(base + suffix, {
+      ...init,
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      if (r.status === 401) setPack(null);
+      throw new PortalError(
+        data.error || "Nie udało się wykonać operacji. Spróbuj ponownie.",
+        r.status,
+      );
+    }
+    return data;
+  }
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    fetch(base, {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (r) => {
+        const d = await r.json();
+        if (r.ok) setPack(d);
+        else if (r.status !== 401)
+          setError(
+            d.error || "Link jest nieaktywny. Skontaktuj się z IdeaSol.",
+          );
+      })
+      .catch((e) => {
+        if (e.name !== "AbortError")
+          setError(
+            "Nie udało się połączyć. Sprawdź internet i odśwież stronę.",
+          );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChecking(false);
+      });
+    return () => controller.abort();
+  }, [base, token]);
+  async function unlock(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await request("/login", {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      setPassword("");
+      setPack(await request<Package>());
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Nie udało się otworzyć dokumentów.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function lock() {
+    setBusy(true);
+    try {
+      await request("/login", { method: "DELETE" });
+      setPack(null);
+      setError("");
+    } catch {
+      setError("Nie udało się zamknąć sesji. Spróbuj ponownie.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function upload(doc: Document, file: File) {
+    if (uploading) return;
+    if (
+      !file.name.toLowerCase().endsWith(".pdf") ||
+      file.size < 1 ||
+      file.size > 20 * 1024 * 1024
+    ) {
+      setUploadError((prev) => ({
+        ...prev,
+        [doc.id]: "Wybierz podpisany PDF o rozmiarze do 20 MB.",
+      }));
+      return;
+    }
+    setUploading(doc.id);
+    setProgress(0);
+    setUploadError((prev) => ({ ...prev, [doc.id]: "" }));
+    try {
+      const ticket = await request<{ uploadId: string; uploadUrl: string }>(
+        "/uploads",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            documentId: doc.id,
+            fileName: file.name,
+            size: file.size,
+          }),
+        },
+      );
+      await new Promise<void>((resolve, reject) => {
+        const x = new XMLHttpRequest();
+        xhr.current = x;
+        x.open("PUT", ticket.uploadUrl);
+        x.timeout = 180000;
+        x.setRequestHeader("Content-Type", "application/pdf");
+        x.upload.onprogress = (e) => {
+          if (e.lengthComputable && mounted.current)
+            setProgress(Math.min(95, Math.round((e.loaded / e.total) * 95)));
+        };
+        x.onload = () =>
+          x.status >= 200 && x.status < 300
+            ? resolve()
+            : reject(
+                new Error("Nie udało się przesłać pliku. Spróbuj ponownie."),
+              );
+        x.onerror = () =>
+          reject(new Error("Połączenie zostało przerwane. Spróbuj ponownie."));
+        x.ontimeout = () =>
+          reject(new Error("Przesyłanie trwało zbyt długo. Spróbuj ponownie."));
+        x.onabort = () => reject(new Error("Przesyłanie przerwane."));
+        x.send(file);
+      });
+      await request("/uploads", {
+        method: "PATCH",
+        body: JSON.stringify({ uploadId: ticket.uploadId }),
+      });
+      if (mounted.current) {
+        setProgress(100);
+        setPack(await request<Package>());
+      }
+    } catch (e) {
+      if (mounted.current)
+        setUploadError((prev) => ({
+          ...prev,
+          [doc.id]:
+            e instanceof Error ? e.message : "Nie udało się przesłać pliku.",
+        }));
+    } finally {
+      if (mounted.current) setUploading(null);
+      xhr.current = null;
+    }
+  }
+  const received = pack?.documents.filter((d) => d.uploads.length).length || 0;
+  return (
+    <main className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.brand}>
+          Idea<span>Sol</span>
+          <small>DOKUMENTY</small>
+        </div>
+        <div className={styles.private}>Twoja bezpieczna przestrzeń</div>
+      </header>
+      <div className={styles.content}>
+        <div className={styles.eyebrow}>
+          PRZYDOMOWE MAGAZYNY ENERGII · CZĘŚĆ 2
+        </div>
+        <h1>
+          {pack
+            ? "Dokumenty do podpisu"
+            : "Twoje dokumenty,\nw jednym miejscu."}
+        </h1>
+        <p className={styles.lead}>
+          {pack
+            ? "Pobierz dokumenty, podpisz je podpisem zaufanym i odeślij tutaj. Wszystko pod tym samym linkiem."
+            : "Tutaj pobierzesz dokumenty do dotacji i odeślesz je po podpisaniu."}
+        </p>
+        {!token ? (
+          <section className={styles.login}>
+            <h2>Otwórz link z wiadomości e-mail</h2>
+            <p>
+              Każdy klient otrzymuje własny link. Znajdziesz go w e-mailu od
+              IdeaSol dotyczącym dokumentów do dotacji.
+            </p>
+            <p>
+              Jeśli nie masz wiadomości, napisz na{" "}
+              <a href="mailto:dotacje@ideasol.pl">dotacje@ideasol.pl</a>.
+            </p>
+          </section>
+        ) : checking ? (
+          <section className={styles.login} aria-live="polite">
+            Sprawdzamy dostęp do dokumentów…
+          </section>
+        ) : !pack ? (
+          <section className={styles.login}>
+            <div className={styles.lockIcon} aria-hidden="true">
+              ⌑
+            </div>
+            <h2>Otwórz swoje dokumenty</h2>
+            <p>Wpisz hasło otrzymane SMS-em. Nie potrzebujesz konta w CRM.</p>
+            <form onSubmit={unlock}>
+              <label htmlFor="portal-password">Hasło z SMS-a</label>
+              <div className={styles.password}>
+                <input
+                  id="portal-password"
+                  type={visible ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  maxLength={128}
+                  aria-describedby={error ? "portal-error" : undefined}
+                />
+                <button
+                  type="button"
+                  onClick={() => setVisible((v) => !v)}
+                  aria-label={visible ? "Ukryj hasło" : "Pokaż hasło"}
+                >
+                  {visible ? "Ukryj" : "Pokaż"}
+                </button>
+              </div>
+              {error && (
+                <p id="portal-error" role="alert" className={styles.error}>
+                  {error}
+                </p>
+              )}
+              <button
+                className={styles.primary}
+                disabled={busy || !password.trim()}
+              >
+                {busy ? "Otwieramy…" : "Otwórz dokumenty →"}
+              </button>
+            </form>
+            <p className={styles.help}>
+              Nie masz hasła?{" "}
+              <a href="mailto:dotacje@ideasol.pl">Skontaktuj się z nami</a>
+            </p>
+          </section>
+        ) : (
+          <>
+            <div className={styles.toolbar}>
+              <a href={`${base}/instruction`} className={styles.textLink}>
+                ↓ Instrukcja podpisania (PDF)
+              </a>
+              <button
+                type="button"
+                onClick={lock}
+                disabled={busy || !!uploading}
+              >
+                Zamknij dostęp
+              </button>
+            </div>
+            {error && (
+              <p role="alert" className={styles.error}>
+                {error}
+              </p>
+            )}
+            <ol className={styles.steps}>
+              <li>
+                <b>1</b>
+                <div>
+                  <strong>Pobierz</strong>
+                  <span>Zapisz trzy pliki PDF na urządzeniu.</span>
+                </div>
+              </li>
+              <li>
+                <b>2</b>
+                <div>
+                  <strong>Podpisz</strong>
+                  <a
+                    href={signingUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Otwórz usługę podpisu zaufanego ↗
+                  </a>
+                </div>
+              </li>
+              <li>
+                <b>3</b>
+                <div>
+                  <strong>Odeślij</strong>
+                  <span>Wgraj poniżej podpisane pliki PDF.</span>
+                </div>
+              </li>
+            </ol>
+            <section className={styles.documents} aria-label="Dokumenty">
+              <div className={styles.sectionHeading}>
+                <h2>Twój pakiet dokumentów</h2>
+                <span>{received} z 3 odesłano</span>
+              </div>
+              {pack.documents.map((doc, i) => (
+                <article className={styles.card} key={doc.id}>
+                  <div className={styles.documentTitle}>
+                    <span className={styles.pdfIcon} aria-hidden="true">
+                      PDF
+                    </span>
+                    <div>
+                      <small>DOKUMENT {String(i + 1).padStart(2, "0")}</small>
+                      <h3>{doc.name}</h3>
+                    </div>
+                    <span
+                      className={
+                        doc.uploads.length ? styles.received : styles.waiting
+                      }
+                    >
+                      {doc.uploads.length ? "✓ Odebrano" : "Do odesłania"}
+                    </span>
+                  </div>
+                  <div className={styles.actions}>
+                    <a
+                      className={styles.download}
+                      href={`${base}/documents/${doc.id}`}
+                    >
+                      ↓ Pobierz do podpisu
+                    </a>
+                    <label
+                      className={`${styles.upload} ${uploading ? styles.disabled : ""}`}
+                    >
+                      <span>
+                        ↑{" "}
+                        {doc.uploads.length
+                          ? "Wgraj poprawioną wersję"
+                          : "Wgraj podpisany PDF"}
+                      </span>
+                      <input
+                        aria-label={`Wgraj podpisany PDF: ${doc.name}`}
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        disabled={!!uploading}
+                        onChange={(e) => {
+                          const f = e.currentTarget.files?.[0];
+                          e.currentTarget.value = "";
+                          if (f) void upload(doc, f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {uploading === doc.id && (
+                    <div className={styles.uploadProgress} role="status">
+                      <progress value={progress} max={100} />
+                      <span>
+                        {progress >= 95
+                          ? "Sprawdzamy plik…"
+                          : `Przesyłanie ${progress}%`}
+                      </span>
+                    </div>
+                  )}
+                  {uploadError[doc.id] && (
+                    <p role="alert" className={styles.error}>
+                      {uploadError[doc.id]}
+                    </p>
+                  )}
+                  {!!doc.uploads.length && (
+                    <div className={styles.receipt} aria-live="polite">
+                      <strong>
+                        Plik dotarł do IdeaSol — podpis do weryfikacji.
+                      </strong>
+                      <p>
+                        {new Date(doc.uploads[0].received_at).toLocaleString(
+                          "pl-PL",
+                        )}{" "}
+                        ·{" "}
+                        <a href={`${base}/uploads/${doc.uploads[0].id}`}>
+                          {doc.uploads[0].file_name}
+                        </a>
+                      </p>
+                      {doc.uploads.length > 1 && (
+                        <details>
+                          <summary>
+                            Poprzednie wersje ({doc.uploads.length - 1})
+                          </summary>
+                          {doc.uploads.slice(1).map((u) => (
+                            <p key={u.id}>
+                              <a href={`${base}/uploads/${u.id}`}>
+                                {u.file_name}
+                              </a>{" "}
+                              ·{" "}
+                              {new Date(u.received_at).toLocaleString("pl-PL")}
+                            </p>
+                          ))}
+                        </details>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </section>
+            <div className={styles.note} role="status">
+              {received === 3 ? (
+                <>
+                  <strong>
+                    Dziękujemy! Otrzymaliśmy wszystkie trzy dokumenty.
+                  </strong>
+                  <p>
+                    Zespół IdeaSol sprawdzi przesłane pliki. W razie potrzeby
+                    skontaktujemy się z Tobą.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <strong>Możesz wrócić później.</strong>
+                  <p>
+                    Przesłane pliki są zapisane. Pozostałe dokumenty odeślesz
+                    pod tym samym linkiem.
+                  </p>
+                </>
+              )}
+              <small>
+                Link aktywny do{" "}
+                {new Date(pack.expiresAt).toLocaleDateString("pl-PL")}.
+              </small>
+            </div>
+          </>
+        )}
+      </div>
+      <footer className={styles.footer}>
+        <strong>Potrzebujesz pomocy?</strong>
+        <a href="mailto:dotacje@ideasol.pl">dotacje@ideasol.pl</a>
+        <span>IdeaSol Sp. z o.o. · ul. Złota 23/101, 25-015 Kielce</span>
+      </footer>
+    </main>
+  );
+}

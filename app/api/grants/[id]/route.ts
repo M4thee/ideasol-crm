@@ -11,6 +11,7 @@ import {
 } from "@/lib/grants/auth";
 import { validateGrantData } from "@/lib/grants/pme2";
 import { grantPackageFingerprint } from "@/lib/grants/preparation";
+import { receivedUploads } from "@/lib/grants/portal/server";
 import { grantFolderLink } from "@/lib/grants/folder-link";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: Context) {
@@ -20,7 +21,7 @@ export async function GET(request: Request, context: Context) {
     const { data: d, error: deliveryError } = await supabaseAdmin
       .from("grant_deliveries")
       .select(
-        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint,encrypted_secret,uploaded_files",
+        "folder_name,email_state,sms_state,email_sent_at,sms_sent_at,last_error,uploaded,prepared_at,prepared_fingerprint,encrypted_secret,uploaded_files,sharing_mode,archive_error",
       )
       .eq("case_id", c.id)
       .maybeSingle();
@@ -29,25 +30,51 @@ export async function GET(request: Request, context: Context) {
         "Nie udało się odczytać stanu folderu klienta.",
         503,
       );
-    const folderReady = !!(
-      d?.uploaded && d.prepared_fingerprint === grantPackageFingerprint(c)
+    const portal =
+      d?.sharing_mode === "portal"
+        ? await supabaseAdmin
+            .from("grant_portals")
+            .select("active,expires_at,version")
+            .eq("case_id", c.id)
+            .maybeSingle()
+        : null;
+    if (portal?.error)
+      throw new GrantError("Nie udało się odczytać strony klienta.", 503);
+    const portalActive = !!(
+      portal?.data?.active &&
+      Date.parse(portal.data.expires_at) > Date.now() &&
+      portal.data.version === c.version
     );
+    const uploads =
+      d?.sharing_mode === "portal" ? await receivedUploads(c.id) : [];
+    const folderReady =
+      (d?.sharing_mode !== "portal" || portalActive) &&
+      !!(d?.uploaded && d.prepared_fingerprint === grantPackageFingerprint(c));
     return Response.json(
       {
         case: c,
         delivery: d
           ? {
+              sharing_mode: d.sharing_mode,
+              received_documents: uploads,
+              portal_expires_at: portal?.data?.expires_at || null,
+              archive_error: d.archive_error,
               folder_name: d.folder_name,
-              extra_document_count: Object.keys(d.uploaded_files || {}).filter(
-                (name) =>
-                  !c.documents.some(
-                    (doc: { fileName: string }) => doc.fileName === name,
-                  ),
-              ).length,
+              extra_document_count:
+                d.sharing_mode === "portal"
+                  ? 0
+                  : Object.keys(d.uploaded_files || {}).filter(
+                      (name) =>
+                        !c.documents.some(
+                          (doc: { fileName: string }) => doc.fileName === name,
+                        ),
+                    ).length,
               folder_url: grantFolderLink(
                 d.encrypted_secret,
                 c.id,
-                !!d.uploaded && !!d.prepared_at,
+                !!d.uploaded &&
+                  !!d.prepared_at &&
+                  (d.sharing_mode !== "portal" || portalActive),
               ),
               email_state: d.email_state,
               sms_state: d.sms_state,

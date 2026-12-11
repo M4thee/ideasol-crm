@@ -11,6 +11,9 @@ import { normalizeGrantData, validateGrantData } from "@/lib/grants/pme2";
 import { grantsKey } from "@/lib/grants/secret";
 import { GrantOneDrive } from "@/lib/grants/onedrive";
 import { grantMessenger } from "@/lib/grants/messages";
+import { prepareGrantPortal } from "@/lib/grants/portal/preparation";
+import { portalInstructionPdf } from "@/lib/grants/portal/instruction";
+import { assertPortalAvailable } from "@/lib/grants/portal/availability";
 import { instructionPdf } from "@/lib/grants/instruction";
 import { prepareGrantFolder } from "@/lib/grants/preparation";
 import {
@@ -78,10 +81,20 @@ export async function POST(
       throw new GrantError("Popraw dane przed wysyłką.", 422, fields);
     grantsKey();
     const messenger = grantMessenger(data, c.id);
-    const [drive] = await Promise.all([
-      GrantOneDrive.connect(),
+    const prior = await supabaseAdmin
+      .from("grant_deliveries")
+      .select("sharing_mode,email_state,sms_state")
+      .eq("case_id", c.id)
+      .maybeSingle();
+    if (prior.error)
+      throw new GrantError("Nie udało się sprawdzić stanu wysyłki.", 503);
+    const legacy =
+      prior.data?.sharing_mode === "onedrive" &&
+      [prior.data.email_state, prior.data.sms_state].some((s) => s !== "new");
+    if (!legacy) await assertPortalAvailable();
+    await Promise.all([
       messenger.verify(),
-      instructionPdf(),
+      legacy ? instructionPdf() : portalInstructionPdf(),
     ]);
     lock = randomUUID();
     const claim = await supabaseAdmin
@@ -105,7 +118,9 @@ export async function POST(
       delivery: d,
       secret,
       save,
-    } = await prepareGrantFolder(actor, c, drive);
+    } = legacy
+      ? await prepareGrantFolder(actor, c, await GrantOneDrive.connect())
+      : await prepareGrantPortal(actor, c);
     await deliverGrantOnce({
       state: {
         email: d.email_state as DeliveryState,

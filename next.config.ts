@@ -2,7 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
+    "/api/grant-portal/**": [
+      "./public/fonts/DejaVuSans.ttf",
+      "./assets/grants/pme2/Carlito-Bold.ttf",
+    ],
     "/api/grants/**": [
+      "./public/fonts/DejaVuSans.ttf",
       "./assets/grants/pme2/*.pdf",
       "./assets/grants/pme2/*.json",
       "./assets/grants/pme2/*.png",

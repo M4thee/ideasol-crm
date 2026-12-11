@@ -64,8 +64,10 @@ export default function AppShell({ children }: AppShellProps) {
   const isCommandCenterTv =
     pathname === "/command-center/tv" || pathname?.startsWith("/command-center/tv/");
   const isCommandCenterDemo = process.env.NODE_ENV === "development" && pathname === "/command-center/demo";
+  const isDocumentPortal = pathname === "/dokumenty" || pathname?.startsWith("/dokumenty/");
   const isPrivacyPolicy = pathname?.startsWith("/privacy");
   const isPublicStandaloneApp =
+    isDocumentPortal ||
     isCalculatorApp ||
     isIdeaSignApp ||
     isCommandCenterTv ||

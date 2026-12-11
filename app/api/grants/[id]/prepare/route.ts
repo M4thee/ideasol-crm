@@ -7,11 +7,9 @@ import {
   GrantError,
   grantErrorResponse,
 } from "@/lib/grants/auth";
-import { GrantOneDrive } from "@/lib/grants/onedrive";
-import {
-  prepareGrantFolder,
-  validatePreparedCase,
-} from "@/lib/grants/preparation";
+import { prepareGrantPortal } from "@/lib/grants/portal/preparation";
+import { archivePortalPackage } from "@/lib/grants/portal/archive";
+import { validatePreparedCase } from "@/lib/grants/preparation";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
@@ -62,12 +60,12 @@ export async function POST(
       )
     )
       throw new GrantError(
-        "Wysyłka już rozpoczęta. Sprawdź jej status przed zmianą folderu.",
+        "Wysyłka już rozpoczęta. Sprawdź jej status przed zmianą pakietu.",
         409,
       );
     editable = true;
-    const drive = await GrantOneDrive.connect();
-    await prepareGrantFolder(actor, c, drive);
+    const prepared = await prepareGrantPortal(actor, c);
+    await archivePortalPackage(c, prepared.delivery, prepared.save);
     const done = await supabaseAdmin
       .from("grant_cases")
       .update({
@@ -81,7 +79,10 @@ export async function POST(
       .select("id")
       .single();
     if (done.error)
-      throw new GrantError("Folder przygotowany. Odśwież status sprawy.", 503);
+      throw new GrantError(
+        "Dokumenty przygotowane. Odśwież status sprawy.",
+        503,
+      );
     return Response.json(
       { prepared: true },
       { headers: { "Cache-Control": "no-store" } },
@@ -100,7 +101,7 @@ export async function POST(
           last_error:
             e instanceof GrantError
               ? e.message
-              : "Nie udało się przygotować folderu. Możesz ponowić próbę.",
+              : "Nie udało się przygotować dokumentów. Możesz ponowić próbę.",
         })
         .eq("case_id", caseId);
     }

@@ -68,6 +68,16 @@ export type GrantCase = {
   supporting_revision?: number;
 };
 export type Delivery = {
+  sharing_mode?: "onedrive" | "portal";
+  portal_expires_at?: string | null;
+  archive_error?: string | null;
+  received_documents?: {
+    id: string;
+    document_id: string;
+    file_name: string;
+    size: number;
+    received_at: string;
+  }[];
   folder_ready: boolean;
   prepared_at: string | null;
   folder_name: string | null;

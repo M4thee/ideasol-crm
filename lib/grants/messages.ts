@@ -1,3 +1,5 @@
+import { portalInstructionPdf } from "./portal/instruction";
+import { isPortalUrl } from "./portal/security";
 import { instructionPdf } from "./instruction";
 import nodemailer from "nodemailer";
 import { resolveSmsDelivery, sendSmsApiMessage } from "@/lib/smsapi";
@@ -71,7 +73,9 @@ export function grantMessenger(data: GrantData, caseId: string) {
         attachments: [
           {
             filename: "Instrukcja-podpisania-PME2.pdf",
-            content: await instructionPdf(),
+            content: await (isPortalUrl(url)
+              ? portalInstructionPdf()
+              : instructionPdf()),
             contentType: "application/pdf",
           },
         ],

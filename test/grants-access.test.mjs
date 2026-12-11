@@ -242,6 +242,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
       ["../app/api/grants/[id]/prepare/route.ts", "POST"],
       ["../app/api/grants/[id]/folder/cleanup/route.ts", "POST"],
       ["../app/api/grants/[id]/documents/[documentId]/route.ts", "GET"],
+      ["../app/api/grants/[id]/received/[uploadId]/route.ts", "GET"],
     ];
     for (const [path, method] of routes) {
       const routeModule = await import(path),

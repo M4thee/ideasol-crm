@@ -1,6 +1,7 @@
 "use client";
 import type { GrantAttorney } from "@/lib/grants/attorneys";
 import Link from "next/link";
+import GrantReturnedDocuments from "./GrantReturnedDocuments";
 import GrantAddressField from "./GrantAddressField";
 import {
   applyGrantContractCost,
@@ -299,7 +300,7 @@ export default function GrantEditor({
       setFinishing("Przygotowuję dokumenty do podpisu…");
       const current = ready ? saved : await generate();
       preparing = true;
-      setFinishing("Zapisuję dokumenty na OneDrive…");
+      setFinishing("Przygotowuję dokumenty klienta…");
       await grantApi(`/${current.id}/prepare`, {
         method: "POST",
         body: JSON.stringify({
@@ -307,9 +308,7 @@ export default function GrantEditor({
           supportingRevision: current.supporting_revision || 0,
         }),
       });
-      setNotice(
-        "Dokumenty zapisane na OneDrive. Sprawdź je przed wysłaniem klientowi.",
-      );
+      setNotice("Dokumenty gotowe. Sprawdź je przed wysłaniem klientowi.");
     } finally {
       setFinishing("");
       if (preparing) await refresh();
@@ -1028,7 +1027,7 @@ export default function GrantEditor({
                       {delivery?.folder_ready && ready ? (
                         <div className="mt-5 rounded-2xl bg-emerald-50 p-5 dark:bg-emerald-950">
                           <p className="font-semibold text-emerald-900 dark:text-emerald-100">
-                            ✓ Dokumenty zapisane na OneDrive
+                            ✓ Dokumenty gotowe do udostępnienia
                           </p>
                           {delivery.folder_url && (
                             <div className="mt-3 flex flex-wrap gap-3">
@@ -1062,8 +1061,9 @@ export default function GrantEditor({
                         </div>
                       ) : (
                         <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                          Po zakończeniu kreatora dokumenty zapiszą się na
-                          OneDrive. Wysyłkę do klienta zatwierdzisz osobno.
+                          Po zakończeniu kreatora będzie gotowy indywidualny
+                          link do dokumentów. Wysyłkę do klienta zatwierdzisz
+                          osobno.
                         </p>
                       )}
                       {saved.status !== "sent" && (!locked || ready) && (
@@ -1079,7 +1079,7 @@ export default function GrantEditor({
                         >
                           {delivery?.folder_ready && ready
                             ? "Zapisz pakiet ponownie"
-                            : "Zakończ i zapisz na OneDrive →"}
+                            : "Zakończ i przygotuj dokumenty →"}
                         </button>
                       )}
                     </>
@@ -1087,8 +1087,18 @@ export default function GrantEditor({
                   {hasSplitGrantFolders(saved) && (
                     <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">
                       Klient otrzyma dostęp tylko do trzech dokumentów do
-                      podpisu. Pozostałe załączniki są dostępne dla zespołu w
-                      folderze „Komplet dokumentów”.
+                      podpisu. Pozostałe załączniki pozostają dostępne dla
+                      zespołu.
+                    </p>
+                  )}
+                  {delivery?.archive_error && (
+                    <p
+                      role="status"
+                      className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                    >
+                      Kopia w SharePoint wymaga ponowienia.{" "}
+                      {delivery.archive_error} Dokumenty klienta są dostępne w
+                      CRM.
                     </p>
                   )}
                   {!!delivery?.extra_document_count && (
@@ -1123,6 +1133,15 @@ export default function GrantEditor({
                     </div>
                   )}
                 </section>
+                {delivery?.sharing_mode === "portal" && (
+                  <GrantReturnedDocuments
+                    caseId={saved.id}
+                    documents={saved.documents}
+                    uploads={delivery.received_documents || []}
+                    expiresAt={delivery.portal_expires_at}
+                    onRefresh={refresh}
+                  />
+                )}
                 {((delivery?.folder_ready && ready) ||
                   saved.status === "sent" ||
                   saved.status === "attention") && (

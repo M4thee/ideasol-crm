@@ -1,3 +1,4 @@
+import { isPortalUrl, portalUrlMatchesToken } from "./portal/security";
 import { decryptGrantSecret, validGrantPassword } from "./secret";
 
 // Only expose an already prepared, password-protected client link. Never expose
@@ -10,10 +11,20 @@ export function grantFolderLink(
   if (!folderPrepared || !encrypted) return null;
   try {
     const secret = decryptGrantSecret<{
+      mode?: string;
+      token?: string;
       url?: string;
       password?: string;
       passwordAppliedVersion?: number;
     }>(encrypted, caseId);
+    if (secret.mode === "portal")
+      return secret.url &&
+        secret.token &&
+        validGrantPassword(secret.password || "") &&
+        isPortalUrl(secret.url) &&
+        portalUrlMatchesToken(secret.url, secret.token)
+        ? secret.url
+        : null;
     if (
       secret.passwordAppliedVersion !== 1 ||
       !validGrantPassword(secret.password || "") ||
