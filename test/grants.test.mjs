@@ -228,6 +228,7 @@ test("starszy zapis używa tych samych domyślnych wartości co formularz, a edy
 });
 test("kompletny pakiet, draft i błędne dane", () => {
   assert.deepEqual(validateGrantData(fixture), {});
+  assert.deepEqual(validateGrantData({ ...fixture, bankAccount: "" }), {});
   assert.deepEqual(validateGrantData(normalizeGrantData({}), false), {});
   assert.ok(
     validateGrantData({ ...fixture, identityNumber: "12345678901" })
@@ -1100,6 +1101,13 @@ test("kreator kieruje do właściwego kroku i ignoruje pola nieaktywnego zakresu
   assert.equal(grantStepForField("connectionDate"), 2);
   assert.equal(grantStepForField("attorneyId"), 4);
   assert.deepEqual(grantStepErrors(normalizeGrantData({}), 0), {});
+  assert.deepEqual(grantStepErrors({ ...fixture, bankAccount: "" }, 1), {});
+  assert.ok(
+    grantStepErrors({ ...fixture, bankAccount: "123" }, 1).bankAccount,
+  );
+  assert.ok(
+    grantStepErrors({ ...fixture, bankAccount: "", firstName: "" }, 1).firstName,
+  );
   const errors = grantStepErrors(
     { ...fixture, storageType: "storage", inverterModel: "", storageCost: "" },
     3,

@@ -78,8 +78,7 @@ export const PME2_SECTIONS: {
       {
         key: "bankAccount",
         label: "Rachunek bankowy wnioskodawcy",
-        required: true,
-        hint: "Polski numer rachunku: 26 cyfr, opcjonalnie z prefiksem PL.",
+        hint: "Pole opcjonalne — możesz uzupełnić później. Polski numer rachunku: 26 cyfr, opcjonalnie z prefiksem PL.",
         max: 40,
       },
     ],
