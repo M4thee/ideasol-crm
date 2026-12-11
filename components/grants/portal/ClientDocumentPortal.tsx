@@ -559,6 +559,43 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                 </article>
               ))}
             </section>
+            <section
+              className={styles.signing}
+              aria-labelledby="signing-heading"
+            >
+              <h2 id="signing-heading">Teraz podpisz pobrane dokumenty</h2>
+              <p>
+                Przejdź na GOV.pl i podpisz każdy z trzech plików podpisem
+                zaufanym. Zapisz podpisane dokumenty na swoim urządzeniu,
+                następnie wróć tutaj i wgraj je przy odpowiednich pozycjach.
+              </p>
+              <a
+                className={styles.signingLink}
+                href={signingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-describedby="signing-new-tab"
+              >
+                Przejdź do GOV.pl i podpisz dokumenty
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" />
+                </svg>
+              </a>
+              <small id="signing-new-tab">
+                GOV.pl otworzy się w nowej karcie. Ta strona pozostanie otwarta.
+              </small>
+            </section>
             <div className={styles.note} role="status">
               {received === 3 ? (
                 <>

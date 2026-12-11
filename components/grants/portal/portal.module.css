@@ -396,6 +396,46 @@
   font-size: 13px;
   margin-top: 15px;
 }
+.signing {
+  margin-top: 24px;
+  padding: 28px;
+  border: 1px solid #bfd7ea;
+  border-radius: 16px;
+  background: #eaf4fc;
+}
+.signing h2 {
+  margin-bottom: 12px;
+}
+.signing p {
+  margin: 0 0 20px;
+  max-width: 680px;
+  font-size: 15px;
+  color: #36576f;
+}
+.signingLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 14px 22px;
+  border-radius: 10px;
+  background: #0069ad;
+  color: white;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.signingLink:hover {
+  background: #005388;
+}
+.signing small {
+  display: block;
+  margin-top: 12px;
+  color: #506a7d;
+  font-size: 12px;
+}
 .note {
   margin-top: 30px;
   padding: 22px 24px;
@@ -504,6 +544,12 @@
   .note {
     padding: 18px;
   }
+  .signing {
+    padding: 22px 18px;
+  }
+  .signingLink {
+    width: 100%;
+  }
   .footer span {
     max-width: 270px;
     margin: 8px auto 0;
@@ -512,7 +558,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .primary,
   .upload,
-  .download {
+  .download,
+  .signingLink {
     transition: background 0.15s ease;
   }
 }
