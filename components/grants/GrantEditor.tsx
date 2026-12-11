@@ -1,6 +1,7 @@
 "use client";
 import type { GrantAttorney } from "@/lib/grants/attorneys";
 import Link from "next/link";
+import GrantDocumentPreview from "./GrantDocumentPreview";
 import GrantReturnedDocuments from "./GrantReturnedDocuments";
 import GrantAddressField from "./GrantAddressField";
 import {
@@ -76,6 +77,9 @@ export default function GrantEditor({
       !initial.supporting_documents?.length,
   );
   const [attachmentIndex, setAttachmentIndex] = useState(0);
+  const [previewDocumentId, setPreviewDocumentId] = useState<string | null>(
+    null,
+  );
   const [finishing, setFinishing] = useState("");
   const [pendingFiles, setPendingFiles] = useState(false);
   const [invoiceAmounts, setInvoiceAmounts] = useState<InvoiceAmounts | null>(
@@ -1005,19 +1009,48 @@ export default function GrantEditor({
                   {ready && (
                     <div className="mt-5 grid gap-2 sm:grid-cols-3">
                       {saved.documents.map((doc) => (
-                        <button
+                        <div
                           key={doc.id}
-                          type="button"
-                          className={`${secondary} text-sm`}
-                          disabled={!!busy}
-                          onClick={() =>
-                            void run("Pobieram PDF…", () =>
-                              download(doc.id, doc.fileName),
-                            )
-                          }
+                          className="flex flex-col rounded-2xl border border-slate-200 p-4 dark:border-slate-700"
                         >
-                          ↓ {doc.name}
-                        </button>
+                          <h5 className="mb-4 flex-1 text-sm font-semibold">
+                            {doc.name}
+                          </h5>
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            aria-label={`Podgląd: ${doc.name}`}
+                            className="flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                            onClick={() => setPreviewDocumentId(doc.id)}
+                          >
+                            <svg
+                              width="18"
+                              height="18"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.8"
+                              aria-hidden="true"
+                            >
+                              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                              <circle cx="12" cy="12" r="3" />
+                            </svg>
+                            Podgląd
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            aria-label={`Pobierz PDF: ${doc.name}`}
+                            className="mt-2 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                            onClick={() =>
+                              void run("Pobieram PDF…", () =>
+                                download(doc.id, doc.fileName),
+                              )
+                            }
+                          >
+                            Pobierz PDF
+                          </button>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -1399,6 +1432,15 @@ export default function GrantEditor({
             )}
           </div>
         </>
+      )}
+      {ready && previewDocumentId && (
+        <GrantDocumentPreview
+          key={`${saved.id}:${saved.generated_version}`}
+          caseId={saved.id}
+          documents={saved.documents}
+          initialDocumentId={previewDocumentId}
+          onClose={() => setPreviewDocumentId(null)}
+        />
       )}
     </div>
   );

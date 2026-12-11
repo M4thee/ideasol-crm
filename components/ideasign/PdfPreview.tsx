@@ -11,10 +11,12 @@ export default function PdfPreview({
   file,
   title,
   onRendered,
+  errorHint = "Checkbox pozostanie nieaktywny, dopóki dokument nie zostanie poprawnie wyświetlony.",
 }: {
   file: ArrayBuffer;
   title: string;
   onRendered: () => void;
+  errorHint?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const renderedRef = useRef(false);
@@ -80,7 +82,7 @@ export default function PdfPreview({
       {loadError ? (
         <div className="mx-auto mt-16 max-w-xl rounded-2xl border border-red-200 bg-white px-6 py-8 text-center shadow-sm">
           <p className="font-black text-red-700">{loadError}</p>
-          <p className="mt-2 text-sm text-slate-500">Checkbox pozostanie nieaktywny, dopóki dokument nie zostanie poprawnie wyświetlony.</p>
+          {errorHint && <p className="mt-2 text-sm text-slate-500">{errorHint}</p>}
         </div>
       ) : (
         <Document
