@@ -179,7 +179,9 @@ export function portalError(error: unknown) {
 export async function receivedUploads(caseId: string) {
   const r = await supabaseAdmin
     .from("grant_portal_uploads")
-    .select("id,document_id,file_name,size,received_at")
+    .select(
+      "id,document_id,file_name,size,received_at,source_sha256,verification_status,verification_reason,verification_checked_at,verification_result",
+    )
     .eq("case_id", caseId)
     .not("received_at", "is", null)
     .order("received_at", { ascending: false });

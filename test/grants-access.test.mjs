@@ -8,6 +8,15 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "next/server")
+      return {
+        url:
+          "data:text/javascript," +
+          encodeURIComponent(
+            `export { NextResponse, NextRequest } from "${new URL("../node_modules/next/server.js", import.meta.url).href}"; export function after(fn) { globalThis.__grantAfter?.(fn); }`,
+          ),
+        shortCircuit: true,
+      };
     if (specifier.startsWith("@/"))
       return next(
         new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href,
@@ -243,6 +252,7 @@ test("view-only account (even an admin) is refused by every sensitive route befo
       ["../app/api/grants/[id]/folder/cleanup/route.ts", "POST"],
       ["../app/api/grants/[id]/documents/[documentId]/route.ts", "GET"],
       ["../app/api/grants/[id]/received/[uploadId]/route.ts", "GET"],
+      ["../app/api/grants/[id]/received/[uploadId]/verify/route.ts", "POST"],
     ];
     for (const [path, method] of routes) {
       const routeModule = await import(path),

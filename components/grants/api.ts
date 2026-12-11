@@ -1,3 +1,4 @@
+import type { SignatureCheck } from "@/lib/grants/signatures/status";
 import { supabase } from "@/lib/supabase";
 import type {
   GrantContractCosts,
@@ -71,13 +72,15 @@ export type Delivery = {
   sharing_mode?: "onedrive" | "portal";
   portal_expires_at?: string | null;
   archive_error?: string | null;
-  received_documents?: {
+  received_documents?: (SignatureCheck & {
     id: string;
     document_id: string;
     file_name: string;
     size: number;
     received_at: string;
-  }[];
+    source_sha256: string;
+    current_version: boolean;
+  })[];
   folder_ready: boolean;
   prepared_at: string | null;
   folder_name: string | null;

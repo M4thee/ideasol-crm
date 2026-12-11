@@ -18,6 +18,10 @@
     {
       "path": "/reports/daily-teams",
       "schedule": "30 5 * * *"
+    },
+    {
+      "path": "/api/cron/grant-signatures",
+      "schedule": "*/2 * * * *"
     }
   ]
 }

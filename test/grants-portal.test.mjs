@@ -4,9 +4,17 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { createHash } from "node:crypto";
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "next/server")
+      return {
+        url:
+          "data:text/javascript," +
+          encodeURIComponent(
+            `export { NextResponse, NextRequest } from "${new URL("../node_modules/next/server.js", import.meta.url).href}"; export function after(fn) { globalThis.__grantAfter?.(fn); }`,
+          ),
+        shortCircuit: true,
+      };
     if (specifier === "next/server") return next("next/server.js", context);
     if (specifier.startsWith("@/"))
       return next(
@@ -499,6 +507,9 @@ test("brute-force limit remains enforced across requests", async () => {
 test("signed upload is scoped, immutable, rejects original and receives one exact byte-preserving file", async () => {
   const c = fixture(),
     h = harness(c);
+  const scheduled = [];
+  const previousAfter = globalThis.__grantAfter;
+  globalThis.__grantAfter = (callback) => scheduled.push(callback);
   try {
     const { secret } = await prepareGrantPortal({}, c),
       token = secret.token,
@@ -561,6 +572,11 @@ test("signed upload is scoped, immutable, rejects original and receives one exac
       assert.equal(result.status, 200, await result.clone().text());
     }
     assert.equal(h.tables.grant_portal_uploads.length, 1);
+    assert.equal(
+      scheduled.length,
+      1,
+      "duplicate receipt must not schedule duplicate verification",
+    );
     const r = await receipt.GET(
       req(token, "", { cookie }),
       ctx(token, { uploadId: row.id }),
@@ -651,6 +667,7 @@ test("signed upload is scoped, immutable, rejects original and receives one exac
       /odesłał/,
     );
   } finally {
+    globalThis.__grantAfter = previousAfter;
     h.restore();
   }
 });
@@ -756,11 +773,22 @@ test("public pages never redirect to CRM login, including maintenance; the new s
       (await proxy(new NextRequest("https://crm.ideasol.pl/clients"))).status,
       307,
     );
-    for (const path of ["/", "/clients", "/login", "/brand/ideasol-portal.png"]) {
-      const r = await proxy(new NextRequest("http://localhost:3918" + path, {
-        headers: { host: "dokumenty.ideasol.pl" },
-      }));
-      if (path === "/") assert.equal(r.headers.get("location"), "https://dokumenty.ideasol.pl/dokumenty");
+    for (const path of [
+      "/",
+      "/clients",
+      "/login",
+      "/brand/ideasol-portal.png",
+    ]) {
+      const r = await proxy(
+        new NextRequest("http://localhost:3918" + path, {
+          headers: { host: "dokumenty.ideasol.pl" },
+        }),
+      );
+      if (path === "/")
+        assert.equal(
+          r.headers.get("location"),
+          "https://dokumenty.ideasol.pl/dokumenty",
+        );
       else if (path.endsWith(".png")) assert.equal(r.status, 200);
       else assert.equal(r.status, 404);
     }

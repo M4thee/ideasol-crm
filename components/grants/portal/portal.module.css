@@ -563,3 +563,52 @@
     transition: background 0.15s ease;
   }
 }
+
+.checkPending {
+  background: #fff8e6;
+  border-color: #efcf83;
+  color: #684600;
+}
+.checkFailed {
+  background: #fff1f0;
+  border-color: #efaaa5;
+  color: #9c2520;
+}
+.checkVerified {
+  background: #eff8ec;
+  border-color: #b6d7ab;
+  color: #215925;
+}
+.signatureDetails summary {
+  cursor: pointer;
+  font-weight: 650;
+  margin-top: 16px;
+}
+.signatureDetails dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 12px 20px;
+  margin: 16px 0 0;
+  padding: 18px;
+  border: 1px solid #d5e0e9;
+  border-radius: 12px;
+  background: #fff;
+  color: #173a53;
+}
+.signatureDetails dt {
+  color: #526b7e;
+}
+.signatureDetails dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+@media (max-width: 520px) {
+  .signatureDetails dl {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .signatureDetails dd {
+    margin-bottom: 12px;
+  }
+}

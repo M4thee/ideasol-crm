@@ -2,7 +2,17 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import styles from "./portal.module.css";
-type Upload = { id: string; file_name: string; received_at: string };
+import {
+  signatureDescription,
+  signatureLabels,
+  signatureTypeLabel,
+  type SignatureCheck,
+} from "@/lib/grants/signatures/status";
+type Upload = SignatureCheck & {
+  id: string;
+  file_name: string;
+  received_at: string;
+};
 type Document = {
   id: string;
   name: string;
@@ -128,6 +138,41 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       });
     return () => controller.abort();
   }, [base, token]);
+  const verificationPending =
+    pack?.documents.some((d) =>
+      d.uploads.some(
+        (u) =>
+          !u.verification_status ||
+          ["pending", "checking"].includes(u.verification_status),
+      ),
+    ) || false;
+  useEffect(() => {
+    if (!verificationPending) return;
+    const controller = new AbortController();
+    let working = false;
+    const timer = setInterval(async () => {
+      if (working || document.hidden) return;
+      working = true;
+      try {
+        const response = await fetch(base, {
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        if (response.ok && !controller.signal.aborted)
+          setPack(await response.json());
+        else if (response.status === 401) setPack(null);
+      } catch {
+        /* A temporary check error does not discard the received file. */
+      } finally {
+        working = false;
+      }
+    }, 8000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [base, verificationPending]);
   async function unlock(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -525,10 +570,22 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                     </p>
                   )}
                   {!!doc.uploads.length && (
-                    <div className={styles.receipt} aria-live="polite">
+                    <div
+                      className={`${styles.receipt} ${["invalid", "unsigned"].includes(doc.uploads[0].verification_status || "") ? styles.checkFailed : doc.uploads[0].verification_status === "verified" ? styles.checkVerified : styles.checkPending}`}
+                      aria-live="polite"
+                    >
                       <strong>
-                        Plik dotarł do IdeaSol — podpis do weryfikacji.
+                        {
+                          signatureLabels[
+                            doc.uploads[0].verification_status || "pending"
+                          ]
+                        }
                       </strong>
+                      <p>
+                        {signatureDescription(
+                          doc.uploads[0].verification_reason,
+                        )}
+                      </p>
                       <p>
                         {new Date(doc.uploads[0].received_at).toLocaleString(
                           "pl-PL",
@@ -538,6 +595,41 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                           {doc.uploads[0].file_name}
                         </a>
                       </p>
+                      {!!doc.uploads[0].verification_result?.signers
+                        ?.length && (
+                        <details className={styles.signatureDetails}>
+                          <summary>Szczegóły podpisów</summary>
+                          {doc.uploads[0].verification_result.signers.map(
+                            (signer, index) => (
+                              <dl key={index}>
+                                <dt>Podpisujący {index + 1}</dt>
+                                <dd>{signer.name}</dd>
+                                <dt>Data i godzina wskazana w podpisie</dt>
+                                <dd>
+                                  {signer.signedAt
+                                    ? new Date(signer.signedAt).toLocaleString(
+                                        "pl-PL",
+                                        { timeZone: "Europe/Warsaw" },
+                                      )
+                                    : "Brak informacji"}
+                                </dd>
+                                <dt>Status podpisu</dt>
+                                <dd>
+                                  {signer.indication === "TOTAL_PASSED"
+                                    ? "Ważny"
+                                    : signer.indication === "TOTAL_FAILED"
+                                      ? "Nieprawidłowy"
+                                      : "Niepotwierdzony"}
+                                </dd>
+                                <dt>Rodzaj</dt>
+                                <dd>
+                                  {signatureTypeLabel(signer.qualification)}
+                                </dd>
+                              </dl>
+                            ),
+                          )}
+                        </details>
+                      )}
                       {doc.uploads.length > 1 && (
                         <details>
                           <summary>

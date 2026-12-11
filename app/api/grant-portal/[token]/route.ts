@@ -20,7 +20,21 @@ export async function GET(
           name: d.name,
           fileName: d.fileName,
           revision: d.sha256,
-          uploads: uploads.filter((u) => u.document_id === d.id),
+          uploads: uploads
+            .filter(
+              (u) => u.document_id === d.id && u.source_sha256 === d.sha256,
+            )
+            .map((u) => ({
+              id: u.id,
+              file_name: u.file_name,
+              received_at: u.received_at,
+              verification_status: u.verification_status,
+              verification_reason: u.verification_reason,
+              verification_checked_at: u.verification_checked_at,
+              verification_result: {
+                signers: u.verification_result?.signers || [],
+              },
+            })),
         })),
       },
       { headers: privateHeaders },

@@ -1,5 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
+import {
+  signatureDescription,
+  signatureLabels,
+  signatureTypeLabel,
+} from "@/lib/grants/signatures/status";
 import { grantFetch, type Delivery, panel, secondary } from "./api";
 export default function GrantReturnedDocuments({
   caseId,
@@ -16,6 +21,41 @@ export default function GrantReturnedDocuments({
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const refresh = useRef(onRefresh);
+  useEffect(() => {
+    refresh.current = onRefresh;
+  }, [onRefresh]);
+  const pending = uploads.some(
+    (u) =>
+      u.current_version &&
+      (!u.verification_status ||
+        ["pending", "checking"].includes(u.verification_status)),
+  );
+  useEffect(() => {
+    if (!pending) return;
+    let working = false;
+    const timer = setInterval(async () => {
+      if (working || document.hidden) return;
+      working = true;
+      try {
+        await refresh.current();
+      } catch {
+        /* The refresh button remains available. */
+      } finally {
+        working = false;
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [pending]);
+  async function retry(id: string) {
+    const response = await grantFetch(`/${caseId}/received/${id}/verify`, {
+      method: "POST",
+    });
+    const data = await response.json();
+    if (!response.ok)
+      throw new Error(data.error || "Nie udało się ponowić weryfikacji.");
+    await onRefresh();
+  }
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -64,7 +104,8 @@ export default function GrantReturnedDocuments({
         </button>
       </div>
       <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-        Odebrane pliki wymagają sprawdzenia podpisu.
+        Sprawdzamy podpis, zgodność z oryginałem i dane podpisującego. Aktualny
+        wynik dotyczy ostatniego przesłanego pliku.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-red-600">
@@ -74,23 +115,119 @@ export default function GrantReturnedDocuments({
       <div className="mt-5 divide-y divide-slate-200 dark:divide-slate-700">
         {documents.map((doc) => {
           const files = uploads.filter((u) => u.document_id === doc.id);
+          const current = files.filter((u) => u.current_version);
           return (
             <div key={doc.id} className="py-4">
               <div className="flex flex-wrap justify-between gap-2">
                 <strong>{doc.name}</strong>
                 <span
                   className={
-                    files.length
+                    current[0]?.verification_status === "verified"
                       ? "text-sm text-emerald-700 dark:text-emerald-300"
-                      : "text-sm text-slate-500"
+                      : ["invalid", "unsigned"].includes(
+                            current[0]?.verification_status || "",
+                          )
+                        ? "text-sm font-semibold text-red-700 dark:text-red-300"
+                        : current[0]?.verification_status === "review"
+                          ? "text-sm font-semibold text-amber-700 dark:text-amber-300"
+                          : "text-sm text-slate-500"
                   }
                 >
-                  {files.length
-                    ? "Odebrano · do weryfikacji"
+                  {current.length
+                    ? signatureLabels[
+                        current[0].verification_status || "pending"
+                      ]
                     : "Oczekujemy na plik"}
                 </span>
               </div>
-              {files.map((file, i) => (
+              {!!files.length && !current.length && (
+                <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">
+                  Odesłane pliki dotyczą poprzedniej wersji dokumentu.
+                  Oczekujemy na podpis aktualnej wersji.
+                </p>
+              )}
+              {current[0] && (
+                <div
+                  className="mt-3 rounded-xl bg-slate-50 p-4 text-sm dark:bg-slate-900"
+                  aria-live="polite"
+                >
+                  <p>{signatureDescription(current[0].verification_reason)}</p>
+                  {current[0].verification_checked_at && (
+                    <p className="mt-2 text-slate-500">
+                      Ostatnie sprawdzenie:{" "}
+                      {new Date(
+                        current[0].verification_checked_at,
+                      ).toLocaleString("pl-PL", { timeZone: "Europe/Warsaw" })}
+                    </p>
+                  )}
+                  {!!current[0].verification_result?.signers?.length && (
+                    <details className="mt-3" open>
+                      <summary className="cursor-pointer font-semibold">
+                        Szczegóły podpisów
+                      </summary>
+                      {current[0].verification_result.signers.map(
+                        (signer, index) => (
+                          <dl
+                            key={index}
+                            className="mt-3 grid gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-2 dark:border-slate-700"
+                          >
+                            <dt className="text-slate-500">
+                              Podpisujący {index + 1}
+                            </dt>
+                            <dd className="break-words font-semibold">
+                              {signer.name}
+                            </dd>
+                            <dt className="text-slate-500">
+                              Data i godzina wskazana w podpisie
+                            </dt>
+                            <dd>
+                              {signer.signedAt
+                                ? new Date(signer.signedAt).toLocaleString(
+                                    "pl-PL",
+                                    { timeZone: "Europe/Warsaw" },
+                                  )
+                                : "Brak informacji"}
+                            </dd>
+                            <dt className="text-slate-500">Status podpisu</dt>
+                            <dd>
+                              {signer.indication === "TOTAL_PASSED"
+                                ? "Ważny"
+                                : signer.indication === "TOTAL_FAILED"
+                                  ? "Nieprawidłowy"
+                                  : "Niepotwierdzony"}
+                            </dd>
+                            <dt className="text-slate-500">Rodzaj</dt>
+                            <dd>{signatureTypeLabel(signer.qualification)}</dd>
+                            <dt className="text-slate-500">
+                              Zgodność z danymi klienta
+                            </dt>
+                            <dd>
+                              {signer.identity === "match"
+                                ? "Potwierdzona"
+                                : signer.identity === "mismatch"
+                                  ? "Inna osoba"
+                                  : "Wymaga sprawdzenia"}
+                            </dd>
+                          </dl>
+                        ),
+                      )}
+                    </details>
+                  )}
+                  {["review", "unsigned", "invalid"].includes(
+                    current[0].verification_status || "",
+                  ) && (
+                    <button
+                      type="button"
+                      className={`${secondary} mt-3`}
+                      disabled={busy}
+                      onClick={() => void run(() => retry(current[0].id))}
+                    >
+                      Ponów weryfikację
+                    </button>
+                  )}
+                </div>
+              )}
+              {files.map((file) => (
                 <div
                   key={file.id}
                   className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
@@ -104,7 +241,7 @@ export default function GrantReturnedDocuments({
                     }
                   >
                     ↓ {file.file_name}
-                    {i > 0 ? " (poprzednia wersja)" : ""}
+                    {file.id !== current[0]?.id ? " (poprzednia wersja)" : ""}
                   </button>
                   <time dateTime={file.received_at} className="text-slate-500">
                     {new Date(file.received_at).toLocaleString("pl-PL", {

@@ -56,7 +56,16 @@ export async function GET(request: Request, context: Context) {
         delivery: d
           ? {
               sharing_mode: d.sharing_mode,
-              received_documents: uploads,
+              received_documents: uploads.map((upload) => ({
+                ...upload,
+                current_version:
+                  c.version === c.generated_version &&
+                  c.documents.some(
+                    (doc: { id: string; sha256: string }) =>
+                      doc.id === upload.document_id &&
+                      doc.sha256 === upload.source_sha256,
+                  ),
+              })),
               portal_expires_at: portal?.data?.expires_at || null,
               archive_error: d.archive_error,
               folder_name: d.folder_name,

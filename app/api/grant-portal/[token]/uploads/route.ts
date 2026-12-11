@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { verifyUploadSafely } from "@/lib/grants/signatures/verify";
 import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { GrantError, uuid } from "@/lib/grants/auth";
@@ -16,7 +18,7 @@ import {
   digest,
 } from "@/lib/grants/portal/security";
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 type Context = { params: Promise<{ token: string }> };
 export async function POST(request: Request, context: Context) {
   try {
@@ -38,18 +40,16 @@ export async function POST(request: Request, context: Context) {
     await limitPortal(`upload:${p.token_hash}`, 20);
     const id = randomUUID(),
       path = `${p.case_id}/${doc.id}/${id}.pdf`;
-    const r = await supabaseAdmin
-      .from("grant_portal_uploads")
-      .insert({
-        id,
-        case_id: p.case_id,
-        document_id: doc.id,
-        source_sha256: doc.sha256,
-        path,
-        file_name: name,
-        size: body.size,
-        mime_type: "application/pdf",
-      });
+    const r = await supabaseAdmin.from("grant_portal_uploads").insert({
+      id,
+      case_id: p.case_id,
+      document_id: doc.id,
+      source_sha256: doc.sha256,
+      path,
+      file_name: name,
+      size: body.size,
+      mime_type: "application/pdf",
+    });
     if (r.error)
       throw new GrantError("Nie udało się rozpocząć przesyłania.", 503);
     const u = await supabaseAdmin.storage
@@ -133,6 +133,7 @@ export async function PATCH(request: Request, context: Context) {
         "Dokumenty są aktualizowane lub sesja wygasła. Odśwież stronę.",
         409,
       );
+    after(() => verifyUploadSafely(u.id));
     return Response.json({ received: true }, { headers: privateHeaders });
   } catch (e) {
     return portalError(e);
