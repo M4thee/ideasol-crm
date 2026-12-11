@@ -37,4 +37,3 @@ end;
 $$;
 revoke all on function public.receive_grant_staff_upload(uuid,uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.receive_grant_staff_upload(uuid,uuid,uuid,text) to service_role;
-
