@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import PortalWelcome from "./PortalWelcome";
 import PortalAdditionalDocuments, {
   type AdditionalDocument,
 } from "./PortalAdditionalDocuments";
@@ -75,6 +76,7 @@ class PortalError extends Error {
 export default function ClientDocumentPortal({ token }: { token?: string }) {
   const base = `/api/grant-portal/${encodeURIComponent(token || "")}`;
   const [pack, setPack] = useState<Package | null>(null),
+    [showDocuments, setShowDocuments] = useState(false),
     [checking, setChecking] = useState(!!token),
     [code, setCode] = useState(""),
     [phoneHint, setPhoneHint] = useState(""),
@@ -251,6 +253,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         body: JSON.stringify({ code }),
       });
       setCode("");
+      setShowDocuments(false);
       setPack(await request<Package>());
       setDownloaded(savedDownloads(token || ""));
     } catch (e) {
@@ -266,6 +269,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     try {
       await request("/login", { method: "DELETE" });
       setPack(null);
+      setShowDocuments(false);
       setCodeSent(false);
       setCode("");
       const info = await request<{ phoneHint: string }>("/login");
@@ -432,12 +436,16 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         </div>
         <h1>
           {pack
-            ? "Dokumenty do podpisu"
+            ? showDocuments
+              ? "Dokumenty do podpisu"
+              : "Witaj w kreatorze dokumentacji dotacyjnej"
             : "Twoje dokumenty,\nw jednym miejscu."}
         </h1>
         <p className={styles.lead}>
           {pack
-            ? "Pobierz dokumenty, podpisz je podpisem zaufanym i odeślij tutaj. Wszystko pod tym samym linkiem."
+            ? showDocuments
+              ? "Pobierz dokumenty, podpisz je elektronicznie lub odręcznie i prześlij tutaj. Wszystko pod tym samym linkiem."
+              : "Program priorytetowy „Przydomowe Magazyny Energii — część 2”."
             : "Tutaj pobierzesz dokumenty do dotacji i odeślesz je po podpisaniu."}
         </p>
         {!token ? (
@@ -532,9 +540,29 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
               <a href="tel:+48412020238">Zadzwoń: 41 202 02 38</a>.
             </p>
           </section>
+        ) : !showDocuments ? (
+          <PortalWelcome
+            busy={busy}
+            error={error}
+            onClose={() => void lock()}
+            onContinue={() => {
+              setShowDocuments(true);
+              window.scrollTo({ top: 0 });
+            }}
+          />
         ) : (
           <>
             <div className={styles.toolbar}>
+              <button
+                type="button"
+                disabled={!!uploading || !!downloading || busy}
+                onClick={() => {
+                  setShowDocuments(false);
+                  window.scrollTo({ top: 0 });
+                }}
+              >
+                Jak przygotować dokumenty
+              </button>
               <a href={`${base}/instruction`} className={styles.textLink}>
                 <TransferIcon /> Instrukcja podpisania (PDF)
               </a>
@@ -672,7 +700,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                   )}
                   {!!doc.uploads.length && (
                     <div
-                      className={`${styles.receipt} ${["invalid", "unsigned"].includes(doc.uploads[0].verification_status || "") ? styles.checkFailed : doc.uploads[0].verification_status === "verified" ? styles.checkVerified : styles.checkPending}`}
+                      className={`${styles.receipt} ${doc.uploads[0].verification_status === "invalid" ? styles.checkFailed : doc.uploads[0].verification_status === "verified" ? styles.checkVerified : styles.checkPending}`}
                       aria-live="polite"
                     >
                       <strong>

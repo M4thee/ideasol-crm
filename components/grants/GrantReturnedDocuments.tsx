@@ -127,11 +127,11 @@ export default function GrantReturnedDocuments({
                   className={
                     current[0]?.verification_status === "verified"
                       ? "text-sm text-emerald-700 dark:text-emerald-300"
-                      : ["invalid", "unsigned"].includes(
-                            current[0]?.verification_status || "",
-                          )
+                      : current[0]?.verification_status === "invalid"
                         ? "text-sm font-semibold text-red-700 dark:text-red-300"
-                        : current[0]?.verification_status === "review"
+                        : ["review", "unsigned"].includes(
+                              current[0]?.verification_status || "",
+                            )
                           ? "text-sm font-semibold text-amber-700 dark:text-amber-300"
                           : "text-sm text-slate-500"
                   }

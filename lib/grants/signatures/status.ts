@@ -35,7 +35,7 @@ export function signatureDescription(reason?: string | null) {
     verified:
       "Podpis jest poprawny, dokument odpowiada oryginałowi, a tożsamość podpisującego jest zgodna z danymi klienta.",
     no_signature:
-      "W pliku nie znaleziono podpisu elektronicznego. Dokument należy podpisać i przesłać ponownie.",
+      "W pliku nie znaleziono podpisu elektronicznego. Jeśli przesłano skan dokumentu podpisanego odręcznie, sprawdzi go zespół IdeaSol. Jeśli wybierasz podpis elektroniczny, podpisz dokument i prześlij go ponownie.",
     invalid_signature:
       "Podpis nie przeszedł weryfikacji lub dokument został zmieniony po podpisaniu.",
     source_mismatch:
