@@ -452,6 +452,38 @@
   color: #506a7d;
   font-size: 12px;
 }
+.finishButton {
+  display: block;
+  max-width: 320px;
+  margin: 20px 0 16px;
+  min-height: 52px;
+}
+.completed {
+  padding: clamp(24px, 5vw, 48px);
+  background: white;
+  border: 1px solid #dce5ed;
+  border-radius: 20px;
+  max-width: 760px;
+}
+.completedIcon {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  color: #157633;
+  background: #e9f6ec;
+  border-radius: 50%;
+  margin-bottom: 24px;
+}
+.completed h2 {
+  margin: 0 0 16px;
+  font-size: 23px;
+}
+.completed p {
+  color: #36576f;
+  line-height: 1.65;
+  margin: 14px 0 0;
+}
 .footer {
   padding: 30px 24px;
   text-align: center;

@@ -77,6 +77,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
   const base = `/api/grant-portal/${encodeURIComponent(token || "")}`;
   const [pack, setPack] = useState<Package | null>(null),
     [showDocuments, setShowDocuments] = useState(false),
+    [finished, setFinished] = useState(false),
     [checking, setChecking] = useState(!!token),
     [code, setCode] = useState(""),
     [phoneHint, setPhoneHint] = useState(""),
@@ -92,6 +93,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     [progress, setProgress] = useState(0),
     [uploadError, setUploadError] = useState<Record<string, string>>({});
   const mounted = useRef(true),
+    closingSession = useRef(false),
     downloadRequest = useRef<AbortController | null>(null),
     xhr = useRef<XMLHttpRequest | null>(null);
   useEffect(() => {
@@ -162,7 +164,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     return () => controller.abort();
   }, [base, token]);
   useEffect(() => {
-    if (!token || pack || checking || phoneHint) return;
+    if (!token || pack || checking || phoneHint || finished) return;
     const controller = new AbortController();
     fetch(base + "/login", {
       cache: "no-store",
@@ -179,7 +181,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           setError("Nie udało się połączyć. Odśwież stronę.");
       });
     return () => controller.abort();
-  }, [base, token, pack, checking, phoneHint]);
+  }, [base, token, pack, checking, phoneHint, finished]);
   const verificationPending =
     pack?.documents.some((d) =>
       d.uploads.some(
@@ -193,7 +195,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     const controller = new AbortController();
     let working = false;
     const timer = setInterval(async () => {
-      if (working || document.hidden) return;
+      if (working || document.hidden || closingSession.current) return;
       working = true;
       try {
         const response = await fetch(base, {
@@ -201,9 +203,12 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           credentials: "same-origin",
           signal: controller.signal,
         });
-        if (response.ok && !controller.signal.aborted)
-          setPack(await response.json());
-        else if (response.status === 401) setPack(null);
+        if (response.ok) {
+          const updated = await response.json();
+          if (!controller.signal.aborted && !closingSession.current)
+            setPack(updated);
+        } else if (response.status === 401 && !closingSession.current)
+          setPack(null);
       } catch {
         /* A temporary check error does not discard the received file. */
       } finally {
@@ -252,6 +257,8 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         method: "POST",
         body: JSON.stringify({ code }),
       });
+      closingSession.current = false;
+      setFinished(false);
       setCode("");
       setShowDocuments(false);
       setPack(await request<Package>());
@@ -264,18 +271,24 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       setBusy(false);
     }
   }
-  async function lock() {
+  async function lock(finish = false) {
+    if (closingSession.current || busy || uploading || downloading) return;
+    if (finish && !allReceived) return;
+    closingSession.current = true;
     setBusy(true);
+    setError("");
     try {
       await request("/login", { method: "DELETE" });
       setPack(null);
       setShowDocuments(false);
       setCodeSent(false);
       setCode("");
-      const info = await request<{ phoneHint: string }>("/login");
-      setPhoneHint(info.phoneHint);
+      setResendAt(0);
+      setFinished(finish);
       setError("");
+      window.scrollTo({ top: 0 });
     } catch {
+      closingSession.current = false;
       setError("Nie udało się zamknąć sesji. Spróbuj ponownie.");
     } finally {
       setBusy(false);
@@ -413,6 +426,11 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     }
   }
   const received = pack?.documents.filter((d) => d.uploads.length).length || 0;
+  const allReceived =
+    received === 3 &&
+    !(pack?.additionalDocuments || []).some(
+      (doc) => doc.requested && !doc.uploads.length,
+    );
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -435,20 +453,51 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           PRZYDOMOWE MAGAZYNY ENERGII · CZĘŚĆ 2
         </div>
         <h1>
-          {pack
-            ? showDocuments
-              ? "Dokumenty do podpisu"
-              : "Witaj w kreatorze dokumentacji dotacyjnej"
-            : "Twoje dokumenty,\nw jednym miejscu."}
+          {finished
+            ? "Dziękujemy, dokumenty zostały przesłane!"
+            : pack
+              ? showDocuments
+                ? "Dokumenty do podpisu"
+                : "Witaj w kreatorze dokumentacji dotacyjnej"
+              : "Twoje dokumenty,\nw jednym miejscu."}
         </h1>
         <p className={styles.lead}>
-          {pack
-            ? showDocuments
-              ? "Pobierz dokumenty, podpisz je elektronicznie lub odręcznie i prześlij tutaj. Wszystko pod tym samym linkiem."
-              : "Program priorytetowy „Przydomowe Magazyny Energii — część 2”."
-            : "Tutaj pobierzesz dokumenty do dotacji i odeślesz je po podpisaniu."}
+          {finished
+            ? "Możesz bezpiecznie zamknąć tę stronę."
+            : pack
+              ? showDocuments
+                ? "Pobierz dokumenty, podpisz je elektronicznie lub odręcznie i prześlij tutaj. Wszystko pod tym samym linkiem."
+                : "Program priorytetowy „Przydomowe Magazyny Energii — część 2”."
+              : "Tutaj pobierzesz dokumenty do dotacji i odeślesz je po podpisaniu."}
         </p>
-        {!token ? (
+        {finished ? (
+          <section className={styles.completed} role="status">
+            <div className={styles.completedIcon} aria-hidden="true">
+              <svg
+                width="36"
+                height="36"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m5 12 4 4L19 6" />
+              </svg>
+            </div>
+            <h2>Wszystkie wymagane pliki są zapisane</h2>
+            <p>
+              Zespół IdeaSol sprawdzi dokumenty. Jeśli będziemy potrzebować
+              uzupełnień, skontaktujemy się z Tobą.
+            </p>
+            <p>
+              Dostęp do dokumentów w tej sesji został zamknięty. W razie
+              potrzeby możesz wrócić przez link z wiadomości e-mail i zalogować
+              się nowym kodem SMS.
+            </p>
+          </section>
+        ) : !token ? (
           <section className={styles.login}>
             <h2>Otwórz link z wiadomości e-mail</h2>
             <p>
@@ -568,7 +617,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
               </a>
               <button
                 type="button"
-                onClick={lock}
+                onClick={() => void lock()}
                 disabled={busy || !!uploading || !!downloading}
               >
                 Zamknij dostęp
@@ -829,10 +878,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
               }}
             />
             <div className={styles.note} role="status">
-              {received === 3 &&
-              !(pack.additionalDocuments || []).some(
-                (d) => d.requested && !d.uploads.length,
-              ) ? (
+              {allReceived ? (
                 <>
                   <strong>
                     Dziękujemy! Otrzymaliśmy wszystkie wymagane dokumenty.
@@ -841,6 +887,19 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                     Zespół IdeaSol sprawdzi przesłane pliki. W razie potrzeby
                     skontaktujemy się z Tobą.
                   </p>
+                  <button
+                    type="button"
+                    className={`${styles.primary} ${styles.finishButton}`}
+                    disabled={busy || !!uploading || !!downloading}
+                    onClick={() => void lock(true)}
+                  >
+                    {busy ? "Kończymy…" : "Zakończ"}
+                  </button>
+                  {error && (
+                    <p role="alert" className={styles.error}>
+                      {error}
+                    </p>
+                  )}
                 </>
               ) : (
                 <>
