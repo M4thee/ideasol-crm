@@ -798,7 +798,14 @@ test("internal archive never creates sharing links and an archive failure does n
       },
       async verifyPrivateFolderLink() {},
       async verifyPrivateDocuments() {},
-      async rename() {},
+      async rename(id, name, suffix) {
+        assert.equal(id, "private-case");
+        assert.equal(name, "SID12345678");
+        // The legacy archive for this same case can already own the old suffix.
+        assert.notEqual(suffix, c.id.slice(0, 8));
+        assert.equal(suffix, `${c.id.slice(0, 8)}-portal`);
+        return `${name} (${suffix})`;
+      },
       async put(folder, name, bytes) {
         calls.push({ folder, name, sha: security.digest(bytes) });
         return { id: name, eTag: "etag" };

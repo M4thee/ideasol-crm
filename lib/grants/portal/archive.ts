@@ -80,7 +80,7 @@ export async function archivePortalPackage(
     await drive.rename(
       archive.folderId!,
       String(d.folder_name),
-      c.id.slice(0, 8),
+      `${c.id.slice(0, 8)}-portal`,
     );
     archive.files ||= {};
     async function put(folder: string, name: string, bytes: Buffer) {
