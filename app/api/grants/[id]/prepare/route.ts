@@ -9,7 +9,10 @@ import {
 } from "@/lib/grants/auth";
 import { prepareGrantPortal } from "@/lib/grants/portal/preparation";
 import { archivePortalPackage } from "@/lib/grants/portal/archive";
-import { validatePreparedCase } from "@/lib/grants/preparation";
+import {
+  grantPackageFingerprint,
+  validatePreparedCase,
+} from "@/lib/grants/preparation";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
@@ -24,7 +27,9 @@ export async function POST(
   try {
     const actor = await grantActor(request);
     const c = await accessibleCase(actor, (await context.params).id);
-    validatePreparedCase(c, await grantJson(request));
+    const body = await grantJson(request);
+    const archiveOnly = body.archiveOnly === true;
+    validatePreparedCase(c, body);
     caseId = c.id;
     lock = randomUUID();
     const claim = await supabaseAdmin
@@ -36,7 +41,10 @@ export async function POST(
       .eq("id", c.id)
       .eq("version", c.version)
       .eq("supporting_revision", c.supporting_revision)
-      .in("status", ["ready", "attention"])
+      .in(
+        "status",
+        archiveOnly ? ["ready", "attention", "sent"] : ["ready", "attention"],
+      )
       .or(`lock_id.is.null,lock_until.lt.${new Date().toISOString()}`)
       .select("id")
       .maybeSingle();
@@ -48,11 +56,40 @@ export async function POST(
     claimed = true;
     const delivery = await supabaseAdmin
       .from("grant_deliveries")
-      .select("email_state,sms_state")
+      .select(
+        "email_state,sms_state,sharing_mode,folder_name,portal_archive,prepared_fingerprint,archive_error",
+      )
       .eq("case_id", c.id)
       .maybeSingle();
     if (delivery.error)
       throw new GrantError("Nie udało się sprawdzić stanu pakietu.", 503);
+    if (archiveOnly) {
+      const d = delivery.data;
+      if (
+        !d ||
+        d.sharing_mode !== "portal" ||
+        d.prepared_fingerprint !== grantPackageFingerprint(c)
+      )
+        throw new GrantError(
+          "Najpierw przygotuj aktualny pakiet dokumentów klienta.",
+          409,
+        );
+      await archivePortalPackage(c, d, async (values) => {
+        const saved = await supabaseAdmin
+          .from("grant_deliveries")
+          .update(values)
+          .eq("case_id", c.id)
+          .select("case_id")
+          .single();
+        if (saved.error)
+          throw new GrantError("Nie udało się zapisać stanu archiwum.", 503);
+        Object.assign(d, values);
+      });
+      return Response.json(
+        { archived: !d.archive_error },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (
       delivery.data &&
       [delivery.data.email_state, delivery.data.sms_state].some(

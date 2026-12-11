@@ -1101,6 +1101,37 @@ export default function GrantEditor({
                       CRM.
                     </p>
                   )}
+                  {delivery?.archive_error &&
+                    delivery.sharing_mode === "portal" &&
+                    saved.status === "sent" && (
+                      <button
+                        type="button"
+                        className={`${secondary} mt-3`}
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run("Zapisuję kopię w archiwum…", async () => {
+                            const result = await grantApi<{
+                              archived: boolean;
+                            }>(`/${saved.id}/prepare`, {
+                              method: "POST",
+                              body: JSON.stringify({
+                                version: saved.version,
+                                supportingRevision:
+                                  saved.supporting_revision || 0,
+                                archiveOnly: true,
+                              }),
+                            });
+                            await refresh();
+                            if (result.archived)
+                              setNotice(
+                                "Kopia dokumentów została zapisana w archiwum.",
+                              );
+                          })
+                        }
+                      >
+                        Ponów zapis kopii w SharePoint
+                      </button>
+                    )}
                   {!!delivery?.extra_document_count && (
                     <div className="mt-5 rounded-xl border border-amber-200 p-4">
                       <p className="text-sm">
