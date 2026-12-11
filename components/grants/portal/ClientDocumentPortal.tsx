@@ -464,6 +464,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       </div>
       <footer className={styles.footer}>
         <strong>Potrzebujesz pomocy?</strong>
+        <a href="tel:+48412020238">Infolinia: 41 202 02 38</a>
         <a href="mailto:dotacje@ideasol.pl">dotacje@ideasol.pl</a>
         <span>IdeaSol Sp. z o.o. · ul. Złota 23/101, 25-015 Kielce</span>
       </footer>
