@@ -77,7 +77,8 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
   const base = `/api/grant-portal/${encodeURIComponent(token || "")}`;
   const [pack, setPack] = useState<Package | null>(null),
     [showDocuments, setShowDocuments] = useState(false),
-    [finished, setFinished] = useState(false),
+    [finished, setFinished] = useState<"complete" | "incomplete" | null>(null),
+    [pendingExit, setPendingExit] = useState<"finish" | "lock" | null>(null),
     [checking, setChecking] = useState(!!token),
     [code, setCode] = useState(""),
     [phoneHint, setPhoneHint] = useState(""),
@@ -94,8 +95,13 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     [uploadError, setUploadError] = useState<Record<string, string>>({});
   const mounted = useRef(true),
     closingSession = useRef(false),
+    exitDialog = useRef<HTMLDialogElement | null>(null),
     downloadRequest = useRef<AbortController | null>(null),
     xhr = useRef<XMLHttpRequest | null>(null);
+  useEffect(() => {
+    if (pendingExit) exitDialog.current?.showModal();
+    else exitDialog.current?.close();
+  }, [pendingExit]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -258,7 +264,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         body: JSON.stringify({ code }),
       });
       closingSession.current = false;
-      setFinished(false);
+      setFinished(null);
       setCode("");
       setShowDocuments(false);
       setPack(await request<Package>());
@@ -271,9 +277,13 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       setBusy(false);
     }
   }
-  async function lock(finish = false) {
+  async function lock(finish = false, confirmed = false) {
     if (closingSession.current || busy || uploading || downloading) return;
-    if (finish && !allReceived) return;
+    if (!allReceived && !confirmed) {
+      setPendingExit(finish ? "finish" : "lock");
+      return;
+    }
+    setPendingExit(null);
     closingSession.current = true;
     setBusy(true);
     setError("");
@@ -284,7 +294,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       setCodeSent(false);
       setCode("");
       setResendAt(0);
-      setFinished(finish);
+      setFinished(finish ? (allReceived ? "complete" : "incomplete") : null);
       setError("");
       window.scrollTo({ top: 0 });
     } catch {
@@ -454,7 +464,9 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
         </div>
         <h1>
           {finished
-            ? "Dziękujemy, dokumenty zostały przesłane!"
+            ? finished === "complete"
+              ? "Dziękujemy, dokumenty zostały przesłane!"
+              : "Możesz wrócić do dokumentów później"
             : pack
               ? showDocuments
                 ? "Dokumenty do podpisu"
@@ -483,13 +495,25 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
-                <path d="m5 12 4 4L19 6" />
+                {finished === "complete" ? (
+                  <path d="m5 12 4 4L19 6" />
+                ) : (
+                  <>
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 7v5l3 2" />
+                  </>
+                )}
               </svg>
             </div>
-            <h2>Wszystkie wymagane pliki są zapisane</h2>
+            <h2>
+              {finished === "complete"
+                ? "Wszystkie wymagane pliki są zapisane"
+                : "Zakończono na teraz"}
+            </h2>
             <p>
-              Zespół IdeaSol sprawdzi dokumenty. Jeśli będziemy potrzebować
-              uzupełnień, skontaktujemy się z Tobą.
+              {finished === "complete"
+                ? "Zespół IdeaSol sprawdzi dokumenty. Jeśli będziemy potrzebować uzupełnień, skontaktujemy się z Tobą."
+                : "Przesłane dotychczas pliki pozostają zapisane. Kiedy skompletujesz brakujące dokumenty, wróć do kreatora linkiem z wiadomości e-mail i wgraj je."}
             </p>
             <p>
               Dostęp do dokumentów w tej sesji został zamknięty. W razie
@@ -887,19 +911,6 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                     Zespół IdeaSol sprawdzi przesłane pliki. W razie potrzeby
                     skontaktujemy się z Tobą.
                   </p>
-                  <button
-                    type="button"
-                    className={`${styles.primary} ${styles.finishButton}`}
-                    disabled={busy || !!uploading || !!downloading}
-                    onClick={() => void lock(true)}
-                  >
-                    {busy ? "Kończymy…" : "Zakończ"}
-                  </button>
-                  {error && (
-                    <p role="alert" className={styles.error}>
-                      {error}
-                    </p>
-                  )}
                 </>
               ) : (
                 <>
@@ -910,6 +921,19 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                   </p>
                 </>
               )}
+              <button
+                type="button"
+                className={`${styles.primary} ${styles.finishButton}`}
+                disabled={busy || !!uploading || !!downloading}
+                onClick={() => void lock(true)}
+              >
+                {busy ? "Kończymy…" : "Zakończ"}
+              </button>
+              {error && (
+                <p role="alert" className={styles.error}>
+                  {error}
+                </p>
+              )}
               <small>
                 Link aktywny do{" "}
                 {new Date(pack.expiresAt).toLocaleDateString("pl-PL")}.
@@ -918,6 +942,36 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           </>
         )}
       </div>
+      <dialog
+        ref={exitDialog}
+        className={styles.exitDialog}
+        aria-labelledby="exit-title"
+        aria-describedby="exit-message"
+        onCancel={() => setPendingExit(null)}
+      >
+        <h2 id="exit-title">Wciąż brakuje dokumentów</h2>
+        <p id="exit-message">
+          Szanowny Kliencie. Wciąż nie dostarczyłeś wszystkich wymaganych
+          dokumentów. Kiedy skompletujesz braki, wróć do kreatora linkiem z
+          wiadomości e-mail i wgraj je.
+        </p>
+        <div className={styles.exitActions}>
+          <button
+            type="button"
+            className={styles.exitCancel}
+            onClick={() => setPendingExit(null)}
+          >
+            Wróć do dokumentów
+          </button>
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={() => void lock(pendingExit === "finish", true)}
+          >
+            Zakończ na teraz
+          </button>
+        </div>
+      </dialog>
       <footer className={styles.footer}>
         <strong>Potrzebujesz pomocy?</strong>
         <a href="tel:+48412020238">Infolinia: 41 202 02 38</a>

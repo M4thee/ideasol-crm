@@ -2,6 +2,8 @@ import { portalInstructionPdf } from "./portal/instruction";
 import { isPortalUrl } from "./portal/security";
 import { instructionPdf } from "./instruction";
 import nodemailer from "nodemailer";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { resolveSmsDelivery, sendSmsApiMessage } from "@/lib/smsapi";
 import { GrantError } from "./auth";
 import { type GrantData } from "./pme2";
@@ -10,6 +12,7 @@ import {
   grantMailText,
   grantMailHtml,
   grantMailSubject,
+  grantMailLogoCid,
   grantSmsText,
 } from "./message-content";
 import {
@@ -71,6 +74,19 @@ export function grantMessenger(data: GrantData, caseId: string) {
         html: grantMailHtml(url),
         messageId: `<pme2-${caseId}@ideasol.pl>`,
         attachments: [
+          ...(isPortalUrl(url)
+            ? [
+                {
+                  filename: "IdeaSol.png",
+                  content: await readFile(
+                    path.join(process.cwd(), "public/brand/ideasol-portal.png"),
+                  ),
+                  contentType: "image/png",
+                  cid: grantMailLogoCid,
+                  contentDisposition: "inline" as const,
+                },
+              ]
+            : []),
           {
             filename: "Instrukcja-podpisania-PME2.pdf",
             content: await (isPortalUrl(url)

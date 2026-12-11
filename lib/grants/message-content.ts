@@ -1,6 +1,7 @@
 import { isPortalUrl } from "./portal/security";
 export const grantMailbox = "dotacje@ideasol.pl";
 export const grantMailSubject = "IdeaSol — dokumenty do dotacji PME2";
+export const grantMailLogoCid = "ideasol-logo@ideasol.pl";
 export function grantSmsText(password: string) {
   return `Haslo do otwarcia dokumentow dotacyjnych wyslanych na adres e-mail: ${password}`;
 }
@@ -20,12 +21,15 @@ const passwordInfo =
   "Do otwarcia folderu z dokumentami wymagane jest hasło, które wysłaliśmy na numer telefonu z umowy.";
 const returnInfo =
   "Podpisane elektronicznie dokumenty prosimy odesłać w odpowiedzi na ten e-mail lub w przypadku dokumentów papierowych na adres";
-const portalPasswordInfo =
-  "Po otwarciu linku kliknij „Wyślij kod”. Jednorazowy kod prześlemy SMS-em na numer telefonu z umowy. Kod jest ważny 10 minut. Nie potrzebujesz konta ani loginu do CRM.";
-const portalReturnInfo =
-  "Po podpisaniu dokumentów wróć pod ten sam link i wgraj podpisane pliki PDF przy odpowiednich dokumentach. Na stronie zobaczysz potwierdzenie ich odbioru. W razie pytań odpowiedz na ten e-mail.";
+const portalIntro =
+  "Przesyłamy link do kreatora dokumentacji dotacyjnej, z którego pobiorą Państwo dokumenty wymagające podpisu oraz w razie konieczności uzupełnią Państwo pozostałe brakujące dokumenty.";
+const portalLoginInfo =
+  "Logowanie do kreatora odbywa się za pomocą jednorazowego kodu SMS, który wyślemy na numer telefonu z umowy.";
 export function grantMailText(url: string) {
-  return `Dzień dobry,\n\n${intro}\n\nDokumenty można pobrać pod tym adresem:\n${safeLink(url)}\n${isPortalUrl(url) ? portalPasswordInfo : passwordInfo}\n\n${isPortalUrl(url) ? portalReturnInfo : returnInfo}\n\nIdeaSol Sp. z o.o.\nul. Złota 23/101\n25-015 Kielce\n\nZ pozdrowieniami\nZespół IdeaSol`;
+  const link = safeLink(url);
+  if (isPortalUrl(url))
+    return `Dzień dobry,\n\n${portalIntro}\n\n${portalLoginInfo}\n\nPrzejdź do dokumentów:\n${link}\n\nZ pozdrowieniami\nZespół IdeaSol`;
+  return `Dzień dobry,\n\n${intro}\n\nDokumenty można pobrać pod tym adresem:\n${link}\n${passwordInfo}\n\n${returnInfo}\n\nIdeaSol Sp. z o.o.\nul. Złota 23/101\n25-015 Kielce\n\nZ pozdrowieniami\nZespół IdeaSol`;
 }
 export function grantMailHtml(url: string) {
   const href = safeLink(url)
@@ -36,5 +40,14 @@ export function grantMailHtml(url: string) {
   const font =
     "font-family:'Helvetica Neue Light','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:10px;font-weight:300;line-height:15px;";
   const paragraph = `style="${font}margin:0 0 15px;"`;
-  return `<div style="${font}"><p ${paragraph}>Dzień dobry,</p><p ${paragraph}>${intro}</p><p ${paragraph}>Dokumenty można pobrać <a href="${href}" style="${font}color:#007a5c;"><strong>pod tym adresem.</strong></a> ${isPortalUrl(url) ? portalPasswordInfo : passwordInfo}</p><p ${paragraph}>${isPortalUrl(url) ? portalReturnInfo : returnInfo}</p><p ${paragraph}>IdeaSol Sp. z o.o.<br>ul. Złota 23/101<br>25-015 Kielce</p><p ${paragraph}>Z pozdrowieniami<br>Zespół IdeaSol</p></div>`;
+  if (isPortalUrl(url))
+    return `<div lang="pl" style="${font}color:#18354c;max-width:560px;">
+<p style="margin:0 0 24px;"><img src="cid:${grantMailLogoCid}" alt="IdeaSol" width="120" height="118" style="display:block;border:0;width:120px;height:118px;"></p>
+<p ${paragraph}>Dzień dobry,</p>
+<p ${paragraph}>${portalIntro}</p>
+<p ${paragraph}>${portalLoginInfo}</p>
+<table role="presentation" border="0" cellspacing="0" cellpadding="0" style="margin:20px 0 24px;"><tr><td align="center" bgcolor="#006ab5" style="border-radius:8px;mso-padding-alt:14px 24px;"><a href="${href}" style="${font}display:inline-block;padding:14px 24px;border:1px solid #006ab5;border-radius:8px;background:#006ab5;color:#ffffff;text-decoration:none;font-weight:600;mso-padding-alt:0;">Przejdź do dokumentów</a></td></tr></table>
+<p ${paragraph}>Z pozdrowieniami<br>Zespół IdeaSol</p>
+</div>`;
+  return `<div style="${font}"><p ${paragraph}>Dzień dobry,</p><p ${paragraph}>${intro}</p><p ${paragraph}>Dokumenty można pobrać <a href="${href}" style="${font}color:#007a5c;"><strong>pod tym adresem.</strong></a> ${passwordInfo}</p><p ${paragraph}>${returnInfo}</p><p ${paragraph}>IdeaSol Sp. z o.o.<br>ul. Złota 23/101<br>25-015 Kielce</p><p ${paragraph}>Z pozdrowieniami<br>Zespół IdeaSol</p></div>`;
 }

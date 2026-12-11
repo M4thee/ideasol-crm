@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
       "./assets/grants/pme2/Carlito-Bold.ttf",
     ],
     "/api/grants/**": [
+      "./public/brand/ideasol-portal.png",
       "./public/fonts/DejaVuSans.ttf",
       "./assets/grants/pme2/*.pdf",
       "./assets/grants/pme2/*.json",
