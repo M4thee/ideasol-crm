@@ -8,6 +8,8 @@ import {
   type AttachmentKind,
 } from "./attachment-spec";
 export type PdfInput = { name: string; type: string; bytes: Buffer };
+// Accept 108/200 MP phone photos while retaining a bounded decoder input.
+const MAX_IMAGE_PIXELS = 240_000_000;
 export async function attachmentPdf(kind: AttachmentKind, inputs: PdfInput[]) {
   if (!inputs.length || inputs.length > MAX_ATTACHMENT_FILES)
     throw new GrantError("Wybierz od 1 do 30 plików.", 422);
@@ -60,7 +62,7 @@ export async function attachmentPdf(kind: AttachmentKind, inputs: PdfInput[]) {
       let jpeg: Buffer;
       try {
         const img = sharp(file.bytes, {
-          limitInputPixels: 80000000,
+          limitInputPixels: MAX_IMAGE_PIXELS,
           animated: false,
         });
         const meta = await img.metadata();
@@ -77,9 +79,17 @@ export async function attachmentPdf(kind: AttachmentKind, inputs: PdfInput[]) {
           .flatten({ background: "#ffffff" })
           .jpeg({ quality: 85 })
           .toBuffer();
-      } catch {
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.includes("Input image exceeds pixel limit")
+        )
+          throw new GrantError(
+            `Zdjęcie „${file.name}” ma zbyt dużą rozdzielczość. Maksymalnie 240 megapikseli. Zmniejsz zdjęcie i dodaj je ponownie.`,
+            413,
+          );
         throw new GrantError(
-          `Nie można odczytać zdjęcia „${file.name}”. Wybierz JPG, PNG lub WebP.`,
+          `Nie można odczytać zdjęcia „${file.name}”. Plik może być uszkodzony lub niekompletny. Dodaj poprawne zdjęcie JPG, PNG lub WebP.`,
           422,
         );
       }

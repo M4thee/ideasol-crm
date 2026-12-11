@@ -152,6 +152,47 @@ test("zdjęcia trafiają na osobne strony bez obcinania i z poprawną orientacj�
   );
   writeFileSync("tmp/dotacje/attachment-test/foto.jpg", a);
 });
+test("zdjęcie 108 MP z telefonu jest zmniejszane do PDF z zachowaniem orientacji EXIF", async () => {
+  const photo = await sharp({
+    create: {
+      width: 9000,
+      height: 12000,
+      channels: 3,
+      background: "#307060",
+    },
+  }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const original = Buffer.from(photo);
+  const result = await attachmentPdf("photos", [
+    { name: "phone-108mp.jpg", type: "image/jpeg", bytes: photo },
+  ]);
+  const pdf = await PDFDocument.load(result.bytes);
+  assert.equal(result.pages, 1);
+  assert(pdf.getPage(0).getWidth() > pdf.getPage(0).getHeight());
+  assert(result.bytes.length < 1024 * 1024);
+  assert.deepEqual(photo, original);
+});
+test("nadmierna rozdzielczość ma odrębny komunikat, a uszkodzone zdjęcia są odrzucane", async () => {
+  const huge = await sharp({
+    create: { width: 2, height: 2, channels: 3, background: "white" },
+  }).jpeg().toBuffer();
+  // Declare a 256 MP image in a tiny JPEG header: reject before pixel decoding.
+  const frame = huge.indexOf(Buffer.from([0xff, 0xc0]));
+  assert(frame > 0);
+  huge.writeUInt16BE(16000, frame + 5);
+  huge.writeUInt16BE(16000, frame + 7);
+  await assert.rejects(
+    attachmentPdf("photos", [
+      { name: "huge.jpg", type: "image/jpeg", bytes: huge },
+    ]),
+    (e) => e.status === 413 && /240 megapikseli/.test(e.message),
+  );
+  await assert.rejects(
+    attachmentPdf("photos", [
+      { name: "damaged.jpg", type: "image/jpeg", bytes: Buffer.from("bad") },
+    ]),
+    (e) => e.status === 422 && /uszkodzony lub niekompletny/.test(e.message),
+  );
+});
 test("karta urządzenia pochodzi ze sprzedaży; wpis maila nie udostępnia linku dokumentów", () => {
   assert.deepEqual(
     storageReference({
