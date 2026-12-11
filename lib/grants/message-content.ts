@@ -38,7 +38,7 @@ export function grantMailHtml(url: string) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
   const font =
-    "font-family:'Helvetica Neue Light','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:10px;font-weight:300;line-height:15px;";
+    "font-family:'Helvetica Neue Light','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:9.5pt;font-weight:300;line-height:14.25pt;";
   const paragraph = `style="${font}margin:0 0 15px;"`;
   if (isPortalUrl(url))
     return `<div lang="pl" style="${font}color:#18354c;max-width:560px;">
