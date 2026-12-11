@@ -171,6 +171,12 @@
 .textLink {
   color: #0069ad;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.page svg {
+  flex-shrink: 0;
 }
 .steps {
   display: grid;
@@ -298,12 +304,17 @@
   border-radius: 9px;
 }
 .download {
-  border: 1px solid #a8cbe2;
-  color: #0069ad;
-  background: white;
+  border: 1px solid #0069ad;
+  color: white;
+  background: #0069ad;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
 }
-.download:hover {
-  background: #eef6fc;
+.download:hover:not(:disabled) {
+  background: #005388;
 }
 .upload {
   background: #187b36;
@@ -312,8 +323,14 @@
   display: grid;
   place-items: center;
 }
-.upload:hover {
+.upload:hover:not(.disabled) {
   background: #11612a;
+}
+.upload > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
 }
 .upload input {
   position: absolute;
@@ -323,9 +340,18 @@
   opacity: 0;
   cursor: pointer;
 }
-.disabled {
-  opacity: 0.5;
-  cursor: default;
+.upload.disabled {
+  background: #edf1f5;
+  color: #617284;
+  cursor: not-allowed;
+}
+.upload input:disabled {
+  cursor: not-allowed;
+}
+.downloadStatus {
+  font-size: 12px;
+  color: #506a7d;
+  margin: 12px 0 0;
 }
 .receipt {
   border-top: 1px solid #dce5ed;

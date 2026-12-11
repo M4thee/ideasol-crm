@@ -7,11 +7,45 @@ type Document = {
   id: string;
   name: string;
   fileName: string;
+  revision: string;
   uploads: Upload[];
 };
 type Package = { expiresAt: string; documents: Document[] };
 const signingUrl =
   "https://www.gov.pl/web/gov/podpisz-dokument-elektronicznie-wykorzystaj-podpis-zaufany";
+const downloadKey = (token: string) => `ideasol:grant-downloads:${token}`;
+function savedDownloads(token: string): Record<string, string> {
+  try {
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(downloadKey(token)) || "{}",
+    );
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(
+      Object.entries(saved).filter(([, value]) => typeof value === "string"),
+    );
+  } catch {
+    return {};
+  }
+}
+function TransferIcon({ upload = false }: { upload?: boolean }) {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 16v4h16v-4" />
+      <path d={upload ? "M12 16V4m-5 5 5-5 5 5" : "M12 4v12m-5-5 5 5 5-5"} />
+    </svg>
+  );
+}
 class PortalError extends Error {
   constructor(
     message: string,
@@ -29,15 +63,20 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [uploading, setUploading] = useState<string | null>(null),
+    [downloading, setDownloading] = useState<string | null>(null),
+    [downloaded, setDownloaded] = useState<Record<string, string>>({}),
+    [downloadError, setDownloadError] = useState<Record<string, string>>({}),
     [progress, setProgress] = useState(0),
     [uploadError, setUploadError] = useState<Record<string, string>>({});
   const mounted = useRef(true),
+    downloadRequest = useRef<AbortController | null>(null),
     xhr = useRef<XMLHttpRequest | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       xhr.current?.abort();
+      downloadRequest.current?.abort();
     };
   }, []);
   async function request<T>(suffix = "", init: RequestInit = {}): Promise<T> {
@@ -70,8 +109,10 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
     })
       .then(async (r) => {
         const d = await r.json();
-        if (r.ok) setPack(d);
-        else if (r.status !== 401)
+        if (r.ok) {
+          setPack(d);
+          setDownloaded(savedDownloads(token));
+        } else if (r.status !== 401)
           setError(
             d.error || "Link jest nieaktywny. Skontaktuj się z IdeaSol.",
           );
@@ -98,6 +139,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       });
       setPassword("");
       setPack(await request<Package>());
+      setDownloaded(savedDownloads(token || ""));
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Nie udało się otworzyć dokumentów.",
@@ -118,8 +160,68 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       setBusy(false);
     }
   }
+  async function download(doc: Document) {
+    if (downloadRequest.current || !token) return;
+    const controller = new AbortController();
+    downloadRequest.current = controller;
+    setDownloading(doc.id);
+    setDownloadError((prev) => ({ ...prev, [doc.id]: "" }));
+    try {
+      const response = await fetch(`${base}/documents/${doc.id}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        if (response.status === 401) setPack(null);
+        const data = await response.json().catch(() => ({}));
+        throw new PortalError(
+          data.error || "Nie udało się pobrać pliku. Spróbuj ponownie.",
+          response.status,
+        );
+      }
+      const blob = await response.blob();
+      if (!blob.size || !blob.type.startsWith("application/pdf"))
+        throw new Error("Nie udało się pobrać pliku PDF. Spróbuj ponownie.");
+      if (!mounted.current || controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.fileName;
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+      const next = {
+        ...savedDownloads(token),
+        ...downloaded,
+        [doc.id]: doc.revision,
+      };
+      setDownloaded(next);
+      try {
+        localStorage.setItem(downloadKey(token), JSON.stringify(next));
+      } catch {
+        // A blocked browser store must not prevent this session's upload.
+      }
+    } catch (e) {
+      if (mounted.current && !controller.signal.aborted) {
+        const message =
+          e instanceof Error
+            ? e.message
+            : "Nie udało się pobrać pliku. Spróbuj ponownie.";
+        setDownloadError((prev) => ({ ...prev, [doc.id]: message }));
+        if (e instanceof PortalError && e.status === 401) setError(message);
+      }
+    } finally {
+      downloadRequest.current = null;
+      if (mounted.current) setDownloading(null);
+    }
+  }
   async function upload(doc: Document, file: File) {
-    if (uploading) return;
+    if (uploading || downloaded[doc.id] !== doc.revision) return;
     if (
       !file.name.toLowerCase().endsWith(".pdf") ||
       file.size < 1 ||
@@ -288,12 +390,12 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           <>
             <div className={styles.toolbar}>
               <a href={`${base}/instruction`} className={styles.textLink}>
-                ↓ Instrukcja podpisania (PDF)
+                <TransferIcon /> Instrukcja podpisania (PDF)
               </a>
               <button
                 type="button"
                 onClick={lock}
-                disabled={busy || !!uploading}
+                disabled={busy || !!uploading || !!downloading}
               >
                 Zamknij dostęp
               </button>
@@ -356,17 +458,23 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                     </span>
                   </div>
                   <div className={styles.actions}>
-                    <a
+                    <button
+                      type="button"
                       className={styles.download}
-                      href={`${base}/documents/${doc.id}`}
+                      onClick={() => void download(doc)}
+                      disabled={!!downloading}
+                      aria-busy={downloading === doc.id}
                     >
-                      ↓ Pobierz do podpisu
-                    </a>
+                      <TransferIcon />
+                      {downloading === doc.id
+                        ? "Pobieranie…"
+                        : "Pobierz do podpisu"}
+                    </button>
                     <label
-                      className={`${styles.upload} ${uploading ? styles.disabled : ""}`}
+                      className={`${styles.upload} ${uploading || downloaded[doc.id] !== doc.revision ? styles.disabled : ""}`}
                     >
                       <span>
-                        ↑{" "}
+                        <TransferIcon upload />
                         {doc.uploads.length
                           ? "Wgraj poprawioną wersję"
                           : "Wgraj podpisany PDF"}
@@ -375,7 +483,10 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                         aria-label={`Wgraj podpisany PDF: ${doc.name}`}
                         type="file"
                         accept=".pdf,application/pdf"
-                        disabled={!!uploading}
+                        disabled={
+                          !!uploading || downloaded[doc.id] !== doc.revision
+                        }
+                        aria-describedby={`download-status-${doc.id}`}
                         onChange={(e) => {
                           const f = e.currentTarget.files?.[0];
                           e.currentTarget.value = "";
@@ -384,6 +495,20 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                       />
                     </label>
                   </div>
+                  <p
+                    id={`download-status-${doc.id}`}
+                    className={styles.downloadStatus}
+                    role="status"
+                  >
+                    {downloaded[doc.id] === doc.revision
+                      ? "Po podpisaniu dokumentu możesz wgrać go tutaj."
+                      : "Najpierw pobierz ten dokument, aby odblokować wgrywanie."}
+                  </p>
+                  {downloadError[doc.id] && (
+                    <p role="alert" className={styles.error}>
+                      {downloadError[doc.id]}
+                    </p>
+                  )}
                   {uploading === doc.id && (
                     <div className={styles.uploadProgress} role="status">
                       <progress value={progress} max={100} />

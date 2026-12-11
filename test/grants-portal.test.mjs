@@ -384,6 +384,7 @@ test("preparation is idempotent and credentials never leak through the document 
     assert.equal(r.status, 200);
     const data = await r.json();
     assert.equal(data.documents.length, 3);
+    assert.equal(data.documents[0].revision, c.documents[0].sha256);
     assert.ok(
       !JSON.stringify(data).match(/password|token_hash|path|client_id|data/),
     );

@@ -19,6 +19,7 @@ export async function GET(
           id: d.id,
           name: d.name,
           fileName: d.fileName,
+          revision: d.sha256,
           uploads: uploads.filter((u) => u.document_id === d.id),
         })),
       },
