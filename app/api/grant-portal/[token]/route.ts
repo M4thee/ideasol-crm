@@ -1,3 +1,8 @@
+import { CLIENT_DOCUMENTS } from "@/lib/grants/client-document-spec";
+import {
+  requestedDocument,
+  isCurrentAdditionalUpload,
+} from "@/lib/grants/portal/additional-spec";
 import {
   authorizedPortal,
   receivedUploads,
@@ -15,6 +20,20 @@ export async function GET(
     return Response.json(
       {
         expiresAt: p.expires_at,
+        additionalDocuments: CLIENT_DOCUMENTS.map((d) => ({
+          id: d.id,
+          name: d.title,
+          requested: requestedDocument(p, d.id),
+          uploads: uploads
+            .filter(
+              (u) => u.document_id === d.id && isCurrentAdditionalUpload(p, u),
+            )
+            .map((u) => ({
+              id: u.id,
+              file_name: u.file_name,
+              received_at: u.received_at,
+            })),
+        })),
         documents: p.documents.map((d) => ({
           id: d.id,
           name: d.name,

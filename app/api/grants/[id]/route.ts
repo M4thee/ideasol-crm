@@ -1,3 +1,4 @@
+import { isCurrentAdditionalUpload } from "@/lib/grants/portal/additional-spec";
 import { grantSource } from "@/lib/grants/source";
 import { applyGrantContractCost } from "@/lib/grants/prefill";
 import { grantAttorneyData } from "@/lib/grants/attorneys";
@@ -34,7 +35,9 @@ export async function GET(request: Request, context: Context) {
       d?.sharing_mode === "portal"
         ? await supabaseAdmin
             .from("grant_portals")
-            .select("active,expires_at,version")
+            .select(
+              "active,expires_at,version,case_id,supporting_revision,client_document_requests",
+            )
             .eq("case_id", c.id)
             .maybeSingle()
         : null;
@@ -56,15 +59,26 @@ export async function GET(request: Request, context: Context) {
         delivery: d
           ? {
               sharing_mode: d.sharing_mode,
+              requested_documents: portal?.data?.client_document_requests || [],
               received_documents: uploads.map((upload) => ({
                 ...upload,
                 current_version:
                   c.version === c.generated_version &&
-                  c.documents.some(
-                    (doc: { id: string; sha256: string }) =>
-                      doc.id === upload.document_id &&
-                      doc.sha256 === upload.source_sha256,
-                  ),
+                  ((portal?.data &&
+                    isCurrentAdditionalUpload(
+                      {
+                        case_id: c.id,
+                        version: c.version,
+                        supporting_revision: c.supporting_revision,
+                        client_document_requests: c.client_document_requests,
+                      },
+                      upload,
+                    )) ||
+                    c.documents.some(
+                      (doc: { id: string; sha256: string }) =>
+                        doc.id === upload.document_id &&
+                        doc.sha256 === upload.source_sha256,
+                    )),
               })),
               portal_expires_at: portal?.data?.expires_at || null,
               archive_error: d.archive_error,

@@ -1,4 +1,5 @@
 "use client";
+import { isClientDocument } from "@/lib/grants/client-document-spec";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
@@ -69,6 +70,7 @@ export default function GrantAttachments({
   const inputRef = useRef<HTMLInputElement>(null);
   const s = ATTACHMENT_SECTIONS[index];
   const selected = files[s.id] || [];
+  const clientRequested = !!c.client_document_requests?.includes(s.id);
   const doc = c.supporting_documents?.find((d) => d.kind === s.id);
   const catalogPending = s.id === "product" && useCatalog;
   const pending =
@@ -201,6 +203,32 @@ export default function GrantAttachments({
           </p>
         </div>
       </div>
+      {isClientDocument(s.id) && !doc && (
+        <label className="mt-6 flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-800 dark:bg-blue-950">
+          <input
+            type="checkbox"
+            checked={clientRequested}
+            disabled={busy || locked || selected.length > 0}
+            className="mt-1 h-5 w-5 shrink-0 accent-blue-700"
+            onChange={(e) => {
+              const requested = e.target.checked;
+              void run("Zapisuję wybór…", () =>
+                mutate(s.id, "request-client", { requested }),
+              );
+            }}
+          />
+          <span>
+            <span className="block font-semibold">
+              Do uzupełnienia przez klienta
+            </span>
+            <span className="mt-1 block text-sm text-slate-600 dark:text-slate-300">
+              Klient będzie mógł przesłać{" "}
+              {s.id === "photos" ? "zdjęcia" : "brakujące pliki"} na swojej
+              stronie dokumentów.
+            </span>
+          </span>
+        </label>
+      )}
       {doc && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950">
           <div>
@@ -223,7 +251,7 @@ export default function GrantAttachments({
             >
               Pobierz PDF
             </button>
-            {!locked && (
+            {!locked && !clientRequested && (
               <button
                 type="button"
                 className={`${secondary} border-red-200 text-red-700 dark:text-red-300`}
@@ -252,7 +280,7 @@ export default function GrantAttachments({
           )}
         </div>
       )}
-      {!locked && (
+      {!locked && !clientRequested && (
         <>
           {s.id === "product" && c.source_sale_id && (
             <button
@@ -413,7 +441,7 @@ export default function GrantAttachments({
           ← Wstecz
         </button>
         <div className="flex flex-wrap items-center gap-3">
-          {!doc && !selected.length && !catalogPending && (
+          {!doc && !selected.length && !catalogPending && !clientRequested && (
             <button
               type="button"
               disabled={busy}
@@ -427,7 +455,12 @@ export default function GrantAttachments({
             type="button"
             className={`${button} min-w-32`}
             disabled={
-              busy || (!doc && !selected.length && !catalogPending && !locked)
+              busy ||
+              (!doc &&
+                !selected.length &&
+                !catalogPending &&
+                !locked &&
+                !clientRequested)
             }
             onClick={next}
           >

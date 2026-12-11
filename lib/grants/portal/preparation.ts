@@ -77,6 +77,11 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
   if (
     previous.data &&
     (previous.data.version !== c.version ||
+      ((previous.data.client_document_requests?.length ||
+        c.client_document_requests?.length) &&
+        (previous.data.supporting_revision !== c.supporting_revision ||
+          JSON.stringify(previous.data.client_document_requests || []) !==
+            JSON.stringify(c.client_document_requests || []))) ||
       !Array.isArray(previous.data.documents) ||
       previous.data.documents.length !== docs.length ||
       docs.some(
@@ -186,6 +191,8 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
         previous.data?.password_hash || (await hashPassword(newToken())),
       version: c.version,
       documents: docs,
+      supporting_revision: c.supporting_revision,
+      client_document_requests: c.client_document_requests || [],
       ...(!previous.data
         ? {
             active: true,

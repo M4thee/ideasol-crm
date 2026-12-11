@@ -657,3 +657,33 @@
   opacity: 0.6;
   cursor: default;
 }
+
+.fileQueue {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0;
+}
+.fileQueue li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid #dce7ef;
+}
+.fileQueue span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fileQueue button {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: #0069ad;
+  padding: 10px;
+  cursor: pointer;
+}
+.fileQueue button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

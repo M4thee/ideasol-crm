@@ -1,4 +1,5 @@
 export type SignatureStatus =
+  | "not_required"
   | "pending"
   | "checking"
   | "verified"
@@ -21,6 +22,7 @@ export type SignatureCheck = {
   } | null;
 };
 export const signatureLabels: Record<SignatureStatus, string> = {
+  not_required: "Dostarczono",
   pending: "Oczekuje na weryfikację",
   checking: "Sprawdzamy podpis",
   verified: "Podpis zweryfikowany",

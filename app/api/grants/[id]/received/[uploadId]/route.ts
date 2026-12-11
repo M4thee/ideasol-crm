@@ -1,3 +1,4 @@
+import { isClientDocument } from "@/lib/grants/client-document-spec";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   grantActor,
@@ -29,7 +30,8 @@ export async function GET(
     if (r.error) throw new GrantError("Nie udało się odczytać dokumentu.", 503);
     if (
       !u ||
-      !DOCUMENT_IDS.includes(u.document_id) ||
+      (!DOCUMENT_IDS.includes(u.document_id) &&
+        !isClientDocument(u.document_id)) ||
       u.path !== `${c.id}/${u.document_id}/${uploadId}.pdf`
     )
       throw new GrantError("Nie znaleziono pliku.", 404);

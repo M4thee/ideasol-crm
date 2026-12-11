@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import PortalAdditionalDocuments, {
+  type AdditionalDocument,
+} from "./PortalAdditionalDocuments";
 import styles from "./portal.module.css";
 import {
   signatureDescription,
@@ -20,7 +23,11 @@ type Document = {
   revision: string;
   uploads: Upload[];
 };
-type Package = { expiresAt: string; documents: Document[] };
+type Package = {
+  expiresAt: string;
+  documents: Document[];
+  additionalDocuments?: AdditionalDocument[];
+};
 const signingUrl =
   "https://www.gov.pl/web/gov/podpisz-dokument-elektronicznie-wykorzystaj-podpis-zaufany";
 const downloadKey = (token: string) => `ideasol:grant-downloads:${token}`;
@@ -782,11 +789,25 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                 GOV.pl otworzy się w nowej karcie. Ta strona pozostanie otwarta.
               </small>
             </section>
+            <PortalAdditionalDocuments
+              documents={pack.additionalDocuments || []}
+              base={base}
+              request={request}
+              uploading={uploading}
+              onUploading={setUploading}
+              onComplete={async () => {
+                const updated = await request<Package>();
+                if (mounted.current) setPack(updated);
+              }}
+            />
             <div className={styles.note} role="status">
-              {received === 3 ? (
+              {received === 3 &&
+              !(pack.additionalDocuments || []).some(
+                (d) => d.requested && !d.uploads.length,
+              ) ? (
                 <>
                   <strong>
-                    Dziękujemy! Otrzymaliśmy wszystkie trzy dokumenty.
+                    Dziękujemy! Otrzymaliśmy wszystkie wymagane dokumenty.
                   </strong>
                   <p>
                     Zespół IdeaSol sprawdzi przesłane pliki. W razie potrzeby

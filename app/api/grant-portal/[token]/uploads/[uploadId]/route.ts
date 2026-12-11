@@ -1,3 +1,4 @@
+import { isCurrentAdditionalUpload } from "@/lib/grants/portal/additional-spec";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { GrantError, uuid } from "@/lib/grants/auth";
 import {
@@ -25,7 +26,10 @@ export async function GET(
     if (r.error) throw new GrantError("Nie udało się odczytać dokumentu.", 503);
     if (
       !r.data ||
-      !p.documents.some((d) => d.id === r.data.document_id) ||
+      (!p.documents.some(
+        (d) => d.id === r.data.document_id && d.sha256 === r.data.source_sha256,
+      ) &&
+        !isCurrentAdditionalUpload(p, r.data)) ||
       r.data.path !== `${p.case_id}/${r.data.document_id}/${uploadId}.pdf`
     )
       throw new GrantError("Nie znaleziono pliku.", 404);

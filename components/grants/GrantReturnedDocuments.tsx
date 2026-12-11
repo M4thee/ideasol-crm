@@ -1,4 +1,5 @@
 "use client";
+import { CLIENT_DOCUMENTS } from "@/lib/grants/client-document-spec";
 import { useState, useEffect, useRef } from "react";
 import {
   signatureDescription,
@@ -11,12 +12,14 @@ export default function GrantReturnedDocuments({
   documents,
   uploads,
   expiresAt,
+  requestedDocuments = [],
   onRefresh,
 }: {
   caseId: string;
   documents: { id: string; name: string }[];
   uploads: NonNullable<Delivery["received_documents"]>;
   expiresAt?: string | null;
+  requestedDocuments?: string[];
   onRefresh: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false),
@@ -254,6 +257,62 @@ export default function GrantReturnedDocuments({
           );
         })}
       </div>
+      {!!requestedDocuments.length && (
+        <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-700">
+          <h4 className="font-semibold">
+            Załączniki do uzupełnienia przez klienta
+          </h4>
+          {CLIENT_DOCUMENTS.filter((doc) =>
+            requestedDocuments.includes(doc.id),
+          ).map((doc) => {
+            const files = uploads.filter(
+              (u) => u.document_id === doc.id && u.current_version,
+            );
+            return (
+              <div
+                key={doc.id}
+                className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700"
+              >
+                <div className="flex flex-wrap justify-between gap-2">
+                  <strong>{doc.title}</strong>
+                  <span
+                    className={
+                      files.length
+                        ? "text-emerald-700 dark:text-emerald-300"
+                        : "text-amber-700 dark:text-amber-300"
+                    }
+                  >
+                    {files.length ? "✓ Dostarczono" : "Oczekujemy na klienta"}
+                  </span>
+                </div>
+                {files.map((file, i) => (
+                  <div
+                    key={file.id}
+                    className="mt-3 flex flex-wrap items-center gap-3 text-sm"
+                  >
+                    <button
+                      type="button"
+                      className="break-all text-left text-blue-700 underline dark:text-blue-300"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() => download(file.id, file.file_name))
+                      }
+                    >
+                      {file.file_name}
+                      {i > 0 ? " (poprzednia wersja)" : ""}
+                    </button>
+                    <time dateTime={file.received_at}>
+                      {new Date(file.received_at).toLocaleString("pl-PL", {
+                        timeZone: "Europe/Warsaw",
+                      })}
+                    </time>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {expiresAt && (
         <p className="mt-4 text-xs text-slate-500">
           Link klienta aktywny do{" "}

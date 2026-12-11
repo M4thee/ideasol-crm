@@ -888,7 +888,13 @@ export default function GrantEditor({
                               <p
                                 className={`mt-0.5 text-xs ${document ? "text-slate-500 dark:text-slate-400" : "font-medium text-amber-700 dark:text-amber-300"}`}
                               >
-                                {document ? "PDF gotowy" : "Brakuje dokumentu"}
+                                {document
+                                  ? "PDF gotowy"
+                                  : saved.client_document_requests?.includes(
+                                        section.id,
+                                      )
+                                    ? "Do uzupełnienia przez klienta"
+                                    : "Brakuje dokumentu"}
                               </p>
                             </div>
                           </div>
@@ -1170,6 +1176,7 @@ export default function GrantEditor({
                     documents={saved.documents}
                     uploads={delivery.received_documents || []}
                     expiresAt={delivery.portal_expires_at}
+                    requestedDocuments={delivery.requested_documents || []}
                     onRefresh={refresh}
                   />
                 )}
@@ -1193,7 +1200,9 @@ export default function GrantEditor({
                       </div>
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">
-                          {delivery?.sharing_mode === "onedrive" ? "SMS · hasło do dokumentów" : "SMS · kod na żądanie klienta"}
+                          {delivery?.sharing_mode === "onedrive"
+                            ? "SMS · hasło do dokumentów"
+                            : "SMS · kod na żądanie klienta"}
                         </dt>
                         <dd className="mt-1 font-medium">
                           {saved.data.phone || "Brak numeru"}
@@ -1262,7 +1271,10 @@ export default function GrantEditor({
                           />
                           <span className="text-sm leading-6">
                             Sprawdziłem dokumenty i dane kontaktowe. Chcę wysłać
-                            klientowi link i instrukcję e-mailem. {delivery?.sharing_mode === "onedrive" ? "Hasło otrzyma SMS-em." : "Jednorazowy kod SMS klient zamówi na stronie dokumentów."}
+                            klientowi link i instrukcję e-mailem.{" "}
+                            {delivery?.sharing_mode === "onedrive"
+                              ? "Hasło otrzyma SMS-em."
+                              : "Jednorazowy kod SMS klient zamówi na stronie dokumentów."}
                           </span>
                         </label>
                         <button
@@ -1295,7 +1307,9 @@ export default function GrantEditor({
                                   }),
                                 });
                                 setNotice(
-                                  delivery?.sharing_mode === "onedrive" ? "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em." : "Wysłano klientowi link i instrukcję e-mailem. Kod SMS otrzyma po kliknięciu „Wyślij kod” na swojej stronie dokumentów.",
+                                  delivery?.sharing_mode === "onedrive"
+                                    ? "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em."
+                                    : "Wysłano klientowi link i instrukcję e-mailem. Kod SMS otrzyma po kliknięciu „Wyślij kod” na swojej stronie dokumentów.",
                                 );
                               } finally {
                                 setConfirmed(false);

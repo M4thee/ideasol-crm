@@ -36,6 +36,7 @@ export type PreparedCase = {
   version: number;
   generated_version: number | null;
   supporting_revision: number;
+  client_document_requests?: string[];
   documents: Document[];
   supporting_documents?: GrantAttachment[];
   data: Record<string, string>;
@@ -60,6 +61,9 @@ export function grantPackageFingerprint(c: PreparedCase) {
         c.supporting_revision,
         files,
         ...(hasSplitGrantFolders(c) ? [2] : []),
+        ...(c.client_document_requests?.length
+          ? [[...c.client_document_requests].sort()]
+          : []),
       ]),
     )
     .digest("hex");

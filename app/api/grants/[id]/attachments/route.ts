@@ -1,3 +1,7 @@
+import {
+  clientDocumentRequests,
+  isClientDocument,
+} from "@/lib/grants/client-document-spec";
 import { createHash, randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
@@ -52,7 +56,7 @@ export async function POST(
     const section = attachmentSection(ticket?.kind || body.kind);
     if (
       (!section && body.action !== "reset") ||
-      !["finalize", "remove", "catalog", "reset"].includes(
+      !["finalize", "remove", "catalog", "reset", "request-client"].includes(
         String(body.action),
       ) ||
       (body.action === "catalog" && section?.id !== "product")
@@ -63,6 +67,22 @@ export async function POST(
       ticket?.revision ?? body.revision,
       ticket?.version ?? body.version,
     );
+    const requested = new Set(
+      clientDocumentRequests(c.client_document_requests),
+    );
+    if (body.action === "request-client") {
+      if (!isClientDocument(body.kind) || typeof body.requested !== "boolean")
+        throw new GrantError("Niepoprawna sekcja dokumentów.", 422);
+      if (body.requested && documents.some((d) => d.kind === body.kind))
+        throw new GrantError(
+          "Dokument jest już gotowy. Usuń go, zanim poprosisz klienta o uzupełnienie.",
+          409,
+        );
+      if (body.requested) requested.add(body.kind);
+      else requested.delete(body.kind);
+    } else if (body.action === "reset") requested.clear();
+    else if (section && isClientDocument(section.id))
+      requested.delete(section.id);
     caseId = c.id;
     const claimId = randomUUID();
     const claim = await supabaseAdmin
@@ -87,8 +107,10 @@ export async function POST(
     let next =
       body.action === "reset"
         ? []
-        : documents.filter((d) => d.kind !== section!.id);
-    if (body.action !== "remove" && body.action !== "reset" && section) {
+        : body.action === "request-client"
+          ? documents
+          : documents.filter((d) => d.kind !== section!.id);
+    if (["finalize", "catalog"].includes(String(body.action)) && section) {
       const inputs: PdfInput[] = [];
       let sources: AttachmentFile[] = [],
         productName: string | undefined;
@@ -158,6 +180,7 @@ export async function POST(
       .from("grant_cases")
       .update({
         supporting_documents: next,
+        client_document_requests: clientDocumentRequests([...requested]),
         supporting_revision: c.supporting_revision + 1,
         updated_by: actor.id,
         updated_at: new Date().toISOString(),

@@ -25,6 +25,8 @@ export type Portal = {
   password_hash: string;
   version: number;
   documents: PortalDocument[];
+  supporting_revision?: number;
+  client_document_requests?: string[];
   active: boolean;
   expires_at: string;
   recipient_phone: string;
@@ -52,7 +54,7 @@ export function requireOrigin(request: Request) {
   if (!sameOrigin(request))
     throw new GrantError("Odśwież stronę i spróbuj ponownie.", 403);
 }
-export async function portalJson(request: Request) {
+export async function portalJson(request: Request, maxBytes = 4096) {
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     throw new GrantError("Niepoprawne żądanie.", 400);
   const reader = request.body?.getReader();
@@ -63,7 +65,7 @@ export async function portalJson(request: Request) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 4096) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new GrantError("Żądanie jest zbyt duże.", 413);
     }
@@ -136,7 +138,9 @@ export async function loadPortal(token: string): Promise<Portal> {
     );
   const c = await supabaseAdmin
     .from("grant_cases")
-    .select("version,generated_version,documents,data")
+    .select(
+      "version,generated_version,documents,data,supporting_revision,client_document_requests",
+    )
     .eq("id", p.case_id)
     .maybeSingle();
   if (c.error) throw new GrantError("Dokumenty są chwilowo niedostępne.", 503);
@@ -158,6 +162,17 @@ export async function loadPortal(token: string): Promise<Portal> {
           (o) => o.id === d.id && o.path === d.path && o.sha256 === d.sha256,
         ),
     )
+  )
+    throw new GrantError(
+      "Dokumenty są aktualizowane. Spróbuj ponownie później.",
+      409,
+    );
+  if (
+    (p.client_document_requests?.length ||
+      c.data.client_document_requests?.length) &&
+    (p.supporting_revision !== c.data.supporting_revision ||
+      JSON.stringify([...(p.client_document_requests || [])].sort()) !==
+        JSON.stringify([...(c.data.client_document_requests || [])].sort()))
   )
     throw new GrantError(
       "Dokumenty są aktualizowane. Spróbuj ponownie później.",

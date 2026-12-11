@@ -55,31 +55,32 @@ let smsFailure = false;
 
 const security = await import("../lib/grants/portal/security.ts");
 const { supabaseAdmin } = await import("../lib/supabase/admin.ts");
-const { prepareGrantPortal } = await import(
-  "../lib/grants/portal/preparation.ts"
-);
+const { prepareGrantPortal } =
+  await import("../lib/grants/portal/preparation.ts");
 const { grantFolderLink } = await import("../lib/grants/folder-link.ts");
-const { grantMailText, grantMailHtml } = await import(
-  "../lib/grants/message-content.ts"
-);
-const { portalInstructionPdf } = await import(
-  "../lib/grants/portal/instruction.ts"
-);
+const { grantMailText, grantMailHtml } =
+  await import("../lib/grants/message-content.ts");
+const { portalInstructionPdf } =
+  await import("../lib/grants/portal/instruction.ts");
 const { portalManifest } = await import("../lib/grants/portal/server.ts");
-const { grantPassword, validGrantPassword } = await import(
-  "../lib/grants/secret.ts"
-);
+const { grantPassword, validGrantPassword } =
+  await import("../lib/grants/secret.ts");
 const login = await import("../app/api/grant-portal/[token]/login/route.ts");
 const codes = await import("../app/api/grant-portal/[token]/code/route.ts");
 const otp = await import("../lib/grants/portal/otp.ts");
 const listing = await import("../app/api/grant-portal/[token]/route.ts");
-const document = await import(
-  "../app/api/grant-portal/[token]/documents/[documentId]/route.ts"
-);
+const document =
+  await import("../app/api/grant-portal/[token]/documents/[documentId]/route.ts");
 const upload = await import("../app/api/grant-portal/[token]/uploads/route.ts");
-const receipt = await import(
-  "../app/api/grant-portal/[token]/uploads/[uploadId]/route.ts"
-);
+const receipt =
+  await import("../app/api/grant-portal/[token]/uploads/[uploadId]/route.ts");
+const additional =
+  await import("../app/api/grant-portal/[token]/additional/route.ts");
+const { decryptGrantSecret } = await import("../lib/grants/secret.ts");
+const { additionalSourceHash } =
+  await import("../lib/grants/portal/additional-spec.ts");
+const { PDFDocument } = await import("pdf-lib");
+const { default: sharp } = await import("sharp");
 const original = Buffer.from("%PDF-1.7\nSynthetic unsigned fixture\n%%EOF");
 const signed = Buffer.from(
   "%PDF-1.7\nSynthetic changed fixture (NOT a real signature)\n%%EOF",
@@ -168,6 +169,23 @@ function harness(c = fixture()) {
         filters.push((r) => r[k] !== v && r[k] !== undefined);
         return q;
       },
+      or(expression) {
+        const conditions = expression.split(",");
+        filters.push((row) =>
+          conditions.some((condition) => {
+            const [key, op, ...tail] = condition.split(".");
+            const value = tail.join(".");
+            return op === "is"
+              ? row[key] == null
+              : Date.parse(row[key]) < Date.parse(value);
+          }),
+        );
+        return q;
+      },
+      in(key, values) {
+        filters.push((row) => values.includes(row[key]));
+        return q;
+      },
       order() {
         return q;
       },
@@ -254,8 +272,16 @@ function harness(c = fixture()) {
         error: b ? null : Error("Not found"),
       };
     },
+    async upload(path, bytes) {
+      objects.set(bucket + "/" + path, Buffer.from(bytes));
+      return { data: { path }, error: null };
+    },
+    async remove(paths) {
+      for (const path of paths) objects.delete(bucket + "/" + path);
+      return { data: [], error: null };
+    },
     async createSignedUploadUrl(path, options) {
-      assert.equal(bucket, security.SIGNED_BUCKET);
+      assert.ok([security.SIGNED_BUCKET, "grant-attachments"].includes(bucket));
       assert.equal(options.upsert, false);
       return {
         data: { signedUrl: "https://test.supabase.co/upload/" + path },
@@ -900,9 +926,8 @@ test("public pages never redirect to CRM login, including maintenance; the new s
   }
 });
 test("internal archive never creates sharing links and an archive failure does not invalidate the portal", async () => {
-  const { archivePortalPackage } = await import(
-    "../lib/grants/portal/archive.ts"
-  );
+  const { archivePortalPackage } =
+    await import("../lib/grants/portal/archive.ts");
   const { GrantOneDrive } = await import("../lib/grants/onedrive.ts");
   const c = fixture(),
     h = harness(c),
@@ -1154,6 +1179,360 @@ test("OTP rejects a changed recipient and never routes authentication codes to a
   } finally {
     process.env.SMS_TEST_MODE = "false";
     delete process.env.SMS_TEST_PHONE;
+    h.restore();
+  }
+});
+
+test("additional files: five supported sections, no product card or internal file exposure", async () => {
+  const c = {
+      ...fixture(),
+      client_document_requests: ["invoices", "photos", "osd"],
+    },
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      cookie = await open(secret);
+    const res = await listing.GET(
+      req(secret.token, "", { cookie }),
+      ctx(secret.token),
+    );
+    const body = await res.json();
+    assert.deepEqual(
+      body.additionalDocuments.map((d) => d.id),
+      ["invoices", "payments", "osd", "photos", "bank"],
+    );
+    assert.deepEqual(
+      body.additionalDocuments.filter((d) => d.requested).map((d) => d.id),
+      ["invoices", "osd", "photos"],
+    );
+    for (const d of body.additionalDocuments) {
+      assert.deepEqual(d.uploads, []);
+      assert.equal(d.path, undefined);
+    }
+    for (const id of ["product", "bank", "payments", "dnsh", "../invoices"]) {
+      const denied = await additional.POST(
+        req(secret.token, "/additional", {
+          method: "POST",
+          cookie,
+          body: { documentId: id, files: [{ name: "x.pdf", size: 50 }] },
+        }),
+        ctx(secret.token),
+      );
+      assert.equal(denied.status, 403, id);
+    }
+    const anon = await additional.POST(
+      req(secret.token, "/additional", {
+        method: "POST",
+        body: { documentId: "osd" },
+      }),
+      ctx(secret.token),
+    );
+    assert.equal(anon.status, 401);
+    const csrf = await additional.POST(
+      req(secret.token, "/additional", {
+        method: "POST",
+        cookie,
+        origin: "https://evil.invalid",
+        body: { documentId: "osd" },
+      }),
+      ctx(secret.token),
+    );
+    assert.equal(csrf.status, 403);
+  } finally {
+    h.restore();
+  }
+});
+
+test("client invoices and photos become private PDFs, appear in CRM records and never trigger signature checks", async () => {
+  const c = {
+      ...fixture(),
+      client_document_requests: [
+        "invoices",
+        "photos",
+        "osd",
+        "bank",
+        "payments",
+      ],
+    },
+    h = harness(c);
+  let checks = 0;
+  globalThis.__grantAfter = () => checks++;
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      cookie = await open(secret);
+    const pdf = await PDFDocument.create();
+    pdf.addPage([200, 300]);
+    const pdfBytes = Buffer.from(await pdf.save());
+    const imageBytes = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: "#008844" },
+    })
+      .png()
+      .toBuffer();
+    for (const kind of c.client_document_requests) {
+      const file =
+        kind === "photos"
+          ? { name: "instalacja.png", bytes: imageBytes }
+          : { name: "dokument.pdf", bytes: pdfBytes };
+      const prepared = await additional.POST(
+        req(secret.token, "/additional", {
+          method: "POST",
+          cookie,
+          body: {
+            documentId: kind,
+            files: [1, 2].map((n) => ({
+              name: n + file.name,
+              size: file.bytes.length,
+            })),
+          },
+        }),
+        ctx(secret.token),
+      );
+      assert.equal(prepared.status, 200, await prepared.clone().text());
+      const data = await prepared.json(),
+        ticket = decryptGrantSecret(data.ticket, `grant-client-upload:${c.id}`);
+      assert.equal(data.uploads.length, 2);
+      for (const f of ticket.files)
+        h.objects.set("grant-attachments/" + f.path, file.bytes);
+      const finish = () =>
+        additional.PATCH(
+          req(secret.token, "/additional", {
+            method: "PATCH",
+            cookie,
+            body: { ticket: data.ticket },
+          }),
+          ctx(secret.token),
+        );
+      const done = await finish();
+      assert.equal(done.status, 200, await done.clone().text());
+      const row = h.tables.grant_portal_uploads.find((u) => u.id === ticket.id);
+      assert.equal(row.verification_status, "not_required");
+      assert.ok(row.received_at);
+      const stored = h.objects.get(security.SIGNED_BUCKET + "/" + row.path);
+      assert.equal((await PDFDocument.load(stored)).getPageCount(), 2);
+      assert.equal(security.digest(stored), row.sha256);
+      assert.equal(row.size, stored.length);
+      for (const f of ticket.files)
+        assert.equal(h.objects.has("grant-attachments/" + f.path), false);
+      assert.equal((await finish()).status, 200, "idempotent receipt");
+      const r = await receipt.GET(
+        req(secret.token, "/uploads/" + row.id, { cookie }),
+        ctx(secret.token, { uploadId: row.id }),
+      );
+      assert.equal(r.status, 200);
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()), stored);
+    }
+    const pack = await (
+      await listing.GET(req(secret.token, "", { cookie }), ctx(secret.token))
+    ).json();
+    assert.ok(pack.additionalDocuments.every((d) => d.uploads.length === 1));
+    assert.equal(checks, 0);
+    assert.equal(h.tables.grant_portal_uploads.length, 5);
+  } finally {
+    delete globalThis.__grantAfter;
+    h.restore();
+  }
+});
+
+test("client additional uploads reject stale, foreign, modified, expired tickets and malformed files", async () => {
+  const c = { ...fixture(), client_document_requests: ["osd", "photos"] },
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c),
+      cookie = await open(secret);
+    const post = (body) =>
+      additional.POST(
+        req(secret.token, "/additional", { method: "POST", cookie, body }),
+        ctx(secret.token),
+      );
+    for (const files of [
+      [{ name: "x.exe", size: 20 }],
+      [{ name: "x.pdf", size: 20971521 }],
+      Array.from({ length: 31 }, () => ({ name: "x.pdf", size: 20 })),
+    ]) {
+      assert.equal((await post({ documentId: "osd", files })).status, 422);
+    }
+    assert.equal(
+      (
+        await post({
+          documentId: "photos",
+          files: [{ name: "x.pdf", size: 20 }],
+        })
+      ).status,
+      422,
+    );
+    const prepared = await (
+      await post({ documentId: "osd", files: [{ name: "x.pdf", size: 20 }] })
+    ).json();
+    const ticket = decryptGrantSecret(
+      prepared.ticket,
+      `grant-client-upload:${c.id}`,
+    );
+    const patch = (raw) =>
+      additional.PATCH(
+        req(secret.token, "/additional", {
+          method: "PATCH",
+          cookie,
+          body: { ticket: raw },
+        }),
+        ctx(secret.token),
+      );
+    assert.equal(
+      (await patch(prepared.ticket.slice(0, -5) + "wrong")).status,
+      409,
+    );
+    const { encryptGrantSecret } = await import("../lib/grants/secret.ts");
+    for (const override of [
+      { caseId: "other" },
+      { actor: "other" },
+      { expires: 0 },
+      { version: 2 },
+      { revision: 5 },
+    ]) {
+      assert.equal(
+        (
+          await patch(
+            encryptGrantSecret(
+              { ...ticket, ...override },
+              `grant-client-upload:${c.id}`,
+            ),
+          )
+        ).status,
+        409,
+      );
+    }
+    h.objects.set(
+      "grant-attachments/" + ticket.files[0].path,
+      Buffer.alloc(20, 65),
+    );
+    assert.equal((await patch(prepared.ticket)).status, 422);
+    assert.equal(h.tables.grant_portal_uploads[0].received_at, null);
+    assert.equal(h.tables.grant_portal_uploads[0].verification_lease, null);
+    h.tables.grant_cases[0].supporting_revision++;
+    assert.equal((await patch(prepared.ticket)).status, 409);
+    h.tables.grant_cases[0].supporting_revision--;
+    h.tables.grant_cases[0].client_document_requests = [];
+    assert.equal((await patch(prepared.ticket)).status, 409);
+    assert.notEqual(
+      additionalSourceHash(
+        { case_id: c.id, version: 1, supporting_revision: 0 },
+        "osd",
+      ),
+      additionalSourceHash(
+        { case_id: "other", version: 1, supporting_revision: 0 },
+        "osd",
+      ),
+    );
+  } finally {
+    h.restore();
+  }
+});
+
+test("staff requests persist per case, require edit rights and cannot overwrite prepared files or sent packages", async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test";
+  const c = {
+      ...fixture(),
+      supporting_documents: [],
+      client_document_requests: [],
+    },
+    h = harness(c);
+  const oldGetUser = supabaseAdmin.auth.getUser,
+    oldFetch = globalThis.fetch;
+  supabaseAdmin.auth.getUser = async () => ({
+    data: { user: { id: "actor" } },
+    error: null,
+  });
+  h.tables.profiles = [{ id: "actor", role: "admin", is_active: true }];
+  h.tables.user_permissions = [
+    { user_id: "actor", grants: true, grants_view: true },
+  ];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://test.supabase.co/rest/v1/grant_cases"))
+      return Response.json(h.tables.grant_cases[0]);
+    return oldFetch(url, init);
+  };
+  try {
+    const staff = await import("../app/api/grants/[id]/attachments/route.ts");
+    const act = async (body) =>
+      staff.POST(
+        new Request(`https://crm.ideasol.pl/api/grants/${c.id}/attachments`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer fake",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            version: c.version,
+            revision: h.tables.grant_cases[0].supporting_revision,
+            ...body,
+          }),
+        }),
+        { params: Promise.resolve({ id: c.id }) },
+      );
+    for (const kind of ["invoices", "payments", "osd", "photos", "bank"]) {
+      const r = await act({ action: "request-client", kind, requested: true });
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.ok(
+        h.tables.grant_cases[0].client_document_requests.includes(kind),
+      );
+    }
+    assert.equal(h.tables.grant_cases[0].supporting_revision, 5);
+    assert.equal(
+      (
+        await act({
+          action: "request-client",
+          kind: "product",
+          requested: true,
+        })
+      ).status,
+      422,
+    );
+    h.tables.grant_cases[0].supporting_documents = [
+      { kind: "osd", id: "already-ready" },
+    ];
+    assert.equal(
+      (await act({ action: "request-client", kind: "osd", requested: true }))
+        .status,
+      409,
+    );
+    h.tables.user_permissions[0].grants = false;
+    assert.equal(
+      (await act({ action: "request-client", kind: "bank", requested: false }))
+        .status,
+      403,
+    );
+    h.tables.user_permissions[0].grants = true;
+    assert.equal(
+      (
+        await act({
+          action: "request-client",
+          kind: "bank",
+          requested: false,
+          revision: 0,
+        })
+      ).status,
+      409,
+    );
+    h.tables.grant_cases[0].status = "sent";
+    assert.equal(
+      (await act({ action: "request-client", kind: "bank", requested: false }))
+        .status,
+      409,
+    );
+    h.tables.grant_cases[0].status = "ready";
+    assert.equal(
+      (await act({ action: "request-client", kind: "bank", requested: false }))
+        .status,
+      200,
+    );
+    assert.ok(
+      !h.tables.grant_cases[0].client_document_requests.includes("bank"),
+    );
+    assert.equal(h.tables.grant_cases[0].supporting_documents.length, 1);
+    assert.equal((await act({ action: "reset" })).status, 200);
+    assert.deepEqual(h.tables.grant_cases[0].client_document_requests, []);
+    assert.deepEqual(h.tables.grant_cases[0].supporting_documents, []);
+  } finally {
+    supabaseAdmin.auth.getUser = oldGetUser;
     h.restore();
   }
 });

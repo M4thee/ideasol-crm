@@ -67,10 +67,12 @@ export type GrantCase = {
   documents: { id: string; name: string; fileName: string }[];
   supporting_documents?: GrantAttachment[];
   supporting_revision?: number;
+  client_document_requests?: string[];
 };
 export type Delivery = {
   sharing_mode?: "onedrive" | "portal";
   portal_expires_at?: string | null;
+  requested_documents?: string[];
   archive_error?: string | null;
   received_documents?: (SignatureCheck & {
     id: string;
