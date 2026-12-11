@@ -20,9 +20,16 @@ export async function GET(
     return Response.json(
       {
         expiresAt: p.expires_at,
-        additionalDocuments: CLIENT_DOCUMENTS.map((d) => ({
+        mode: p.mode || "signatures",
+        additionalDocuments: CLIENT_DOCUMENTS.filter(
+          (d) => p.mode !== "collection" || requestedDocument(p, d.id),
+        ).map((d) => ({
           id: d.id,
           name: d.title,
+          description:
+            d.id === "osd" && p.osd_name
+              ? `Dokument otrzymany od operatora sieci dystrybucyjnej ${p.osd_name} po dokonaniu przez IdeaSol zgłoszenia mikroinstalacji.`
+              : d.description,
           requested: requestedDocument(p, d.id),
           uploads: uploads
             .filter(

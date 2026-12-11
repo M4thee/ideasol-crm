@@ -6,9 +6,13 @@ import {
   grantMailbox,
 } from "./message-content";
 import type { DeliveryChannel } from "./delivery";
-export function grantEmailHistory(recipient: string, url: string) {
+export function grantEmailHistory(
+  recipient: string,
+  url: string,
+  collection = false,
+) {
   // The actual protected link remains in Dotacje, where full permission is required.
-  const body = grantMailText(url).replace(
+  const body = grantMailText(url, collection).replace(
     new URL(url).href,
     "[link do dokumentów w zakładce Dotacje]",
   );

@@ -20,6 +20,8 @@ export type PortalDocument = {
   mimeType: string;
 };
 export type Portal = {
+  mode?: "signatures" | "collection";
+  additional_source_hashes?: Record<string, string>;
   case_id: string;
   token_hash: string;
   password_hash: string;
@@ -29,6 +31,7 @@ export type Portal = {
   client_document_requests?: string[];
   active: boolean;
   expires_at: string;
+  osd_name?: string;
   recipient_phone: string;
   phone_binding: string;
 };
@@ -146,13 +149,30 @@ export async function loadPortal(token: string): Promise<Portal> {
   if (c.error) throw new GrantError("Dokumenty są chwilowo niedostępne.", 503);
   if (
     !c.data ||
-    c.data.version !== p.version ||
-    c.data.generated_version !== p.version
+    (p.mode !== "collection" &&
+      (c.data.version !== p.version || c.data.generated_version !== p.version))
   )
     throw new GrantError(
       "Dokumenty są aktualizowane. Spróbuj ponownie później.",
       409,
     );
+  if (p.mode === "collection") {
+    if (
+      !Array.isArray(p.documents) ||
+      p.documents.length ||
+      !p.client_document_requests?.length
+    )
+      throw new GrantError("Nieprawidłowy pakiet dokumentów.", 409);
+    const phone = normalizePolishPhoneNumber(c.data.data?.phone || "");
+    return {
+      ...p,
+      osd_name: String(c.data.data?.osdName || "")
+        .trim()
+        .slice(0, 100),
+      recipient_phone: phone,
+      phone_binding: phoneBinding(phone),
+    };
+  }
   const original = portalManifest(p.case_id, p.version, c.data.documents),
     manifest = portalManifest(p.case_id, p.version, p.documents);
   if (
@@ -179,7 +199,14 @@ export async function loadPortal(token: string): Promise<Portal> {
       409,
     );
   const phone = normalizePolishPhoneNumber(c.data.data?.phone || "");
-  return { ...p, recipient_phone: phone, phone_binding: phoneBinding(phone) };
+  return {
+    ...p,
+    osd_name: String(c.data.data?.osdName || "")
+      .trim()
+      .slice(0, 100),
+    recipient_phone: phone,
+    phone_binding: phoneBinding(phone),
+  };
 }
 export async function authorizedPortal(request: Request, token: string) {
   const p = await loadPortal(token);

@@ -36,7 +36,7 @@ export async function GET(request: Request, context: Context) {
         ? await supabaseAdmin
             .from("grant_portals")
             .select(
-              "active,expires_at,version,case_id,supporting_revision,client_document_requests",
+              "active,expires_at,version,case_id,supporting_revision,client_document_requests,mode,additional_source_hashes,collection_email_state,collection_email_sent_at",
             )
             .eq("case_id", c.id)
             .maybeSingle()
@@ -46,21 +46,26 @@ export async function GET(request: Request, context: Context) {
     const portalActive = !!(
       portal?.data?.active &&
       Date.parse(portal.data.expires_at) > Date.now() &&
-      portal.data.version === c.version
+      (portal.data.mode === "collection" || portal.data.version === c.version)
     );
     const uploads = (await receivedUploads(c.id)).map((upload) => ({
       ...upload,
       current_version:
-        c.version === c.generated_version &&
-        (isCurrentAdditionalUpload(
-          {
-            case_id: c.id,
-            version: c.version,
-            supporting_revision: c.supporting_revision,
-            client_document_requests: c.client_document_requests,
-          },
-          upload,
-        ) ||
+        ((portal?.data?.mode === "collection" ||
+          (c.version === c.generated_version &&
+            (!portal?.data ||
+              (portal.data.version === c.version &&
+                portal.data.supporting_revision === c.supporting_revision)))) &&
+          isCurrentAdditionalUpload(
+            portal?.data || {
+              case_id: c.id,
+              version: c.version,
+              supporting_revision: c.supporting_revision,
+              client_document_requests: c.client_document_requests,
+            },
+            upload,
+          )) ||
+        (c.version === c.generated_version &&
           c.documents.some(
             (doc: { id: string; sha256: string }) =>
               doc.id === upload.document_id &&
@@ -68,6 +73,7 @@ export async function GET(request: Request, context: Context) {
           )),
     }));
     const folderReady =
+      portal?.data?.mode !== "collection" &&
       (d?.sharing_mode !== "portal" || portalActive) &&
       !!(d?.uploaded && d.prepared_fingerprint === grantPackageFingerprint(c));
     return Response.json(
@@ -76,6 +82,9 @@ export async function GET(request: Request, context: Context) {
         delivery: d
           ? {
               sharing_mode: d.sharing_mode,
+              portal_mode: portal?.data?.mode,
+              collection_email_state: portal?.data?.collection_email_state,
+              collection_email_sent_at: portal?.data?.collection_email_sent_at,
               requested_documents: portal?.data?.client_document_requests || [],
               received_documents: uploads,
               portal_expires_at: portal?.data?.expires_at || null,

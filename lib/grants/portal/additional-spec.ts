@@ -9,8 +9,11 @@ export type AdditionalPackage = {
   version: number;
   supporting_revision?: number;
   client_document_requests?: unknown;
+  additional_source_hashes?: Record<string, string>;
 };
 export function additionalSourceHash(p: AdditionalPackage, kind: string) {
+  const saved = p.additional_source_hashes?.[kind];
+  if (saved && /^[a-f0-9]{64}$/.test(saved)) return saved;
   return digest(
     `grant-client-document:${p.case_id}:${p.version}:${p.supporting_revision || 0}:${kind}`,
   );

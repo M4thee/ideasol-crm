@@ -25,13 +25,15 @@ const portalIntro =
   "Przesyłamy link do kreatora dokumentacji dotacyjnej, z którego pobiorą Państwo dokumenty wymagające podpisu oraz w razie konieczności uzupełnią Państwo pozostałe brakujące dokumenty.";
 const portalLoginInfo =
   "Logowanie do kreatora odbywa się za pomocą jednorazowego kodu SMS, który wyślemy na numer telefonu z umowy.";
-export function grantMailText(url: string) {
+const collectionIntro =
+  "Przesyłamy link do kreatora dokumentacji dotacyjnej. Prosimy o uzupełnienie wskazanych w nim brakujących dokumentów, abyśmy mogli przygotować wniosek o dofinansowanie w programie Przydomowe Magazyny Energii cz. 2.";
+export function grantMailText(url: string, collection = false) {
   const link = safeLink(url);
   if (isPortalUrl(url))
-    return `Dzień dobry,\n\n${portalIntro}\n\n${portalLoginInfo}\n\nPrzejdź do dokumentów:\n${link}\n\nZ pozdrowieniami\nZespół IdeaSol`;
+    return `Dzień dobry,\n\n${collection ? collectionIntro : portalIntro}\n\n${portalLoginInfo}\n\nPrzejdź do dokumentów:\n${link}\n\nZ pozdrowieniami\nZespół IdeaSol`;
   return `Dzień dobry,\n\n${intro}\n\nDokumenty można pobrać pod tym adresem:\n${link}\n${passwordInfo}\n\n${returnInfo}\n\nIdeaSol Sp. z o.o.\nul. Złota 23/101\n25-015 Kielce\n\nZ pozdrowieniami\nZespół IdeaSol`;
 }
-export function grantMailHtml(url: string) {
+export function grantMailHtml(url: string, collection = false) {
   const href = safeLink(url)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
@@ -44,7 +46,7 @@ export function grantMailHtml(url: string) {
     return `<div lang="pl" style="${font}color:#18354c;max-width:560px;">
 <p style="margin:0 0 24px;"><img src="cid:${grantMailLogoCid}" alt="IdeaSol" width="120" height="118" style="display:block;border:0;width:120px;height:118px;"></p>
 <p ${paragraph}>Dzień dobry,</p>
-<p ${paragraph}>${portalIntro}</p>
+<p ${paragraph}>${collection ? collectionIntro : portalIntro}</p>
 <p ${paragraph}>${portalLoginInfo}</p>
 <table role="presentation" border="0" cellspacing="0" cellpadding="0" style="margin:20px 0 24px;"><tr><td align="center" bgcolor="#006ab5" style="border-radius:8px;mso-padding-alt:14px 24px;"><a href="${href}" style="${font}display:inline-block;padding:14px 24px;border:1px solid #006ab5;border-radius:8px;background:#006ab5;color:#ffffff;text-decoration:none;font-weight:600;mso-padding-alt:0;">Przejdź do dokumentów</a></td></tr></table>
 <p ${paragraph}>Z pozdrowieniami<br>Zespół IdeaSol</p>

@@ -11,14 +11,16 @@ export const ATTACHMENT_SECTIONS = [
   },
   {
     id: "payments",
-    title: "Potwierdzenia płatności",
-    description: "Wpłata zaliczki i płatność końcowa — w jednym PDF.",
+    title: "Potwierdzenie płatności",
+    description:
+      "Dokument bankowy potwierdzający wykonanie przez wnioskodawcę wszystkich płatności na rzecz wykonawcy zgodnie z fakturami.",
     fileName: "02-POTWIERDZENIE PLATNOSCI.pdf",
   },
   {
     id: "osd",
-    title: "Potwierdzenie OSD",
-    description: "Potwierdzenie przyłączenia instalacji.",
+    title: "Zaświadczenie OSD",
+    description:
+      "Dokument otrzymany od operatora sieci dystrybucyjnej po dokonaniu przez IdeaSol zgłoszenia mikroinstalacji.",
     fileName: "03-POTWIERDZENIE_PRZYLACZENIA.pdf",
   },
   {
@@ -35,8 +37,9 @@ export const ATTACHMENT_SECTIONS = [
   },
   {
     id: "bank",
-    title: "Potwierdzenie rachunku bankowego",
-    description: "Dokument potwierdzający rachunek wnioskodawcy.",
+    title: "Dokument potwierdzający rachunek bankowy Wnioskodawcy",
+    description:
+      "Zaświadczenie uzyskane w oddziale banku lub dokument wygenerowany w bankowości elektronicznej (np. potwierdzenie dowolnej płatności lub wyciąg z konta), na którym znajdują się dane wnioskodawcy jako posiadacza rachunku oraz numer tego rachunku.",
     fileName: "07-POTWIERDZENIE RACHUNKU BANKOWEGO.pdf",
   },
 ] as const;

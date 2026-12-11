@@ -4,6 +4,8 @@ import { encryptGrantSecret, decryptGrantSecret } from "../secret";
 import { grantPackageFingerprint, type PreparedCase } from "../preparation";
 import { grantFolderName } from "../pme2";
 import { portalManifest } from "./server";
+import { additionalSourceHash } from "./additional-spec";
+import { clientDocumentRequests } from "../client-document-spec";
 import {
   digest,
   newToken,
@@ -19,8 +21,16 @@ export type PortalSecret = {
   password?: string;
 };
 // Holds no transport. Only the separately confirmed send endpoint sends messages.
-export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
-  const docs = portalManifest(c.id, c.version, c.documents);
+export async function prepareGrantPortal(
+  actor: GrantActor,
+  c: PreparedCase,
+  mode: "signatures" | "collection" = "signatures",
+) {
+  const collection = mode === "collection";
+  const requests = clientDocumentRequests(c.client_document_requests);
+  if (collection && !requests.length)
+    throw new GrantError("Wskaż dokumenty do uzupełnienia przez klienta.", 422);
+  const docs = collection ? [] : portalManifest(c.id, c.version, c.documents);
   const initial = await supabaseAdmin
     .from("grant_deliveries")
     .upsert(
@@ -65,6 +75,21 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
     .maybeSingle();
   if (previous.error)
     throw new GrantError("Nie udało się odczytać strony klienta.", 503);
+  if (collection && previous.data && previous.data.mode !== "collection")
+    throw new GrantError(
+      "Ten link zawiera już dokumenty do podpisu. Skorzystaj z istniejącego pakietu.",
+      409,
+    );
+  if (
+    collection &&
+    previous.data &&
+    previous.data.collection_email_state !== "new"
+  ) {
+    throw new GrantError(
+      "Link do uzupełnienia braków został już przekazany. Sprawdź status wysyłki.",
+      409,
+    );
+  }
   if (
     previous.data &&
     (!previous.data.active ||
@@ -76,6 +101,7 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
     );
   if (
     previous.data &&
+    previous.data.mode !== "collection" &&
     (previous.data.version !== c.version ||
       ((previous.data.client_document_requests?.length ||
         c.client_document_requests?.length) &&
@@ -183,6 +209,22 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
     folder_name: folderName,
     encrypted_secret: encryptGrantSecret(secret, c.id),
   });
+  // Keep the source identity of requested attachments across the later signing stage.
+  const additionalSources = Object.fromEntries(
+    requests.map((kind) => [
+      kind,
+      previous.data?.client_document_requests?.includes(kind)
+        ? additionalSourceHash(previous.data, kind)
+        : additionalSourceHash(
+            {
+              case_id: c.id,
+              version: c.version,
+              supporting_revision: c.supporting_revision,
+            },
+            kind,
+          ),
+    ]),
+  );
   const p = await supabaseAdmin.from("grant_portals").upsert(
     {
       case_id: c.id,
@@ -191,6 +233,8 @@ export async function prepareGrantPortal(actor: GrantActor, c: PreparedCase) {
         previous.data?.password_hash || (await hashPassword(newToken())),
       version: c.version,
       documents: docs,
+      mode,
+      additional_source_hashes: additionalSources,
       supporting_revision: c.supporting_revision,
       client_document_requests: c.client_document_requests || [],
       ...(!previous.data

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerHooks } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import React from "react";
@@ -10,7 +10,7 @@ registerHooks({
   resolve(s, c, n) {
     if (
       s === "./api" &&
-      /\/(GrantReturnedDocuments|GrantAttachments)\.tsx$/.test(
+      /\/(GrantReturnedDocuments|GrantAttachments|GrantReceivedUpload|GrantCollectionRequest)\.tsx$/.test(
         c.parentURL || "",
       )
     )
@@ -35,10 +35,16 @@ registerHooks({
       return n(new URL(`../${s.slice(2)}.ts`, import.meta.url).href, c);
     if (
       s.startsWith(".") &&
-      c.parentURL?.endsWith(".ts") &&
+      /\.tsx?$/.test(c.parentURL || "") &&
       !/\.[a-z]+$/i.test(s)
     )
-      return n(s + ".ts", c);
+      return n(
+        s +
+          (existsSync(fileURLToPath(new URL(s + ".tsx", c.parentURL)))
+            ? ".tsx"
+            : ".ts"),
+        c,
+      );
     return n(s, c);
   },
   load(u, c, n) {

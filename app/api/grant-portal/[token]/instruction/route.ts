@@ -7,15 +7,23 @@ export async function GET(
   context: { params: Promise<{ token: string }> },
 ) {
   try {
-    await authorizedPortal(request, (await context.params).token);
-    return new Response(await portalInstructionPdf(), {
-      headers: {
-        ...privateHeaders,
-        "Content-Type": "application/pdf",
-        "Content-Disposition":
-          'attachment; filename="Instrukcja-podpisania-PME2.pdf"',
+    const portal = await authorizedPortal(
+      request,
+      (await context.params).token,
+    );
+    return new Response(
+      await portalInstructionPdf(portal.mode === "collection"),
+      {
+        headers: {
+          ...privateHeaders,
+          "Content-Type": "application/pdf",
+          "Content-Disposition":
+            portal.mode === "collection"
+              ? 'attachment; filename="Instrukcja-uzupelnienia-PME2.pdf"'
+              : 'attachment; filename="Instrukcja-podpisania-PME2.pdf"',
+        },
       },
-    });
+    );
   } catch (e) {
     return portalError(e);
   }

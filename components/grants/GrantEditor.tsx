@@ -3,6 +3,7 @@ import type { GrantAttorney } from "@/lib/grants/attorneys";
 import Link from "next/link";
 import GrantDocumentPreview from "./GrantDocumentPreview";
 import GrantReturnedDocuments from "./GrantReturnedDocuments";
+import GrantCollectionRequest from "./GrantCollectionRequest";
 import GrantAddressField from "./GrantAddressField";
 import {
   applyGrantContractCost,
@@ -514,6 +515,57 @@ export default function GrantEditor({
                 </p>
               )}
             </div>
+            {(step === 0 || step === 5) && !locked && (
+              <GrantCollectionRequest
+                key={`${saved.id}:${(saved.client_document_requests || []).join(",")}`}
+                requested={saved.client_document_requests || []}
+                delivery={delivery}
+                email={data.email}
+                phone={data.phone}
+                busy={!!busy || pendingFiles}
+                onContact={(key, value) =>
+                  setData((current) => ({ ...current, [key]: value }))
+                }
+                onSend={() =>
+                  void run(
+                    "Wysyłam link do uzupełnienia dokumentów…",
+                    async () => {
+                      const current = dirty ? await save() : saved;
+                      try {
+                        await grantApi(`/${current.id}/collect`, {
+                          method: "POST",
+                          body: JSON.stringify({
+                            version: current.version,
+                            supportingRevision: current.supporting_revision,
+                            confirmed: true,
+                          }),
+                        });
+                        setNotice(
+                          "Wysłano klientowi link do uzupełnienia dokumentów.",
+                        );
+                        await onHistoryChange?.();
+                      } finally {
+                        await refresh();
+                      }
+                    },
+                  )
+                }
+              />
+            )}
+            {step === 0 && delivery?.portal_mode === "collection" && (
+              <GrantReturnedDocuments
+                caseId={saved.id}
+                documents={[]}
+                uploads={
+                  saved.received_documents || delivery.received_documents || []
+                }
+                version={saved.version}
+                canUpload={!busy}
+                requestedDocuments={delivery.requested_documents || []}
+                expiresAt={delivery.portal_expires_at}
+                onRefresh={refresh}
+              />
+            )}
             <div hidden={step !== 0}>
               <GrantAttachments
                 c={saved}
@@ -1203,7 +1255,9 @@ export default function GrantEditor({
                     </div>
                   )}
                 </section>
-                {(ready || !!saved.received_documents?.length) && (
+                {(ready ||
+                  delivery?.portal_mode === "collection" ||
+                  !!saved.received_documents?.length) && (
                   <GrantReturnedDocuments
                     caseId={saved.id}
                     documents={saved.documents}
@@ -1213,9 +1267,15 @@ export default function GrantEditor({
                       []
                     }
                     version={saved.version}
-                    canUpload={ready && !busy}
+                    canUpload={
+                      (ready || delivery?.portal_mode === "collection") && !busy
+                    }
                     expiresAt={delivery?.portal_expires_at}
-                    requestedDocuments={saved.client_document_requests || []}
+                    requestedDocuments={
+                      delivery?.portal_mode === "collection"
+                        ? delivery.requested_documents || []
+                        : saved.client_document_requests || []
+                    }
                     onRefresh={refresh}
                   />
                 )}

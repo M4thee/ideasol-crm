@@ -11,11 +11,13 @@ import styles from "./portal.module.css";
 export type AdditionalDocument = {
   id: string;
   name: string;
+  description?: string;
   requested: boolean;
   uploads: { id: string; file_name: string; received_at: string }[];
 };
 export default function PortalAdditionalDocuments({
   documents,
+  collection = false,
   base,
   request,
   uploading,
@@ -23,6 +25,7 @@ export default function PortalAdditionalDocuments({
   onComplete,
 }: {
   documents: AdditionalDocument[];
+  collection?: boolean;
   base: string;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   uploading: string | null;
@@ -116,15 +119,17 @@ export default function PortalAdditionalDocuments({
   return (
     <section className={styles.documents} aria-labelledby="additional-heading">
       <div className={styles.sectionHeading}>
-        <h2 id="additional-heading">Pozostałe dokumenty</h2>
+        <h2 id="additional-heading">
+          {collection ? "Dokumenty do uzupełnienia" : "Pozostałe dokumenty"}
+        </h2>
         <span>
           {documents.filter((d) => !d.requested || d.uploads.length).length} z{" "}
           {documents.length} dostarczono
         </span>
       </div>
       <p className={styles.help}>
-        Uzupełnij tylko wskazane pozycje. Tych dokumentów nie musisz podpisywać
-        elektronicznie.
+        Uzupełnij wskazane pozycje. Prześlij czytelne pliki, na których widać
+        wszystkie wymagane dane.
       </p>
       {documents.map((doc) => {
         const delivered = !doc.requested || !!doc.uploads.length;
@@ -143,6 +148,9 @@ export default function PortalAdditionalDocuments({
                 {delivered ? "✓ Dostarczono" : "Do uzupełnienia"}
               </span>
             </div>
+            {doc.description && (
+              <p className={styles.help}>{doc.description}</p>
+            )}
             {doc.requested && (
               <>
                 <p className={styles.help}>

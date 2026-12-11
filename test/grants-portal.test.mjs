@@ -79,6 +79,7 @@ const additional =
 const { decryptGrantSecret } = await import("../lib/grants/secret.ts");
 const { additionalSourceHash } =
   await import("../lib/grants/portal/additional-spec.ts");
+const { collectionData } = await import("../lib/grants/portal/collection.ts");
 const { PDFDocument } = await import("pdf-lib");
 const { default: sharp } = await import("sharp");
 const original = Buffer.from("%PDF-1.7\nSynthetic unsigned fixture\n%%EOF");
@@ -223,6 +224,7 @@ function harness(c = fixture()) {
           if (op === "insert") {
             const row = {
               received_at: null,
+              upload_source: "client",
               expires_at: new Date(Date.now() + 7200000).toISOString(),
               ...structuredClone(value),
             };
@@ -240,6 +242,9 @@ function harness(c = fixture()) {
               const row = {
                 email_state: "new",
                 sms_state: "new",
+                mode: "signatures",
+                collection_email_state: "new",
+                additional_source_hashes: {},
                 ...structuredClone(value),
               };
               tables[table].push(row);
@@ -836,14 +841,14 @@ test("legacy sent cases cannot silently change link/password; invalid manifests 
     h.restore();
   }
 });
-test("mail explains same-link return without CRM login; old SharePoint mails remain unchanged", () => {
+test("mail uses the requested OTP invitation and larger font; old SharePoint mails remain unchanged", () => {
   const url = security.portalUrl(security.newToken()),
     text = grantMailText(url),
     html = grantMailHtml(url);
-  assert.match(text, /Nie potrzebujesz konta ani loginu do CRM/);
-  assert.match(text, /wróć pod ten sam link/);
+  assert.match(text, /jednorazowego kodu SMS/);
+  assert.match(text, /kreatora dokumentacji dotacyjnej/);
   assert.doesNotMatch(text, /folderu|odesłać w odpowiedzi/);
-  assert.match(html, /font-size:10px/);
+  assert.match(html, /font-size:9.5pt/);
   assert.match(
     grantMailText("https://ideasolpv.sharepoint.com/:f:/s/test/abc"),
     /odesłać w odpowiedzi/,
@@ -1535,4 +1540,226 @@ test("staff requests persist per case, require edit rights and cannot overwrite 
     supabaseAdmin.auth.getUser = oldGetUser;
     h.restore();
   }
+});
+
+test("collection invitation needs confirmation, current data, requested documents and contact details, not a complete grant form", () => {
+  const c = {
+    ...fixture(),
+    status: "draft",
+    generated_version: null,
+    documents: [],
+    client_document_requests: ["bank", "osd"],
+    data: { phone: "500000001", email: "test@example.invalid" },
+  };
+  const body = { confirmed: true, version: 1, supportingRevision: 0 };
+  assert.equal(collectionData(c, body).email, c.data.email);
+  for (const bad of [
+    { ...body, confirmed: false },
+    { ...body, version: 2 },
+    { ...body, supportingRevision: 2 },
+  ])
+    assert.throws(() => collectionData(c, bad));
+  for (const bad of [
+    { ...c, status: "sent" },
+    { ...c, client_document_requests: [] },
+    { ...c, data: {} },
+    { ...c, data: { email: "broken", phone: "123" } },
+  ])
+    assert.throws(() => collectionData(bad, body));
+});
+
+test("collection-only link: OTP, requested files, changing draft, private upload, and later signing package on the same link", async () => {
+  const c = {
+      ...fixture(),
+      status: "draft",
+      generated_version: null,
+      documents: [],
+      client_document_requests: ["bank", "osd"],
+      data: {
+        phone: "500000001",
+        email: "test@example.invalid",
+        osdName: "PGE Dystrybucja",
+      },
+    },
+    h = harness(c);
+  try {
+    const { secret } = await prepareGrantPortal({}, c, "collection");
+    assert.equal(h.tables.grant_portals[0].mode, "collection");
+    assert.deepEqual(h.storageCalls, [], "no generated originals required");
+    assert.equal(h.tables.grant_cases[0].status, "draft");
+    assert.equal(sentCodes.length, 0, "preparation never sends");
+    assert.equal(
+      (await listing.GET(req(secret.token), ctx(secret.token))).status,
+      401,
+    );
+    const cookie = await open(secret);
+    const getPack = async (session = cookie) => {
+      const r = await listing.GET(
+        req(secret.token, "", { cookie: session }),
+        ctx(secret.token),
+      );
+      assert.equal(r.status, 200, await r.clone().text());
+      return r.json();
+    };
+    let pack = await getPack();
+    assert.equal(pack.mode, "collection");
+    assert.deepEqual(pack.documents, []);
+    assert.deepEqual(
+      pack.additionalDocuments.map((d) => d.id),
+      ["osd", "bank"],
+    );
+    assert.match(pack.additionalDocuments[0].description, /PGE Dystrybucja/);
+    assert.match(
+      pack.additionalDocuments[1].description,
+      /posiadacza rachunku/,
+    );
+    assert.equal(
+      (
+        await document.GET(
+          req(secret.token, "/documents/dnsh", { cookie }),
+          ctx(secret.token, { documentId: "dnsh" }),
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await upload.POST(
+          req(secret.token, "/uploads", {
+            method: "POST",
+            cookie,
+            body: {
+              documentId: "dnsh",
+              fileName: "signed.pdf",
+              size: signed.length,
+            },
+          }),
+          ctx(secret.token),
+        )
+      ).status,
+      422,
+    );
+    assert.equal(
+      (
+        await additional.POST(
+          req(secret.token, "/additional", {
+            method: "POST",
+            cookie,
+            body: {
+              documentId: "invoices",
+              files: [{ name: "invoice.pdf", size: 50 }],
+            },
+          }),
+          ctx(secret.token),
+        )
+      ).status,
+      403,
+    );
+    const pdf = await PDFDocument.create();
+    pdf.addPage([200, 300]);
+    const bytes = Buffer.from(await pdf.save());
+    const prep = await additional.POST(
+      req(secret.token, "/additional", {
+        method: "POST",
+        cookie,
+        body: {
+          documentId: "bank",
+          files: [{ name: "bank.pdf", size: bytes.length }],
+        },
+      }),
+      ctx(secret.token),
+    );
+    assert.equal(prep.status, 200, await prep.clone().text());
+    const ticketData = await prep.json(),
+      ticket = decryptGrantSecret(
+        ticketData.ticket,
+        `grant-client-upload:${c.id}`,
+      );
+    for (const f of ticket.files)
+      h.objects.set("grant-attachments/" + f.path, bytes);
+    // Staff may fill in the draft while the client supplies missing information.
+    const updated = h.tables.grant_cases[0];
+    updated.version = 2;
+    updated.supporting_revision = 1;
+    const done = await additional.PATCH(
+      req(secret.token, "/additional", {
+        method: "PATCH",
+        cookie,
+        body: { ticket: ticketData.ticket },
+      }),
+      ctx(secret.token),
+    );
+    assert.equal(done.status, 200, await done.clone().text());
+    pack = await getPack();
+    assert.equal(
+      pack.additionalDocuments.find((d) => d.id === "bank").uploads.length,
+      1,
+    );
+    const sourceHash = h.tables.grant_portal_uploads[0].source_sha256;
+    const storedPath =
+      security.SIGNED_BUCKET + "/" + h.tables.grant_portal_uploads[0].path;
+    const storedBytes = h.objects.get(storedPath);
+    updated.documents = fixture().documents.map((d) => ({
+      ...d,
+      path: d.path.replace("/1/", "/2/"),
+    }));
+    updated.generated_version = 2;
+    updated.status = "ready";
+    for (const d of updated.documents)
+      h.objects.set("grant-documents/" + d.path, original);
+    h.tables.grant_portals[0].collection_email_state = "sent";
+    const upgraded = await prepareGrantPortal({}, updated);
+    assert.equal(upgraded.secret.url, secret.url);
+    assert.equal(upgraded.secret.token, secret.token);
+    assert.equal(h.tables.grant_portals[0].mode, "signatures");
+    assert.equal(
+      additionalSourceHash(h.tables.grant_portals[0], "bank"),
+      sourceHash,
+    );
+    assert.deepEqual(h.objects.get(storedPath), storedBytes);
+    assert.equal(
+      (await listing.GET(req(secret.token, "", { cookie }), ctx(secret.token)))
+        .status,
+      401,
+      "old session expires on upgrade",
+    );
+    h.tables.grant_portal_otps[0].requested_at = new Date(
+      Date.now() - 61000,
+    ).toISOString();
+    pack = await getPack(await open(secret));
+    assert.equal(pack.documents.length, 3);
+    assert.equal(
+      pack.additionalDocuments.find((d) => d.id === "bank").uploads.length,
+      1,
+    );
+    assert.equal(
+      h.tables.grant_deliveries[0].email_state,
+      "new",
+      "full package email can still be sent separately",
+    );
+    await assert.rejects(
+      () => prepareGrantPortal({}, updated, "collection"),
+      /dokumenty do podpisu/,
+    );
+  } finally {
+    h.restore();
+  }
+});
+
+test("collection email contains only collection instructions; original signing email remains unchanged", async () => {
+  const url = "https://dokumenty.ideasol.pl/dokumenty/" + "a".repeat(43);
+  for (const body of [grantMailText(url, true), grantMailHtml(url, true)]) {
+    assert.match(body, /uzupełni/i);
+    assert.doesNotMatch(body, /podpis|DNSH|protokół|pełnomocnictw|OneDrive/i);
+    assert.match(body, /jednorazow/i);
+    assert.ok(body.includes(url));
+  }
+  assert.match(grantMailText(url), /podpis/);
+  const pdf = await PDFDocument.load(await portalInstructionPdf(true));
+  assert.equal(pdf.getPageCount(), 1);
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(
+    "tmp/portal/collection-instruction.pdf",
+    await portalInstructionPdf(true),
+  );
 });

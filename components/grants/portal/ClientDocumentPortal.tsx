@@ -25,6 +25,7 @@ type Document = {
   uploads: Upload[];
 };
 type Package = {
+  mode?: "collection" | "signatures";
   expiresAt: string;
   documents: Document[];
   additionalDocuments?: AdditionalDocument[];
@@ -435,9 +436,11 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
       xhr.current = null;
     }
   }
+  const collection = pack?.mode === "collection";
   const received = pack?.documents.filter((d) => d.uploads.length).length || 0;
   const allReceived =
-    received === 3 &&
+    !!pack &&
+    received === pack.documents.length &&
     !(pack?.additionalDocuments || []).some(
       (doc) => doc.requested && !doc.uploads.length,
     );
@@ -469,7 +472,9 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
               : "Możesz wrócić do dokumentów później"
             : pack
               ? showDocuments
-                ? "Dokumenty do podpisu"
+                ? collection
+                  ? "Uzupełnij dokumenty"
+                  : "Dokumenty do podpisu"
                 : "Witaj w kreatorze dokumentacji dotacyjnej"
               : "Twoje dokumenty,\nw jednym miejscu."}
         </h1>
@@ -478,9 +483,11 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
             ? "Możesz bezpiecznie zamknąć tę stronę."
             : pack
               ? showDocuments
-                ? "Pobierz dokumenty, podpisz je elektronicznie lub odręcznie i prześlij tutaj. Wszystko pod tym samym linkiem."
+                ? collection
+                  ? "Prześlij wskazane załączniki, abyśmy mogli przygotować dokumentację do Twojego wniosku."
+                  : "Pobierz dokumenty, podpisz je elektronicznie lub odręcznie i prześlij tutaj. Wszystko pod tym samym linkiem."
                 : "Program priorytetowy „Przydomowe Magazyny Energii — część 2”."
-              : "Tutaj pobierzesz dokumenty do dotacji i odeślesz je po podpisaniu."}
+              : "Bezpiecznie przekaż dokumenty potrzebne do przygotowania wniosku o dotację."}
         </p>
         {finished ? (
           <section className={styles.completed} role="status">
@@ -615,6 +622,7 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
           </section>
         ) : !showDocuments ? (
           <PortalWelcome
+            collection={collection}
             busy={busy}
             error={error}
             onClose={() => void lock()}
@@ -637,7 +645,10 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                 Jak przygotować dokumenty
               </button>
               <a href={`${base}/instruction`} className={styles.textLink}>
-                <TransferIcon /> Instrukcja podpisania (PDF)
+                <TransferIcon />{" "}
+                {collection
+                  ? "Instrukcja uzupełnienia (PDF)"
+                  : "Instrukcja podpisania (PDF)"}
               </a>
               <button
                 type="button"
@@ -652,245 +663,258 @@ export default function ClientDocumentPortal({ token }: { token?: string }) {
                 {error}
               </p>
             )}
-            <ol className={styles.steps}>
-              <li>
-                <b>1</b>
-                <div>
-                  <strong>Pobierz</strong>
-                  <span>Zapisz trzy pliki PDF na urządzeniu.</span>
-                </div>
-              </li>
-              <li>
-                <b>2</b>
-                <div>
-                  <strong>Podpisz</strong>
+            {!collection && (
+              <>
+                <ol className={styles.steps}>
+                  <li>
+                    <b>1</b>
+                    <div>
+                      <strong>Pobierz</strong>
+                      <span>Zapisz trzy pliki PDF na urządzeniu.</span>
+                    </div>
+                  </li>
+                  <li>
+                    <b>2</b>
+                    <div>
+                      <strong>Podpisz</strong>
+                      <a
+                        href={signingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Otwórz usługę podpisu zaufanego ↗
+                      </a>
+                    </div>
+                  </li>
+                  <li>
+                    <b>3</b>
+                    <div>
+                      <strong>Odeślij</strong>
+                      <span>Wgraj poniżej podpisane pliki PDF.</span>
+                    </div>
+                  </li>
+                </ol>
+                <section className={styles.documents} aria-label="Dokumenty">
+                  <div className={styles.sectionHeading}>
+                    <h2>Twój pakiet dokumentów</h2>
+                    <span>{received} z 3 odesłano</span>
+                  </div>
+                  {pack.documents.map((doc, i) => (
+                    <article className={styles.card} key={doc.id}>
+                      <div className={styles.documentTitle}>
+                        <span className={styles.pdfIcon} aria-hidden="true">
+                          PDF
+                        </span>
+                        <div>
+                          <small>
+                            DOKUMENT {String(i + 1).padStart(2, "0")}
+                          </small>
+                          <h3>{doc.name}</h3>
+                        </div>
+                        <span
+                          className={
+                            doc.uploads.length
+                              ? styles.received
+                              : styles.waiting
+                          }
+                        >
+                          {doc.uploads.length ? "✓ Odebrano" : "Do odesłania"}
+                        </span>
+                      </div>
+                      <div className={styles.actions}>
+                        <button
+                          type="button"
+                          className={styles.download}
+                          onClick={() => void download(doc)}
+                          disabled={!!downloading}
+                          aria-busy={downloading === doc.id}
+                        >
+                          <TransferIcon />
+                          {downloading === doc.id
+                            ? "Pobieranie…"
+                            : "Pobierz do podpisu"}
+                        </button>
+                        <label
+                          className={`${styles.upload} ${uploading || downloaded[doc.id] !== doc.revision ? styles.disabled : ""}`}
+                        >
+                          <span>
+                            <TransferIcon upload />
+                            {doc.uploads.length
+                              ? "Wgraj poprawioną wersję"
+                              : "Wgraj podpisany PDF"}
+                          </span>
+                          <input
+                            aria-label={`Wgraj podpisany PDF: ${doc.name}`}
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            disabled={
+                              !!uploading || downloaded[doc.id] !== doc.revision
+                            }
+                            aria-describedby={`download-status-${doc.id}`}
+                            onChange={(e) => {
+                              const f = e.currentTarget.files?.[0];
+                              e.currentTarget.value = "";
+                              if (f) void upload(doc, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <p
+                        id={`download-status-${doc.id}`}
+                        className={styles.downloadStatus}
+                        role="status"
+                      >
+                        {downloaded[doc.id] === doc.revision
+                          ? "Po podpisaniu dokumentu możesz wgrać go tutaj."
+                          : "Najpierw pobierz ten dokument, aby odblokować wgrywanie."}
+                      </p>
+                      {downloadError[doc.id] && (
+                        <p role="alert" className={styles.error}>
+                          {downloadError[doc.id]}
+                        </p>
+                      )}
+                      {uploading === doc.id && (
+                        <div className={styles.uploadProgress} role="status">
+                          <progress value={progress} max={100} />
+                          <span>
+                            {progress >= 95
+                              ? "Sprawdzamy plik…"
+                              : `Przesyłanie ${progress}%`}
+                          </span>
+                        </div>
+                      )}
+                      {uploadError[doc.id] && (
+                        <p role="alert" className={styles.error}>
+                          {uploadError[doc.id]}
+                        </p>
+                      )}
+                      {!!doc.uploads.length && (
+                        <div
+                          className={`${styles.receipt} ${doc.uploads[0].verification_status === "invalid" ? styles.checkFailed : doc.uploads[0].verification_status === "verified" ? styles.checkVerified : styles.checkPending}`}
+                          aria-live="polite"
+                        >
+                          <strong>
+                            {
+                              signatureLabels[
+                                doc.uploads[0].verification_status || "pending"
+                              ]
+                            }
+                          </strong>
+                          <p>
+                            {signatureDescription(
+                              doc.uploads[0].verification_reason,
+                            )}
+                          </p>
+                          <p>
+                            {new Date(
+                              doc.uploads[0].received_at,
+                            ).toLocaleString("pl-PL")}{" "}
+                            ·{" "}
+                            <a href={`${base}/uploads/${doc.uploads[0].id}`}>
+                              {doc.uploads[0].file_name}
+                            </a>
+                          </p>
+                          {!!doc.uploads[0].verification_result?.signers
+                            ?.length && (
+                            <details className={styles.signatureDetails}>
+                              <summary>Szczegóły podpisów</summary>
+                              {doc.uploads[0].verification_result.signers.map(
+                                (signer, index) => (
+                                  <dl key={index}>
+                                    <dt>Podpisujący {index + 1}</dt>
+                                    <dd>{signer.name}</dd>
+                                    <dt>Data i godzina wskazana w podpisie</dt>
+                                    <dd>
+                                      {signer.signedAt
+                                        ? new Date(
+                                            signer.signedAt,
+                                          ).toLocaleString("pl-PL", {
+                                            timeZone: "Europe/Warsaw",
+                                          })
+                                        : "Brak informacji"}
+                                    </dd>
+                                    <dt>Status podpisu</dt>
+                                    <dd>
+                                      {signer.indication === "TOTAL_PASSED"
+                                        ? "Ważny"
+                                        : signer.indication === "TOTAL_FAILED"
+                                          ? "Nieprawidłowy"
+                                          : "Niepotwierdzony"}
+                                    </dd>
+                                    <dt>Rodzaj</dt>
+                                    <dd>
+                                      {signatureTypeLabel(signer.qualification)}
+                                    </dd>
+                                  </dl>
+                                ),
+                              )}
+                            </details>
+                          )}
+                          {doc.uploads.length > 1 && (
+                            <details>
+                              <summary>
+                                Poprzednie wersje ({doc.uploads.length - 1})
+                              </summary>
+                              {doc.uploads.slice(1).map((u) => (
+                                <p key={u.id}>
+                                  <a href={`${base}/uploads/${u.id}`}>
+                                    {u.file_name}
+                                  </a>{" "}
+                                  ·{" "}
+                                  {new Date(u.received_at).toLocaleString(
+                                    "pl-PL",
+                                  )}
+                                </p>
+                              ))}
+                            </details>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </section>
+                <section
+                  className={styles.signing}
+                  aria-labelledby="signing-heading"
+                >
+                  <h2 id="signing-heading">Teraz podpisz pobrane dokumenty</h2>
+                  <p>
+                    Przejdź na GOV.pl i podpisz każdy z trzech plików podpisem
+                    zaufanym. Zapisz podpisane dokumenty na swoim urządzeniu,
+                    następnie wróć tutaj i wgraj je przy odpowiednich pozycjach.
+                  </p>
                   <a
+                    className={styles.signingLink}
                     href={signingUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    aria-describedby="signing-new-tab"
                   >
-                    Otwórz usługę podpisu zaufanego ↗
+                    Przejdź do GOV.pl i podpisz dokumenty
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path d="M14 4h6v6M20 4l-9 9M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" />
+                    </svg>
                   </a>
-                </div>
-              </li>
-              <li>
-                <b>3</b>
-                <div>
-                  <strong>Odeślij</strong>
-                  <span>Wgraj poniżej podpisane pliki PDF.</span>
-                </div>
-              </li>
-            </ol>
-            <section className={styles.documents} aria-label="Dokumenty">
-              <div className={styles.sectionHeading}>
-                <h2>Twój pakiet dokumentów</h2>
-                <span>{received} z 3 odesłano</span>
-              </div>
-              {pack.documents.map((doc, i) => (
-                <article className={styles.card} key={doc.id}>
-                  <div className={styles.documentTitle}>
-                    <span className={styles.pdfIcon} aria-hidden="true">
-                      PDF
-                    </span>
-                    <div>
-                      <small>DOKUMENT {String(i + 1).padStart(2, "0")}</small>
-                      <h3>{doc.name}</h3>
-                    </div>
-                    <span
-                      className={
-                        doc.uploads.length ? styles.received : styles.waiting
-                      }
-                    >
-                      {doc.uploads.length ? "✓ Odebrano" : "Do odesłania"}
-                    </span>
-                  </div>
-                  <div className={styles.actions}>
-                    <button
-                      type="button"
-                      className={styles.download}
-                      onClick={() => void download(doc)}
-                      disabled={!!downloading}
-                      aria-busy={downloading === doc.id}
-                    >
-                      <TransferIcon />
-                      {downloading === doc.id
-                        ? "Pobieranie…"
-                        : "Pobierz do podpisu"}
-                    </button>
-                    <label
-                      className={`${styles.upload} ${uploading || downloaded[doc.id] !== doc.revision ? styles.disabled : ""}`}
-                    >
-                      <span>
-                        <TransferIcon upload />
-                        {doc.uploads.length
-                          ? "Wgraj poprawioną wersję"
-                          : "Wgraj podpisany PDF"}
-                      </span>
-                      <input
-                        aria-label={`Wgraj podpisany PDF: ${doc.name}`}
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        disabled={
-                          !!uploading || downloaded[doc.id] !== doc.revision
-                        }
-                        aria-describedby={`download-status-${doc.id}`}
-                        onChange={(e) => {
-                          const f = e.currentTarget.files?.[0];
-                          e.currentTarget.value = "";
-                          if (f) void upload(doc, f);
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <p
-                    id={`download-status-${doc.id}`}
-                    className={styles.downloadStatus}
-                    role="status"
-                  >
-                    {downloaded[doc.id] === doc.revision
-                      ? "Po podpisaniu dokumentu możesz wgrać go tutaj."
-                      : "Najpierw pobierz ten dokument, aby odblokować wgrywanie."}
-                  </p>
-                  {downloadError[doc.id] && (
-                    <p role="alert" className={styles.error}>
-                      {downloadError[doc.id]}
-                    </p>
-                  )}
-                  {uploading === doc.id && (
-                    <div className={styles.uploadProgress} role="status">
-                      <progress value={progress} max={100} />
-                      <span>
-                        {progress >= 95
-                          ? "Sprawdzamy plik…"
-                          : `Przesyłanie ${progress}%`}
-                      </span>
-                    </div>
-                  )}
-                  {uploadError[doc.id] && (
-                    <p role="alert" className={styles.error}>
-                      {uploadError[doc.id]}
-                    </p>
-                  )}
-                  {!!doc.uploads.length && (
-                    <div
-                      className={`${styles.receipt} ${doc.uploads[0].verification_status === "invalid" ? styles.checkFailed : doc.uploads[0].verification_status === "verified" ? styles.checkVerified : styles.checkPending}`}
-                      aria-live="polite"
-                    >
-                      <strong>
-                        {
-                          signatureLabels[
-                            doc.uploads[0].verification_status || "pending"
-                          ]
-                        }
-                      </strong>
-                      <p>
-                        {signatureDescription(
-                          doc.uploads[0].verification_reason,
-                        )}
-                      </p>
-                      <p>
-                        {new Date(doc.uploads[0].received_at).toLocaleString(
-                          "pl-PL",
-                        )}{" "}
-                        ·{" "}
-                        <a href={`${base}/uploads/${doc.uploads[0].id}`}>
-                          {doc.uploads[0].file_name}
-                        </a>
-                      </p>
-                      {!!doc.uploads[0].verification_result?.signers
-                        ?.length && (
-                        <details className={styles.signatureDetails}>
-                          <summary>Szczegóły podpisów</summary>
-                          {doc.uploads[0].verification_result.signers.map(
-                            (signer, index) => (
-                              <dl key={index}>
-                                <dt>Podpisujący {index + 1}</dt>
-                                <dd>{signer.name}</dd>
-                                <dt>Data i godzina wskazana w podpisie</dt>
-                                <dd>
-                                  {signer.signedAt
-                                    ? new Date(signer.signedAt).toLocaleString(
-                                        "pl-PL",
-                                        { timeZone: "Europe/Warsaw" },
-                                      )
-                                    : "Brak informacji"}
-                                </dd>
-                                <dt>Status podpisu</dt>
-                                <dd>
-                                  {signer.indication === "TOTAL_PASSED"
-                                    ? "Ważny"
-                                    : signer.indication === "TOTAL_FAILED"
-                                      ? "Nieprawidłowy"
-                                      : "Niepotwierdzony"}
-                                </dd>
-                                <dt>Rodzaj</dt>
-                                <dd>
-                                  {signatureTypeLabel(signer.qualification)}
-                                </dd>
-                              </dl>
-                            ),
-                          )}
-                        </details>
-                      )}
-                      {doc.uploads.length > 1 && (
-                        <details>
-                          <summary>
-                            Poprzednie wersje ({doc.uploads.length - 1})
-                          </summary>
-                          {doc.uploads.slice(1).map((u) => (
-                            <p key={u.id}>
-                              <a href={`${base}/uploads/${u.id}`}>
-                                {u.file_name}
-                              </a>{" "}
-                              ·{" "}
-                              {new Date(u.received_at).toLocaleString("pl-PL")}
-                            </p>
-                          ))}
-                        </details>
-                      )}
-                    </div>
-                  )}
-                </article>
-              ))}
-            </section>
-            <section
-              className={styles.signing}
-              aria-labelledby="signing-heading"
-            >
-              <h2 id="signing-heading">Teraz podpisz pobrane dokumenty</h2>
-              <p>
-                Przejdź na GOV.pl i podpisz każdy z trzech plików podpisem
-                zaufanym. Zapisz podpisane dokumenty na swoim urządzeniu,
-                następnie wróć tutaj i wgraj je przy odpowiednich pozycjach.
-              </p>
-              <a
-                className={styles.signingLink}
-                href={signingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-describedby="signing-new-tab"
-              >
-                Przejdź do GOV.pl i podpisz dokumenty
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path d="M14 4h6v6M20 4l-9 9M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" />
-                </svg>
-              </a>
-              <small id="signing-new-tab">
-                GOV.pl otworzy się w nowej karcie. Ta strona pozostanie otwarta.
-              </small>
-            </section>
+                  <small id="signing-new-tab">
+                    GOV.pl otworzy się w nowej karcie. Ta strona pozostanie
+                    otwarta.
+                  </small>
+                </section>
+              </>
+            )}
             <PortalAdditionalDocuments
+              collection={collection}
               documents={pack.additionalDocuments || []}
               base={base}
               request={request}

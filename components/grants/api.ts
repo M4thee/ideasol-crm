@@ -72,6 +72,9 @@ export type GrantCase = {
 };
 export type Delivery = {
   sharing_mode?: "onedrive" | "portal";
+  portal_mode?: "collection" | "signatures";
+  collection_email_state?: string;
+  collection_email_sent_at?: string | null;
   portal_expires_at?: string | null;
   requested_documents?: string[];
   archive_error?: string | null;

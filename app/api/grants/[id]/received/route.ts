@@ -31,19 +31,55 @@ export const maxDuration = 120;
 type Context = { params: Promise<{ id: string }> };
 type Case = Awaited<ReturnType<typeof accessibleCase>>;
 
-function source(c: Case, documentId: unknown) {
-  if (c.version !== c.generated_version)
-    throw new GrantError("Najpierw wygeneruj aktualne dokumenty.", 409);
+async function source(c: Case, documentId: unknown) {
   if (c.lock_id && Date.parse(c.lock_until) > Date.now())
     throw new GrantError("Inna operacja jest w toku. Spróbuj za chwilę.", 409);
-  const documents = portalManifest(c.id, c.version, c.documents);
-  const additional = { ...c, case_id: c.id };
+  let additional = { ...c, case_id: c.id };
+  if (
+    typeof documentId === "string" &&
+    ["invoices", "payments", "osd", "photos", "bank"].includes(documentId)
+  ) {
+    const result = await supabaseAdmin
+      .from("grant_portals")
+      .select(
+        "case_id,version,supporting_revision,client_document_requests,additional_source_hashes,mode,active,expires_at",
+      )
+      .eq("case_id", c.id)
+      .maybeSingle();
+    if (result.error)
+      throw new GrantError("Nie udało się sprawdzić dokumentów klienta.", 503);
+    const portal = result.data;
+    if (
+      portal &&
+      requestedDocument(portal, documentId) &&
+      (portal.mode === "collection" || portal.version === c.version)
+    ) {
+      if (
+        portal.mode === "collection" &&
+        (!portal.active || Date.parse(portal.expires_at) <= Date.now())
+      )
+        throw new GrantError(
+          "Link do uzupełnienia dokumentów jest nieaktywny.",
+          409,
+        );
+      if (portal.mode !== "collection" && c.generated_version !== c.version)
+        throw new GrantError("Najpierw wygeneruj aktualne dokumenty.", 409);
+      additional = portal;
+    } else if (c.version !== c.generated_version)
+      throw new GrantError(
+        "Najpierw udostępnij klientowi listę brakujących dokumentów.",
+        409,
+      );
+  }
   if (requestedDocument(additional, documentId))
     return {
       id: documentId as string,
       sha256: additionalSourceHash(additional, documentId as string),
       signed: false,
     };
+  if (c.version !== c.generated_version)
+    throw new GrantError("Najpierw wygeneruj aktualne dokumenty.", 409);
+  const documents = portalManifest(c.id, c.version, c.documents);
   const doc = documents.find((d) => d.id === documentId);
   if (!doc) throw new GrantError("Wybierz dokument z tego procesu.", 422);
   return { ...doc, signed: true };
@@ -54,7 +90,7 @@ export async function POST(request: Request, context: Context) {
     const actor = await grantActor(request),
       c = await accessibleCase(actor, (await context.params).id),
       body = await portalJson(request),
-      doc = source(c, body.documentId),
+      doc = await source(c, body.documentId),
       name = safeUploadName(body.fileName);
     if (body.version !== c.version)
       throw new GrantError("Dokumenty zmieniono. Odśwież proces.", 409);
@@ -121,7 +157,7 @@ export async function PATCH(request: Request, context: Context) {
     if (!u) throw new GrantError("Nie znaleziono przesyłanego pliku.", 404);
     if (u.received_at)
       return Response.json({ received: true }, { headers: privateHeaders });
-    const doc = source(c, u.document_id);
+    const doc = await source(c, u.document_id);
     if (
       u.source_version !== c.version ||
       u.source_sha256 !== doc.sha256 ||

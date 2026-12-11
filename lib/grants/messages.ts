@@ -63,16 +63,16 @@ export function grantMessenger(data: GrantData, caseId: string) {
   });
   return {
     verify: () => transport.verify(),
-    async email(url: string) {
+    async email(url: string, collection = false) {
       assertDeliveryEnabled();
       const result = await transport.sendMail({
         from,
         to: data.email,
         replyTo: grantMailbox,
         subject: grantMailSubject,
-        text: grantMailText(url),
-        html: grantMailHtml(url),
-        messageId: `<pme2-${caseId}@ideasol.pl>`,
+        text: grantMailText(url, collection),
+        html: grantMailHtml(url, collection),
+        messageId: `<pme2-${collection ? "braki-" : ""}${caseId}@ideasol.pl>`,
         attachments: [
           ...(isPortalUrl(url)
             ? [
@@ -88,9 +88,11 @@ export function grantMessenger(data: GrantData, caseId: string) {
               ]
             : []),
           {
-            filename: "Instrukcja-podpisania-PME2.pdf",
+            filename: collection
+              ? "Instrukcja-uzupelnienia-PME2.pdf"
+              : "Instrukcja-podpisania-PME2.pdf",
             content: await (isPortalUrl(url)
-              ? portalInstructionPdf()
+              ? portalInstructionPdf(collection)
               : instructionPdf()),
             contentType: "application/pdf",
           },
