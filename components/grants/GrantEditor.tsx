@@ -1203,13 +1203,19 @@ export default function GrantEditor({
                     </div>
                   )}
                 </section>
-                {delivery?.sharing_mode === "portal" && (
+                {(ready || !!saved.received_documents?.length) && (
                   <GrantReturnedDocuments
                     caseId={saved.id}
                     documents={saved.documents}
-                    uploads={delivery.received_documents || []}
-                    expiresAt={delivery.portal_expires_at}
-                    requestedDocuments={delivery.requested_documents || []}
+                    uploads={
+                      saved.received_documents ||
+                      delivery?.received_documents ||
+                      []
+                    }
+                    version={saved.version}
+                    canUpload={ready && !busy}
+                    expiresAt={delivery?.portal_expires_at}
+                    requestedDocuments={saved.client_document_requests || []}
                     onRefresh={refresh}
                   />
                 )}

@@ -1,18 +1,22 @@
 "use client";
 import { CLIENT_DOCUMENTS } from "@/lib/grants/client-document-spec";
 import { useState, useEffect, useRef } from "react";
+import { supabase } from "@/lib/supabase";
+import GrantReceivedUpload from "./GrantReceivedUpload";
 import {
   signatureDescription,
   signatureLabels,
   signatureTypeLabel,
 } from "@/lib/grants/signatures/status";
-import { grantFetch, type Delivery, panel, secondary } from "./api";
+import { grantApi, grantFetch, type Delivery, panel, secondary } from "./api";
 export default function GrantReturnedDocuments({
   caseId,
   documents,
   uploads,
   expiresAt,
   requestedDocuments = [],
+  version,
+  canUpload,
   onRefresh,
 }: {
   caseId: string;
@@ -20,10 +24,15 @@ export default function GrantReturnedDocuments({
   uploads: NonNullable<Delivery["received_documents"]>;
   expiresAt?: string | null;
   requestedDocuments?: string[];
+  version: number;
+  canUpload: boolean;
   onRefresh: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [progress, setProgress] = useState("");
+  const operation = useRef(false);
   const refresh = useRef(onRefresh);
   useEffect(() => {
     refresh.current = onRefresh;
@@ -60,17 +69,63 @@ export default function GrantReturnedDocuments({
     await onRefresh();
   }
   async function run(work: () => Promise<void>) {
+    if (operation.current) return false;
+    operation.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await work();
+      return true;
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Nie udało się odczytać dokumentów.",
       );
+      return false;
     } finally {
+      operation.current = false;
       setBusy(false);
+      setProgress("");
     }
+  }
+  async function upload(documentId: string, file: File) {
+    return run(async () => {
+      setProgress("Przygotowuję przesyłanie…");
+      const prepared = await grantApi<{
+        uploadId: string;
+        path: string;
+        token: string;
+      }>(`/${caseId}/received`, {
+        method: "POST",
+        body: JSON.stringify({
+          documentId,
+          fileName: file.name,
+          size: file.size,
+          version,
+        }),
+      });
+      setProgress("Przesyłam plik…");
+      const stored = await supabase.storage
+        .from("grant-signed-documents")
+        .uploadToSignedUrl(prepared.path, prepared.token, file, {
+          contentType: "application/pdf",
+        });
+      if (stored.error)
+        throw new Error("Nie udało się przesłać pliku. Spróbuj ponownie.");
+      setProgress("Zapisuję dokument…");
+      await grantApi(`/${caseId}/received`, {
+        method: "PATCH",
+        body: JSON.stringify({ uploadId: prepared.uploadId }),
+      });
+      setNotice("Plik od klienta został zapisany.");
+      try {
+        await onRefresh();
+      } catch {
+        setNotice(
+          "Plik został zapisany. Kliknij „Odśwież”, aby zobaczyć jego status.",
+        );
+      }
+    });
   }
   async function download(id: string, name: string) {
     const r = await grantFetch(`/${caseId}/received/${id}`);
@@ -107,9 +162,18 @@ export default function GrantReturnedDocuments({
         </button>
       </div>
       <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-        Sprawdzamy podpis, zgodność z oryginałem i dane podpisującego. Aktualny
-        wynik dotyczy ostatniego przesłanego pliku.
+        Dokumenty otrzymane e-mailem możesz wgrać przy odpowiedniej pozycji. PDF
+        do 20 MB. Podpis elektroniczny sprawdzimy automatycznie. Skan podpisu
+        odręcznego wymaga sprawdzenia przez zespół.
       </p>
+      {(progress || notice) && (
+        <p
+          role="status"
+          className="mt-3 text-sm text-blue-700 dark:text-blue-300"
+        >
+          {progress || notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mt-3 text-red-600">
           {error}
@@ -251,8 +315,19 @@ export default function GrantReturnedDocuments({
                       timeZone: "Europe/Warsaw",
                     })}
                   </time>
+                  <span className="text-slate-500">
+                    {file.upload_source === "staff"
+                      ? `Wgrano w CRM: ${file.uploaded_by_name || "Pracownik IdeaSol"}`
+                      : "Przesłano przez klienta"}
+                  </span>
                 </div>
               ))}
+              <GrantReceivedUpload
+                title={doc.name}
+                disabled={busy || !canUpload}
+                hasFile={!!current.length}
+                onUpload={(file) => upload(doc.id, file)}
+              />
             </div>
           );
         })}
@@ -306,8 +381,19 @@ export default function GrantReturnedDocuments({
                         timeZone: "Europe/Warsaw",
                       })}
                     </time>
+                    <span className="text-slate-500">
+                      {file.upload_source === "staff"
+                        ? `Wgrano w CRM: ${file.uploaded_by_name || "Pracownik IdeaSol"}`
+                        : "Przesłano przez klienta"}
+                    </span>
                   </div>
                 ))}
+                <GrantReceivedUpload
+                  title={doc.title}
+                  disabled={busy || !canUpload}
+                  hasFile={!!files.length}
+                  onUpload={(file) => upload(doc.id, file)}
+                />
               </div>
             );
           })}

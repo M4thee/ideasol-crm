@@ -121,6 +121,7 @@ export async function PATCH(request: Request, context: Context) {
       .select("*")
       .eq("id", ticket.id)
       .eq("case_id", p.case_id)
+      .eq("upload_source", "client")
       .maybeSingle();
     if (r.error) throw new GrantError("Nie udało się sprawdzić pliku.", 503);
     const u = r.data;

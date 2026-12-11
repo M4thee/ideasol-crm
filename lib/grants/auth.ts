@@ -26,7 +26,7 @@ export async function grantActor(
   const [p, r] = await Promise.all([
     supabaseAdmin
       .from("profiles")
-      .select("id,role,is_active")
+      .select("id,role,is_active,display_name")
       .eq("id", user.id)
       .maybeSingle(),
     supabaseAdmin
@@ -59,6 +59,10 @@ export async function grantActor(
   );
   return {
     id: user.id,
+    displayName: String(p.data.display_name || "Pracownik IdeaSol").slice(
+      0,
+      160,
+    ),
     isAdmin: p.data.role === "admin",
     canCheckConnection:
       permissions.canEdit && ["admin", "owner"].includes(p.data.role),

@@ -205,7 +205,7 @@ export async function receivedUploads(caseId: string) {
   const r = await supabaseAdmin
     .from("grant_portal_uploads")
     .select(
-      "id,document_id,file_name,size,received_at,source_sha256,verification_status,verification_reason,verification_checked_at,verification_result",
+      "id,document_id,file_name,size,received_at,source_sha256,verification_status,verification_reason,verification_checked_at,verification_result,upload_source,uploaded_by,uploaded_by_name",
     )
     .eq("case_id", caseId)
     .not("received_at", "is", null)

@@ -48,38 +48,36 @@ export async function GET(request: Request, context: Context) {
       Date.parse(portal.data.expires_at) > Date.now() &&
       portal.data.version === c.version
     );
-    const uploads =
-      d?.sharing_mode === "portal" ? await receivedUploads(c.id) : [];
+    const uploads = (await receivedUploads(c.id)).map((upload) => ({
+      ...upload,
+      current_version:
+        c.version === c.generated_version &&
+        (isCurrentAdditionalUpload(
+          {
+            case_id: c.id,
+            version: c.version,
+            supporting_revision: c.supporting_revision,
+            client_document_requests: c.client_document_requests,
+          },
+          upload,
+        ) ||
+          c.documents.some(
+            (doc: { id: string; sha256: string }) =>
+              doc.id === upload.document_id &&
+              doc.sha256 === upload.source_sha256,
+          )),
+    }));
     const folderReady =
       (d?.sharing_mode !== "portal" || portalActive) &&
       !!(d?.uploaded && d.prepared_fingerprint === grantPackageFingerprint(c));
     return Response.json(
       {
-        case: c,
+        case: { ...c, received_documents: uploads },
         delivery: d
           ? {
               sharing_mode: d.sharing_mode,
               requested_documents: portal?.data?.client_document_requests || [],
-              received_documents: uploads.map((upload) => ({
-                ...upload,
-                current_version:
-                  c.version === c.generated_version &&
-                  ((portal?.data &&
-                    isCurrentAdditionalUpload(
-                      {
-                        case_id: c.id,
-                        version: c.version,
-                        supporting_revision: c.supporting_revision,
-                        client_document_requests: c.client_document_requests,
-                      },
-                      upload,
-                    )) ||
-                    c.documents.some(
-                      (doc: { id: string; sha256: string }) =>
-                        doc.id === upload.document_id &&
-                        doc.sha256 === upload.source_sha256,
-                    )),
-              })),
+              received_documents: uploads,
               portal_expires_at: portal?.data?.expires_at || null,
               archive_error: d.archive_error,
               folder_name: d.folder_name,

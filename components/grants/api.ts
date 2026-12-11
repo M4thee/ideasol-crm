@@ -68,6 +68,7 @@ export type GrantCase = {
   supporting_documents?: GrantAttachment[];
   supporting_revision?: number;
   client_document_requests?: string[];
+  received_documents?: NonNullable<Delivery["received_documents"]>;
 };
 export type Delivery = {
   sharing_mode?: "onedrive" | "portal";
@@ -82,6 +83,8 @@ export type Delivery = {
     received_at: string;
     source_sha256: string;
     current_version: boolean;
+    upload_source?: "client" | "staff";
+    uploaded_by_name?: string | null;
   })[];
   folder_ready: boolean;
   prepared_at: string | null;
