@@ -95,7 +95,7 @@ function fixture(id = caseId) {
     version: 1,
     generated_version: 1,
     supporting_revision: 0,
-    data: { phone: "500000001" },
+    data: { workflowMode: "signatures", phone: "500000001" },
     status: "ready",
     documents: security.DOCUMENT_IDS.map((id, i) => ({
       id,
@@ -1549,7 +1549,11 @@ test("collection invitation needs confirmation, current data, requested document
     generated_version: null,
     documents: [],
     client_document_requests: ["bank", "osd"],
-    data: { phone: "500000001", email: "test@example.invalid" },
+    data: {
+      workflowMode: "collection",
+      phone: "500000001",
+      email: "test@example.invalid",
+    },
   };
   const body = { confirmed: true, version: 1, supportingRevision: 0 };
   assert.equal(collectionData(c, body).email, c.data.email);
@@ -1576,6 +1580,7 @@ test("collection-only link: OTP, requested files, changing draft, private upload
       documents: [],
       client_document_requests: ["bank", "osd"],
       data: {
+        workflowMode: "collection",
         phone: "500000001",
         email: "test@example.invalid",
         osdName: "PGE Dystrybucja",
@@ -1703,6 +1708,7 @@ test("collection-only link: OTP, requested files, changing draft, private upload
       ...d,
       path: d.path.replace("/1/", "/2/"),
     }));
+    updated.data.workflowMode = "signatures";
     updated.generated_version = 2;
     updated.status = "ready";
     for (const d of updated.documents)
@@ -1739,7 +1745,7 @@ test("collection-only link: OTP, requested files, changing draft, private upload
     );
     await assert.rejects(
       () => prepareGrantPortal({}, updated, "collection"),
-      /dokumenty do podpisu/,
+      /Tylko brakujące załączniki/,
     );
   } finally {
     h.restore();
@@ -1762,4 +1768,38 @@ test("collection email contains only collection instructions; original signing e
     "tmp/portal/collection-instruction.pdf",
     await portalInstructionPdf(true),
   );
+});
+
+test("collection choice blocks an old signing link and safely replaces unsent originals with requests only", async () => {
+  const c = fixture(),
+    h = harness(c);
+  try {
+    const first = await prepareGrantPortal({}, c);
+    const cookie = "";
+    const updated = h.tables.grant_cases[0];
+    updated.data.workflowMode = "collection";
+    updated.client_document_requests = ["osd"];
+    // The old signing portal must stop exposing originals immediately after saving the choice.
+    const blocked = await listing.GET(
+      req(first.secret.token, "", { cookie }),
+      ctx(first.secret.token),
+    );
+    assert.equal(blocked.status, 409);
+    const calls = h.storageCalls.length;
+    const next = await prepareGrantPortal({}, updated, "collection");
+    assert.equal(next.secret.url, first.secret.url);
+    assert.equal(h.tables.grant_portals[0].mode, "collection");
+    assert.deepEqual(h.tables.grant_portals[0].documents, []);
+    assert.deepEqual(h.tables.grant_portals[0].client_document_requests, [
+      "osd",
+    ]);
+    assert.equal(
+      h.storageCalls.length,
+      calls,
+      "collection must not read or publish generated originals",
+    );
+    assert.equal(sentCodes.length, 0);
+  } finally {
+    h.restore();
+  }
 });

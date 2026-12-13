@@ -147,6 +147,11 @@ export async function loadPortal(token: string): Promise<Portal> {
     .eq("id", p.case_id)
     .maybeSingle();
   if (c.error) throw new GrantError("Dokumenty są chwilowo niedostępne.", 503);
+  if (c.data?.data?.workflowMode === "collection" && p.mode !== "collection")
+    throw new GrantError(
+      "Dokumenty do podpisu nie są jeszcze udostępnione. Trwa przygotowanie listy brakujących załączników.",
+      409,
+    );
   if (
     !c.data ||
     (p.mode !== "collection" &&

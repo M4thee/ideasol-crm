@@ -25,13 +25,15 @@ export default function GrantCollectionRequest({
   const sent = state === "sent";
   const waiting = ["pending", "uncertain"].includes(state);
   const names = CLIENT_DOCUMENTS.filter((d) => requested.includes(d.id));
-  if (delivery?.portal_mode === "signatures") return null;
+
   return (
     <section
       className={`${panel} mt-5 border-blue-200 dark:border-blue-900`}
       aria-label="Uzupełnienie braków przez klienta"
     >
-      <h3 className="text-lg font-semibold">Brakuje dokumentów od klienta?</h3>
+      <h3 className="text-lg font-semibold">
+        Wyślij tylko prośbę o brakujące załączniki
+      </h3>
       <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
         Wyślij link do uzupełnienia załączników. DNSH, protokół i pełnomocnictwo
         przygotujesz później, gdy zbierzesz potrzebne dane.

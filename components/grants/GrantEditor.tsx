@@ -4,6 +4,8 @@ import Link from "next/link";
 import GrantDocumentPreview from "./GrantDocumentPreview";
 import GrantReturnedDocuments from "./GrantReturnedDocuments";
 import GrantCollectionRequest from "./GrantCollectionRequest";
+import GrantWorkflowChoice from "./GrantWorkflowChoice";
+import { signatureWorkflowError } from "@/lib/grants/workflow";
 import GrantAddressField from "./GrantAddressField";
 import {
   applyGrantContractCost,
@@ -106,6 +108,8 @@ export default function GrantEditor({
   const operation = useRef(false);
   const dirty = hasGrantDataChanges(saved.data, data),
     locked = !["draft", "ready"].includes(saved.status);
+  const workflowMode = data.workflowMode || (locked ? "signatures" : "");
+  const collectionOnly = workflowMode === "collection";
   const osdRequested = !!saved.client_document_requests?.includes("osd");
   const waitingForOsd =
     osdRequested &&
@@ -233,7 +237,7 @@ export default function GrantEditor({
         setShowAddressDetails(true);
       const key = Object.keys(e.fields || {})[0];
       if (key) {
-        setStep(grantStepForField(key));
+        setStep(collectionOnly ? 5 : grantStepForField(key));
         requestAnimationFrame(() =>
           document
             .getElementById(
@@ -259,10 +263,10 @@ export default function GrantEditor({
       setBusy("");
     }
   }
-  async function save() {
+  async function save(formData = data) {
     const result = await grantApi<{ case: GrantCase }>(`/${saved.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ version: saved.version, data }),
+      body: JSON.stringify({ version: saved.version, data: formData }),
     });
     accept(result.case);
     setDelivery((d) => (d ? { ...d, folder_ready: false } : d));
@@ -270,6 +274,8 @@ export default function GrantEditor({
     return result.case;
   }
   async function generate() {
+    const modeError = signatureWorkflowError({ data, status: saved.status });
+    if (modeError) throw new GrantApiError(modeError);
     const invalid = validateGrantData(data);
     if (Object.keys(invalid).length)
       throw new GrantApiError(
@@ -307,6 +313,8 @@ export default function GrantEditor({
     setNotice("Usunięto wgrane pliki z tego procesu. Możesz dodać nowe.");
   }
   async function finish() {
+    const modeError = signatureWorkflowError({ data, status: saved.status });
+    if (modeError) throw new GrantApiError(modeError);
     let preparing = false;
     try {
       setFinishing("Przygotowuję dokumenty do podpisu…");
@@ -445,8 +453,24 @@ export default function GrantEditor({
           {notice}
         </p>
       )}
-      {welcome ? (
+      {!locked && (
+        <GrantWorkflowChoice
+          value={workflowMode}
+          disabled={!!busy || pendingFiles}
+          onSelect={(mode) =>
+            void run("Zapisuję wybór…", async () => {
+              await save({ ...data, workflowMode: mode });
+              setConfirmed(false);
+              setPreviewDocumentId(null);
+              setAttachmentIndex(0);
+              goToStep(0);
+            })
+          }
+        />
+      )}
+      {!workflowMode ? null : welcome ? (
         <GrantWelcome
+          collectionOnly={collectionOnly}
           disabled={!!busy}
           onNext={() => {
             setAttachmentIndex(0);
@@ -457,32 +481,42 @@ export default function GrantEditor({
         <>
           <nav
             aria-label="Etapy kreatora"
-            className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-100 p-2 dark:bg-slate-900"
+            className={`grid ${collectionOnly ? "grid-cols-2" : "grid-cols-3"} gap-2 rounded-2xl bg-slate-100 p-2 dark:bg-slate-900`}
           >
-            {["Załączniki", "Dane do dokumentów", "Podsumowanie"].map(
-              (title, index) => {
-                const active = step === 0 ? 0 : step === 5 ? 2 : 1;
-                return (
-                  <button
-                    key={title}
-                    type="button"
-                    disabled={!!busy || pendingFiles}
-                    aria-current={active === index ? "step" : undefined}
-                    onClick={() =>
-                      goToStep(index === 0 ? 0 : index === 1 ? 1 : 5)
-                    }
-                    className={`flex flex-col items-center justify-center gap-2 rounded-xl px-2 py-3 text-xs font-medium sm:flex-row sm:text-sm ${active === index ? "bg-white text-emerald-800 shadow-sm dark:bg-slate-800 dark:text-emerald-200" : "text-slate-500 dark:text-slate-400"} disabled:opacity-50`}
+            {(collectionOnly
+              ? ["Załączniki", "Podsumowanie i wysyłka"]
+              : ["Załączniki", "Dane do dokumentów", "Podsumowanie"]
+            ).map((title, index) => {
+              const active =
+                step === 0 ? 0 : collectionOnly ? 1 : step === 5 ? 2 : 1;
+              return (
+                <button
+                  key={title}
+                  type="button"
+                  disabled={!!busy || pendingFiles}
+                  aria-current={active === index ? "step" : undefined}
+                  onClick={() =>
+                    goToStep(
+                      index === 0
+                        ? 0
+                        : collectionOnly
+                          ? 5
+                          : index === 1
+                            ? 1
+                            : 5,
+                    )
+                  }
+                  className={`flex flex-col items-center justify-center gap-2 rounded-xl px-2 py-3 text-xs font-medium sm:flex-row sm:text-sm ${active === index ? "bg-white text-emerald-800 shadow-sm dark:bg-slate-800 dark:text-emerald-200" : "text-slate-500 dark:text-slate-400"} disabled:opacity-50`}
+                >
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${active === index ? "bg-emerald-700 text-white" : "border border-slate-300 dark:border-slate-600"}`}
                   >
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${active === index ? "bg-emerald-700 text-white" : "border border-slate-300 dark:border-slate-600"}`}
-                    >
-                      {index + 1}
-                    </span>
-                    {title}
-                  </button>
-                );
-              },
-            )}
+                    {index + 1}
+                  </span>
+                  {title}
+                </button>
+              );
+            })}
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="pt-3">
@@ -494,7 +528,14 @@ export default function GrantEditor({
                       ? "Ostatni krok"
                       : `Sprawdź dane · ${step} z 4`}
                 </span>
-                <span>{step === 0 ? attachmentIndex + 1 : step + 6} / 11</span>
+                <span>
+                  {step === 0
+                    ? attachmentIndex + 1
+                    : collectionOnly
+                      ? 7
+                      : step + 6}{" "}
+                  / {collectionOnly ? 7 : 11}
+                </span>
               </div>
               <div
                 className="mt-3 h-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
@@ -503,7 +544,7 @@ export default function GrantEditor({
                 <div
                   className="h-full rounded-full bg-emerald-600 transition-all"
                   style={{
-                    width: `${((step === 0 ? attachmentIndex + 1 : step + 6) / 11) * 100}%`,
+                    width: `${((step === 0 ? attachmentIndex + 1 : collectionOnly ? 7 : step + 6) / (collectionOnly ? 7 : 11)) * 100}%`,
                   }}
                 />
               </div>
@@ -514,52 +555,55 @@ export default function GrantEditor({
               >
                 {step === 0
                   ? ATTACHMENT_SECTIONS[attachmentIndex].title
-                  : GRANT_STEPS[step].title}
+                  : collectionOnly
+                    ? "Sprawdź braki i wyślij link"
+                    : GRANT_STEPS[step].title}
               </h3>
               {step > 0 && (
                 <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                  {GRANT_STEPS[step].description}
+                  {collectionOnly
+                    ? "Klient otrzyma wyłącznie prośbę o zaznaczone załączniki. Dokumenty do podpisu przygotujesz po uzupełnieniu danych."
+                    : GRANT_STEPS[step].description}
                 </p>
               )}
             </div>
-            {(step === 0 || step === 5 || (step === 2 && osdRequested)) &&
-              !locked && (
-                <GrantCollectionRequest
-                  key={`${saved.id}:${(saved.client_document_requests || []).join(",")}`}
-                  requested={saved.client_document_requests || []}
-                  delivery={delivery}
-                  email={data.email}
-                  phone={data.phone}
-                  busy={!!busy || pendingFiles}
-                  onContact={(key, value) =>
-                    setData((current) => ({ ...current, [key]: value }))
-                  }
-                  onSend={() =>
-                    void run(
-                      "Wysyłam link do uzupełnienia dokumentów…",
-                      async () => {
-                        const current = dirty ? await save() : saved;
-                        try {
-                          await grantApi(`/${current.id}/collect`, {
-                            method: "POST",
-                            body: JSON.stringify({
-                              version: current.version,
-                              supportingRevision: current.supporting_revision,
-                              confirmed: true,
-                            }),
-                          });
-                          setNotice(
-                            "Wysłano klientowi link do uzupełnienia dokumentów.",
-                          );
-                          await onHistoryChange?.();
-                        } finally {
-                          await refresh();
-                        }
-                      },
-                    )
-                  }
-                />
-              )}
+            {collectionOnly && step === 5 && !locked && (
+              <GrantCollectionRequest
+                key={`${saved.id}:${(saved.client_document_requests || []).join(",")}`}
+                requested={saved.client_document_requests || []}
+                delivery={delivery}
+                email={data.email}
+                phone={data.phone}
+                busy={!!busy || pendingFiles}
+                onContact={(key, value) =>
+                  setData((current) => ({ ...current, [key]: value }))
+                }
+                onSend={() =>
+                  void run(
+                    "Wysyłam link do uzupełnienia dokumentów…",
+                    async () => {
+                      const current = dirty ? await save() : saved;
+                      try {
+                        await grantApi(`/${current.id}/collect`, {
+                          method: "POST",
+                          body: JSON.stringify({
+                            version: current.version,
+                            supportingRevision: current.supporting_revision,
+                            confirmed: true,
+                          }),
+                        });
+                        setNotice(
+                          "Wysłano klientowi link do uzupełnienia dokumentów.",
+                        );
+                        await onHistoryChange?.();
+                      } finally {
+                        await refresh();
+                      }
+                    },
+                  )
+                }
+              />
+            )}
             {step === 0 && delivery?.portal_mode === "collection" && (
               <GrantReturnedDocuments
                 caseId={saved.id}
@@ -593,7 +637,7 @@ export default function GrantEditor({
                   if (attachmentIndex < ATTACHMENT_SECTIONS.length - 1) {
                     setAttachmentIndex(attachmentIndex + 1);
                     goToStep(0);
-                  } else goToStep(1);
+                  } else goToStep(collectionOnly ? 5 : 1);
                 }}
                 onChange={(c) => {
                   setSaved(c);
@@ -1048,328 +1092,347 @@ export default function GrantEditor({
                   </div>
                   {(saved.supporting_documents?.length || 0) < 6 && (
                     <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-                      Możesz zakończyć przygotowanie pakietu. Brakujące
-                      załączniki uzupełnij przed złożeniem wniosku.
+                      {collectionOnly
+                        ? "Sprawdź, czy wszystkie dokumenty, o które chcesz poprosić klienta, są oznaczone jako Do uzupełnienia przez klienta."
+                        : "Możesz zakończyć przygotowanie pakietu. Brakujące załączniki uzupełnij przed złożeniem wniosku."}
                     </p>
                   )}
                 </section>
-                <section className={panel}>
-                  <h4 className="text-lg font-semibold">Dane do dokumentów</h4>
-                  <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                    {[1, 2, 3, 4].map((index) => {
-                      const count = Object.keys(
-                        grantStepErrors(
-                          data,
-                          index,
-                          saved.client_document_requests,
-                        ),
-                      ).length;
-                      return (
-                        <button
-                          key={index}
-                          type="button"
-                          disabled={!!busy}
-                          onClick={() => {
-                            setFields(
-                              grantStepErrors(
-                                data,
-                                index,
-                                saved.client_document_requests,
-                              ),
-                            );
-                            if (index === 2) setShowAddressDetails(true);
-                            goToStep(index);
-                          }}
-                          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left text-sm ${count ? "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" : "border-slate-200 dark:border-slate-700"}`}
-                        >
-                          <span>
-                            <span className="block font-medium">
-                              {GRANT_STEPS[index].short}
-                            </span>
-                            <span className="mt-1 block text-xs">
-                              {count
-                                ? `Do uzupełnienia: ${count}`
-                                : index === 2 && waitingForOsd
-                                  ? "Dane OSD uzupełnisz później"
-                                  : "✓ Kompletne"}
-                            </span>
-                          </span>
-                          <span aria-hidden="true">→</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <dl className="mt-5 grid gap-5 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2 dark:border-slate-800">
-                    <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
-                        Zakres inwestycji
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {data.storageType === "set"
-                          ? "Magazyn + falownik"
-                          : data.storageType === "storage"
-                            ? "Magazyn energii"
-                            : data.heatIncluded === "yes"
-                              ? "Magazyn ciepła"
-                              : "Do uzupełnienia"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
-                        Koszt kwalifikowany brutto
-                      </dt>
-                      <dd className="mt-1 font-medium">
-                        {data.storageType !== "none" && data.storageCost
-                          ? `${data.storageCost} zł`
-                          : "—"}
-                      </dd>
-                    </div>
-                  </dl>
-                </section>
-                <section className={panel}>
-                  <div className="flex items-start gap-4">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
-                      <GrantDocumentIcon />
-                    </div>
-                    <div>
+                {!collectionOnly && (
+                  <>
+                    <section className={panel}>
                       <h4 className="text-lg font-semibold">
-                        Dokumenty do podpisu
+                        Dane do dokumentów
                       </h4>
-                      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        DNSH, protokół odbioru i pełnomocnictwo.
-                      </p>
-                    </div>
-                  </div>
-                  {ready && (
-                    <div className="mt-5 grid gap-2 sm:grid-cols-3">
-                      {saved.documents.map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="flex flex-col rounded-2xl border border-slate-200 p-4 dark:border-slate-700"
-                        >
-                          <h5 className="mb-4 flex-1 text-sm font-semibold">
-                            {doc.name}
-                          </h5>
-                          <button
-                            type="button"
-                            disabled={!!busy}
-                            aria-label={`Podgląd: ${doc.name}`}
-                            className="flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                            onClick={() => setPreviewDocumentId(doc.id)}
-                          >
-                            <svg
-                              width="18"
-                              height="18"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.8"
-                              aria-hidden="true"
+                      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                        {[1, 2, 3, 4].map((index) => {
+                          const count = Object.keys(
+                            grantStepErrors(
+                              data,
+                              index,
+                              saved.client_document_requests,
+                            ),
+                          ).length;
+                          return (
+                            <button
+                              key={index}
+                              type="button"
+                              disabled={!!busy}
+                              onClick={() => {
+                                setFields(
+                                  grantStepErrors(
+                                    data,
+                                    index,
+                                    saved.client_document_requests,
+                                  ),
+                                );
+                                if (index === 2) setShowAddressDetails(true);
+                                goToStep(index);
+                              }}
+                              className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left text-sm ${count ? "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" : "border-slate-200 dark:border-slate-700"}`}
                             >
-                              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                              <circle cx="12" cy="12" r="3" />
-                            </svg>
-                            Podgląd
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!!busy}
-                            aria-label={`Pobierz PDF: ${doc.name}`}
-                            className="mt-2 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
-                            onClick={() =>
-                              void run("Pobieram PDF…", () =>
-                                download(doc.id, doc.fileName),
-                              )
-                            }
-                          >
-                            Pobierz PDF
-                          </button>
+                              <span>
+                                <span className="block font-medium">
+                                  {GRANT_STEPS[index].short}
+                                </span>
+                                <span className="mt-1 block text-xs">
+                                  {count
+                                    ? `Do uzupełnienia: ${count}`
+                                    : index === 2 && waitingForOsd
+                                      ? "Dane OSD uzupełnisz później"
+                                      : "✓ Kompletne"}
+                                </span>
+                              </span>
+                              <span aria-hidden="true">→</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <dl className="mt-5 grid gap-5 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2 dark:border-slate-800">
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">
+                            Zakres inwestycji
+                          </dt>
+                          <dd className="mt-1 font-medium">
+                            {data.storageType === "set"
+                              ? "Magazyn + falownik"
+                              : data.storageType === "storage"
+                                ? "Magazyn energii"
+                                : data.heatIncluded === "yes"
+                                  ? "Magazyn ciepła"
+                                  : "Do uzupełnienia"}
+                          </dd>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                  {finishing ? (
-                    <div className="mt-6">
-                      <GrantProcessing
-                        label={finishing}
-                        detail="Pozostaw tę stronę otwartą."
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      {delivery?.folder_ready && ready ? (
-                        <div className="mt-5 rounded-2xl bg-emerald-50 p-5 dark:bg-emerald-950">
-                          <p className="font-semibold text-emerald-900 dark:text-emerald-100">
-                            ✓ Dokumenty gotowe do udostępnienia
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">
+                            Koszt kwalifikowany brutto
+                          </dt>
+                          <dd className="mt-1 font-medium">
+                            {data.storageType !== "none" && data.storageCost
+                              ? `${data.storageCost} zł`
+                              : "—"}
+                          </dd>
+                        </div>
+                      </dl>
+                    </section>
+                    <section className={panel}>
+                      <div className="flex items-start gap-4">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
+                          <GrantDocumentIcon />
+                        </div>
+                        <div>
+                          <h4 className="text-lg font-semibold">
+                            Dokumenty do podpisu
+                          </h4>
+                          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                            DNSH, protokół odbioru i pełnomocnictwo.
                           </p>
-                          {delivery.folder_url && (
-                            <div className="mt-3 flex flex-wrap gap-3">
-                              <a
-                                className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
-                                href={delivery.folder_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                Otwórz dokumenty klienta ↗
-                              </a>
+                        </div>
+                      </div>
+                      {ready && (
+                        <div className="mt-5 grid gap-2 sm:grid-cols-3">
+                          {saved.documents.map((doc) => (
+                            <div
+                              key={doc.id}
+                              className="flex flex-col rounded-2xl border border-slate-200 p-4 dark:border-slate-700"
+                            >
+                              <h5 className="mb-4 flex-1 text-sm font-semibold">
+                                {doc.name}
+                              </h5>
                               <button
                                 type="button"
                                 disabled={!!busy}
-                                className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
+                                aria-label={`Podgląd: ${doc.name}`}
+                                className="flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                                onClick={() => setPreviewDocumentId(doc.id)}
+                              >
+                                <svg
+                                  width="18"
+                                  height="18"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="1.8"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                                  <circle cx="12" cy="12" r="3" />
+                                </svg>
+                                Podgląd
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!!busy}
+                                aria-label={`Pobierz PDF: ${doc.name}`}
+                                className="mt-2 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
                                 onClick={() =>
-                                  void run("Kopiuję link…", async () => {
-                                    await navigator.clipboard.writeText(
-                                      delivery.folder_url!,
-                                    );
-                                    setNotice(
-                                      "Skopiowano link do dokumentów klienta.",
-                                    );
-                                  })
+                                  void run("Pobieram PDF…", () =>
+                                    download(doc.id, doc.fileName),
+                                  )
                                 }
                               >
-                                Kopiuj link
+                                Pobierz PDF
                               </button>
                             </div>
-                          )}
+                          ))}
+                        </div>
+                      )}
+                      {finishing ? (
+                        <div className="mt-6">
+                          <GrantProcessing
+                            label={finishing}
+                            detail="Pozostaw tę stronę otwartą."
+                          />
                         </div>
                       ) : (
-                        !waitingForOsd && (
-                          <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                            Po zakończeniu kreatora będzie gotowy indywidualny
-                            link do dokumentów. Wysyłkę do klienta zatwierdzisz
-                            osobno.
-                          </p>
-                        )
+                        <>
+                          {delivery?.folder_ready && ready ? (
+                            <div className="mt-5 rounded-2xl bg-emerald-50 p-5 dark:bg-emerald-950">
+                              <p className="font-semibold text-emerald-900 dark:text-emerald-100">
+                                ✓ Dokumenty gotowe do udostępnienia
+                              </p>
+                              {delivery.folder_url && (
+                                <div className="mt-3 flex flex-wrap gap-3">
+                                  <a
+                                    className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
+                                    href={delivery.folder_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    Otwórz dokumenty klienta ↗
+                                  </a>
+                                  <button
+                                    type="button"
+                                    disabled={!!busy}
+                                    className="text-sm font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-200"
+                                    onClick={() =>
+                                      void run("Kopiuję link…", async () => {
+                                        await navigator.clipboard.writeText(
+                                          delivery.folder_url!,
+                                        );
+                                        setNotice(
+                                          "Skopiowano link do dokumentów klienta.",
+                                        );
+                                      })
+                                    }
+                                  >
+                                    Kopiuj link
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            !waitingForOsd && (
+                              <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                                Po zakończeniu kreatora będzie gotowy
+                                indywidualny link do dokumentów. Wysyłkę do
+                                klienta zatwierdzisz osobno.
+                              </p>
+                            )
+                          )}
+                          {waitingForOsd && !locked ? (
+                            <div className="mt-5 rounded-xl bg-blue-50 p-4 text-sm leading-6 text-blue-950 dark:bg-blue-950 dark:text-blue-100">
+                              <p>
+                                Czekamy na dane z zaświadczenia OSD. Aby
+                                poprosić klienta o ten dokument, wybierz u góry
+                                „Tylko brakujące załączniki”. Do dokumentów do
+                                podpisu wrócisz po uzupełnieniu danych.
+                              </p>
+                              <button
+                                type="button"
+                                className={`${secondary} mt-4`}
+                                disabled={!!busy || pendingFiles}
+                                onClick={() =>
+                                  void run(
+                                    "Zapisuję wersję roboczą…",
+                                    async () => {
+                                      if (dirty) await save();
+                                      onBack();
+                                    },
+                                  )
+                                }
+                              >
+                                Zapisz i wróć do listy
+                              </button>
+                            </div>
+                          ) : (
+                            saved.status !== "sent" &&
+                            (!locked || ready) && (
+                              <button
+                                type="button"
+                                className={`${button} mt-5 w-full sm:w-auto`}
+                                disabled={
+                                  !!busy || pendingFiles || (locked && !ready)
+                                }
+                                onClick={() =>
+                                  void run(
+                                    "Zapisuję pakiet dokumentów…",
+                                    finish,
+                                  )
+                                }
+                              >
+                                {delivery?.folder_ready && ready
+                                  ? "Zapisz pakiet ponownie"
+                                  : "Zakończ i przygotuj dokumenty →"}
+                              </button>
+                            )
+                          )}
+                        </>
                       )}
-                      {waitingForOsd && !locked ? (
-                        <div className="mt-5 rounded-xl bg-blue-50 p-4 text-sm leading-6 text-blue-950 dark:bg-blue-950 dark:text-blue-100">
-                          <p>
-                            Czekamy na dane z zaświadczenia OSD. Możesz już
-                            wysłać link do uzupełnienia braków w sekcji powyżej,
-                            a do przygotowania dokumentów do podpisu wrócić
-                            później.
-                          </p>
+                      {hasSplitGrantFolders(saved) && (
+                        <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                          Klient otrzyma dostęp tylko do trzech dokumentów do
+                          podpisu. Pozostałe załączniki pozostają dostępne dla
+                          zespołu.
+                        </p>
+                      )}
+                      {delivery?.archive_error && (
+                        <p
+                          role="status"
+                          className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                        >
+                          Kopia w SharePoint wymaga ponowienia.{" "}
+                          {delivery.archive_error} Dokumenty klienta są dostępne
+                          w CRM.
+                        </p>
+                      )}
+                      {delivery?.archive_error &&
+                        delivery.sharing_mode === "portal" &&
+                        saved.status === "sent" && (
                           <button
                             type="button"
-                            className={`${secondary} mt-4`}
-                            disabled={!!busy || pendingFiles}
+                            className={`${secondary} mt-3`}
+                            disabled={!!busy}
                             onClick={() =>
-                              void run("Zapisuję wersję roboczą…", async () => {
-                                if (dirty) await save();
-                                onBack();
+                              void run(
+                                "Zapisuję kopię w archiwum…",
+                                async () => {
+                                  const result = await grantApi<{
+                                    archived: boolean;
+                                  }>(`/${saved.id}/prepare`, {
+                                    method: "POST",
+                                    body: JSON.stringify({
+                                      version: saved.version,
+                                      supportingRevision:
+                                        saved.supporting_revision || 0,
+                                      archiveOnly: true,
+                                    }),
+                                  });
+                                  await refresh();
+                                  if (result.archived)
+                                    setNotice(
+                                      "Kopia dokumentów została zapisana w archiwum.",
+                                    );
+                                },
+                              )
+                            }
+                          >
+                            Ponów zapis kopii w SharePoint
+                          </button>
+                        )}
+                      {!!delivery?.extra_document_count && (
+                        <div className="mt-5 rounded-xl border border-amber-200 p-4">
+                          <p className="text-sm">
+                            W folderze klienta pozostały dodatkowe pliki z
+                            wcześniejszego pakietu.
+                          </p>
+                          <button
+                            className={`${secondary} mt-3 text-sm`}
+                            disabled={!!busy}
+                            onClick={() =>
+                              void run("Porządkuję dokumenty…", async () => {
+                                try {
+                                  await grantApi(
+                                    `/${saved.id}/folder/cleanup`,
+                                    {
+                                      method: "POST",
+                                      body: JSON.stringify({
+                                        version: saved.version,
+                                      }),
+                                    },
+                                  );
+                                  setNotice(
+                                    "Pozostawiono trzy dokumenty do podpisu.",
+                                  );
+                                } finally {
+                                  await refresh();
+                                }
                               })
                             }
                           >
-                            Zapisz i wróć do listy
+                            Pozostaw tylko dokumenty do podpisu
                           </button>
                         </div>
-                      ) : (
-                        saved.status !== "sent" &&
-                        (!locked || ready) && (
-                          <button
-                            type="button"
-                            className={`${button} mt-5 w-full sm:w-auto`}
-                            disabled={
-                              !!busy || pendingFiles || (locked && !ready)
-                            }
-                            onClick={() =>
-                              void run("Zapisuję pakiet dokumentów…", finish)
-                            }
-                          >
-                            {delivery?.folder_ready && ready
-                              ? "Zapisz pakiet ponownie"
-                              : "Zakończ i przygotuj dokumenty →"}
-                          </button>
-                        )
                       )}
-                    </>
-                  )}
-                  {hasSplitGrantFolders(saved) && (
-                    <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                      Klient otrzyma dostęp tylko do trzech dokumentów do
-                      podpisu. Pozostałe załączniki pozostają dostępne dla
-                      zespołu.
-                    </p>
-                  )}
-                  {delivery?.archive_error && (
-                    <p
-                      role="status"
-                      className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-                    >
-                      Kopia w SharePoint wymaga ponowienia.{" "}
-                      {delivery.archive_error} Dokumenty klienta są dostępne w
-                      CRM.
-                    </p>
-                  )}
-                  {delivery?.archive_error &&
-                    delivery.sharing_mode === "portal" &&
-                    saved.status === "sent" && (
-                      <button
-                        type="button"
-                        className={`${secondary} mt-3`}
-                        disabled={!!busy}
-                        onClick={() =>
-                          void run("Zapisuję kopię w archiwum…", async () => {
-                            const result = await grantApi<{
-                              archived: boolean;
-                            }>(`/${saved.id}/prepare`, {
-                              method: "POST",
-                              body: JSON.stringify({
-                                version: saved.version,
-                                supportingRevision:
-                                  saved.supporting_revision || 0,
-                                archiveOnly: true,
-                              }),
-                            });
-                            await refresh();
-                            if (result.archived)
-                              setNotice(
-                                "Kopia dokumentów została zapisana w archiwum.",
-                              );
-                          })
-                        }
-                      >
-                        Ponów zapis kopii w SharePoint
-                      </button>
-                    )}
-                  {!!delivery?.extra_document_count && (
-                    <div className="mt-5 rounded-xl border border-amber-200 p-4">
-                      <p className="text-sm">
-                        W folderze klienta pozostały dodatkowe pliki z
-                        wcześniejszego pakietu.
-                      </p>
-                      <button
-                        className={`${secondary} mt-3 text-sm`}
-                        disabled={!!busy}
-                        onClick={() =>
-                          void run("Porządkuję dokumenty…", async () => {
-                            try {
-                              await grantApi(`/${saved.id}/folder/cleanup`, {
-                                method: "POST",
-                                body: JSON.stringify({
-                                  version: saved.version,
-                                }),
-                              });
-                              setNotice(
-                                "Pozostawiono trzy dokumenty do podpisu.",
-                              );
-                            } finally {
-                              await refresh();
-                            }
-                          })
-                        }
-                      >
-                        Pozostaw tylko dokumenty do podpisu
-                      </button>
-                    </div>
-                  )}
-                </section>
+                    </section>
+                  </>
+                )}
                 {(ready ||
                   delivery?.portal_mode === "collection" ||
                   !!saved.received_documents?.length) && (
                   <GrantReturnedDocuments
                     caseId={saved.id}
-                    documents={saved.documents}
+                    documents={collectionOnly ? [] : saved.documents}
                     uploads={
                       saved.received_documents ||
                       delivery?.received_documents ||
@@ -1388,163 +1451,164 @@ export default function GrantEditor({
                     onRefresh={refresh}
                   />
                 )}
-                {((delivery?.folder_ready && ready) ||
-                  saved.status === "sent" ||
-                  saved.status === "attention") && (
-                  <section
-                    className={`${panel} border-emerald-200 dark:border-emerald-800`}
-                  >
-                    <h4 className="text-lg font-semibold">
-                      Przekaż dokumenty klientowi
-                    </h4>
-                    <dl className="mt-5 grid gap-4 rounded-2xl bg-slate-50 p-5 text-sm sm:grid-cols-2 dark:bg-slate-900">
-                      <div>
-                        <dt className="text-slate-500 dark:text-slate-400">
-                          E-mail · link i instrukcja
-                        </dt>
-                        <dd className="mt-1 break-all font-medium">
-                          {saved.data.email || "Brak adresu"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500 dark:text-slate-400">
-                          {delivery?.sharing_mode === "onedrive"
-                            ? "SMS · hasło do dokumentów"
-                            : "SMS · kod na żądanie klienta"}
-                        </dt>
-                        <dd className="mt-1 font-medium">
-                          {saved.data.phone || "Brak numeru"}
-                        </dd>
-                      </div>
-                    </dl>
-                    {delivery && (
-                      <div className="mt-4 space-y-2 text-sm">
-                        {delivery.email_sent_at && (
-                          <p>
-                            E-mail zlecono:{" "}
-                            {new Date(delivery.email_sent_at).toLocaleString(
-                              "pl-PL",
-                              { timeZone: "Europe/Warsaw" },
-                            )}
-                          </p>
-                        )}
-                        {delivery.sms_sent_at && (
-                          <p>
-                            SMS wysłano:{" "}
-                            {new Date(delivery.sms_sent_at).toLocaleString(
-                              "pl-PL",
-                              { timeZone: "Europe/Warsaw" },
-                            )}
-                          </p>
-                        )}
-                        {delivery.email_sent_at && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            Zlecenie wysyłki nie jest potwierdzeniem odczytania.
-                            Szczegóły są w historii kontaktów.
-                          </p>
-                        )}
-                        {delivery.last_error && (
-                          <p
-                            role="alert"
-                            className="rounded-xl bg-amber-50 p-4 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-                          >
-                            {delivery.last_error}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {saved.status !== "sent" && (
-                      <>
-                        {GRANT_DELIVERY_PAUSED && (
-                          <p
-                            role="status"
-                            className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-950"
-                          >
-                            {GRANT_DELIVERY_PAUSED_MESSAGE}
-                          </p>
-                        )}
-                        <label className="my-6 flex items-start gap-3">
-                          <input
-                            type="checkbox"
-                            checked={confirmed}
+                {!collectionOnly &&
+                  ((delivery?.folder_ready && ready) ||
+                    saved.status === "sent" ||
+                    saved.status === "attention") && (
+                    <section
+                      className={`${panel} border-emerald-200 dark:border-emerald-800`}
+                    >
+                      <h4 className="text-lg font-semibold">
+                        Przekaż dokumenty klientowi
+                      </h4>
+                      <dl className="mt-5 grid gap-4 rounded-2xl bg-slate-50 p-5 text-sm sm:grid-cols-2 dark:bg-slate-900">
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">
+                            E-mail · link i instrukcja
+                          </dt>
+                          <dd className="mt-1 break-all font-medium">
+                            {saved.data.email || "Brak adresu"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">
+                            {delivery?.sharing_mode === "onedrive"
+                              ? "SMS · hasło do dokumentów"
+                              : "SMS · kod na żądanie klienta"}
+                          </dt>
+                          <dd className="mt-1 font-medium">
+                            {saved.data.phone || "Brak numeru"}
+                          </dd>
+                        </div>
+                      </dl>
+                      {delivery && (
+                        <div className="mt-4 space-y-2 text-sm">
+                          {delivery.email_sent_at && (
+                            <p>
+                              E-mail zlecono:{" "}
+                              {new Date(delivery.email_sent_at).toLocaleString(
+                                "pl-PL",
+                                { timeZone: "Europe/Warsaw" },
+                              )}
+                            </p>
+                          )}
+                          {delivery.sms_sent_at && (
+                            <p>
+                              SMS wysłano:{" "}
+                              {new Date(delivery.sms_sent_at).toLocaleString(
+                                "pl-PL",
+                                { timeZone: "Europe/Warsaw" },
+                              )}
+                            </p>
+                          )}
+                          {delivery.email_sent_at && (
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              Zlecenie wysyłki nie jest potwierdzeniem
+                              odczytania. Szczegóły są w historii kontaktów.
+                            </p>
+                          )}
+                          {delivery.last_error && (
+                            <p
+                              role="alert"
+                              className="rounded-xl bg-amber-50 p-4 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                            >
+                              {delivery.last_error}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {saved.status !== "sent" && (
+                        <>
+                          {GRANT_DELIVERY_PAUSED && (
+                            <p
+                              role="status"
+                              className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-950"
+                            >
+                              {GRANT_DELIVERY_PAUSED_MESSAGE}
+                            </p>
+                          )}
+                          <label className="my-6 flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={confirmed}
+                              disabled={
+                                GRANT_DELIVERY_PAUSED ||
+                                !ready ||
+                                !delivery?.folder_ready ||
+                                pendingFiles ||
+                                !!busy
+                              }
+                              onChange={(e) => setConfirmed(e.target.checked)}
+                              className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700"
+                            />
+                            <span className="text-sm leading-6">
+                              Sprawdziłem dokumenty i dane kontaktowe. Chcę
+                              wysłać klientowi link i instrukcję e-mailem.{" "}
+                              {delivery?.sharing_mode === "onedrive"
+                                ? "Hasło otrzyma SMS-em."
+                                : "Jednorazowy kod SMS klient zamówi na stronie dokumentów."}
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            className={button}
                             disabled={
                               GRANT_DELIVERY_PAUSED ||
                               !ready ||
                               !delivery?.folder_ready ||
                               pendingFiles ||
+                              !confirmed ||
                               !!busy
                             }
-                            onChange={(e) => setConfirmed(e.target.checked)}
-                            className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700"
-                          />
-                          <span className="text-sm leading-6">
-                            Sprawdziłem dokumenty i dane kontaktowe. Chcę wysłać
-                            klientowi link i instrukcję e-mailem.{" "}
-                            {delivery?.sharing_mode === "onedrive"
-                              ? "Hasło otrzyma SMS-em."
-                              : "Jednorazowy kod SMS klient zamówi na stronie dokumentów."}
-                          </span>
-                        </label>
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\n${delivery?.sharing_mode === "onedrive" ? `SMS z hasłem: ${saved.data.phone}` : `Kod SMS na żądanie klienta: ${saved.data.phone}`}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
+                                )
+                              )
+                                return;
+                              void run("Wysyłam wiadomości…", async () => {
+                                try {
+                                  await grantApi(`/${saved.id}/send`, {
+                                    method: "POST",
+                                    body: JSON.stringify({
+                                      version: saved.version,
+                                      supportingRevision:
+                                        saved.supporting_revision || 0,
+                                      confirmed: true,
+                                    }),
+                                  });
+                                  setNotice(
+                                    delivery?.sharing_mode === "onedrive"
+                                      ? "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em."
+                                      : "Wysłano klientowi link i instrukcję e-mailem. Kod SMS otrzyma po kliknięciu „Wyślij kod” na swojej stronie dokumentów.",
+                                  );
+                                } finally {
+                                  setConfirmed(false);
+                                  await onHistoryChange?.();
+                                  await refresh();
+                                }
+                              });
+                            }}
+                          >
+                            {GRANT_DELIVERY_PAUSED
+                              ? "Wysyłka wstrzymana"
+                              : busy || "Wyślij do klienta"}
+                          </button>
+                        </>
+                      )}
+                      {locked && (
                         <button
                           type="button"
-                          className={button}
-                          disabled={
-                            GRANT_DELIVERY_PAUSED ||
-                            !ready ||
-                            !delivery?.folder_ready ||
-                            pendingFiles ||
-                            !confirmed ||
-                            !!busy
-                          }
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `Wysłać dokumenty dotacyjne klientowi?\n\nE-mail z linkiem i instrukcją: ${saved.data.email}\n${delivery?.sharing_mode === "onedrive" ? `SMS z hasłem: ${saved.data.phone}` : `Kod SMS na żądanie klienta: ${saved.data.phone}`}\n\nWiadomości zostaną wysłane po potwierdzeniu. Już wysłane wiadomości nie będą wysyłane ponownie.`,
-                              )
-                            )
-                              return;
-                            void run("Wysyłam wiadomości…", async () => {
-                              try {
-                                await grantApi(`/${saved.id}/send`, {
-                                  method: "POST",
-                                  body: JSON.stringify({
-                                    version: saved.version,
-                                    supportingRevision:
-                                      saved.supporting_revision || 0,
-                                    confirmed: true,
-                                  }),
-                                });
-                                setNotice(
-                                  delivery?.sharing_mode === "onedrive"
-                                    ? "Wysłano klientowi link i instrukcję e-mailem oraz hasło SMS-em."
-                                    : "Wysłano klientowi link i instrukcję e-mailem. Kod SMS otrzyma po kliknięciu „Wyślij kod” na swojej stronie dokumentów.",
-                                );
-                              } finally {
-                                setConfirmed(false);
-                                await onHistoryChange?.();
-                                await refresh();
-                              }
-                            });
-                          }}
+                          className={`${secondary} ml-3 mt-4`}
+                          disabled={!!busy}
+                          onClick={() => void run("Odświeżam…", refresh)}
                         >
-                          {GRANT_DELIVERY_PAUSED
-                            ? "Wysyłka wstrzymana"
-                            : busy || "Wyślij do klienta"}
+                          Odśwież status
                         </button>
-                      </>
-                    )}
-                    {locked && (
-                      <button
-                        type="button"
-                        className={`${secondary} ml-3 mt-4`}
-                        disabled={!!busy}
-                        onClick={() => void run("Odświeżam…", refresh)}
-                      >
-                        Odśwież status
-                      </button>
-                    )}
-                  </section>
-                )}
+                      )}
+                    </section>
+                  )}
               </>
             )}
             {step > 0 && (
@@ -1556,7 +1620,7 @@ export default function GrantEditor({
                     disabled={!!busy}
                     onClick={() => {
                       if (step === 1) setAttachmentIndex(5);
-                      goToStep(step - 1);
+                      goToStep(collectionOnly ? 0 : step - 1);
                     }}
                   >
                     ← Wstecz
@@ -1581,7 +1645,8 @@ export default function GrantEditor({
                       !dirty &&
                       !pendingFiles &&
                       ((delivery?.folder_ready && ready) ||
-                        saved.status === "sent") && (
+                        saved.status === "sent" ||
+                        collectionOnly) && (
                         <button
                           type="button"
                           className={button}

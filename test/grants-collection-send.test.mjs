@@ -68,7 +68,11 @@ function reset() {
         generated_version: null,
         supporting_revision: 0,
         status: "draft",
-        data: { email: "test@example.invalid", phone: "500000001" },
+        data: {
+          workflowMode: "collection",
+          email: "test@example.invalid",
+          phone: "500000001",
+        },
         documents: [],
         client_document_requests: ["bank", "osd"],
       },
@@ -255,4 +259,52 @@ test("double click and uncertain provider result cannot send twice", async () =>
   assert.equal((await call()).status, 409);
   assert.equal(sends, 1);
   assert.equal(receipts, 0);
+});
+
+test("explicit collection or missing choice blocks generation, preparation and signing send before files or messages", async () => {
+  const generate = await import("../app/api/grants/[id]/generate/route.ts");
+  const prepare = await import("../app/api/grants/[id]/prepare/route.ts");
+  const send = await import("../app/api/grants/[id]/send/route.ts");
+  for (const mode of ["collection", ""]) {
+    reset();
+    const c = tables.grant_cases[0];
+    c.data.workflowMode = mode;
+    c.status = "ready";
+    c.generated_version = c.version;
+    c.documents = ["dnsh", "protocol", "attorney"].map((id) => ({
+      id,
+      fileName: id + ".pdf",
+      mimeType: "application/pdf",
+    }));
+    for (const route of [generate, prepare, send]) {
+      const result = await route.POST(
+        new Request("https://crm.ideasol.pl/api/grants/" + caseId, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer test",
+          },
+          body: JSON.stringify({
+            version: 1,
+            supportingRevision: 0,
+            confirmed: true,
+          }),
+        }),
+        { params: Promise.resolve({ id: caseId }) },
+      );
+      assert.equal(result.status, 409, await result.clone().text());
+      assert.match((await result.json()).error, /brakujące załączniki/);
+    }
+    assert.equal(sends, 0);
+    assert.equal(tables.grant_portals.length, 0);
+    assert.equal(tables.grant_deliveries.length, 0);
+  }
+  reset();
+  tables.grant_cases[0].data.workflowMode = "signatures";
+  assert.equal(
+    (await call()).status,
+    409,
+    "signing choice cannot silently send a collection invitation",
+  );
+  assert.equal(sends, 0);
 });

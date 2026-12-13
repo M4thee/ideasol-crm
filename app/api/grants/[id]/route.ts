@@ -10,7 +10,7 @@ import {
   grantErrorResponse,
   GrantError,
 } from "@/lib/grants/auth";
-import { validateGrantData } from "@/lib/grants/pme2";
+import { validateGrantData, normalizeGrantData } from "@/lib/grants/pme2";
 import { grantPackageFingerprint } from "@/lib/grants/preparation";
 import { receivedUploads } from "@/lib/grants/portal/server";
 import { grantFolderLink } from "@/lib/grants/folder-link";
@@ -145,10 +145,18 @@ export async function PATCH(request: Request, context: Context) {
       ? await grantSource(actor, c.client_id, c.source_sale_id)
       : null;
     const data = applyGrantContractCost(
-        await grantAttorneyData(body.data),
+        normalizeGrantData(body.data).workflowMode === "collection"
+          ? normalizeGrantData(body.data)
+          : await grantAttorneyData(body.data),
         source?.source.contractCosts,
       ),
-      fields = validateGrantData(data, false);
+      fields = Object.fromEntries(
+        Object.entries(validateGrantData(data, false)).filter(
+          ([key]) =>
+            data.workflowMode !== "collection" ||
+            ["email", "phone"].includes(key),
+        ),
+      );
     if (Object.keys(fields).length)
       throw new GrantError("Popraw zaznaczone pola.", 422, fields);
     const result = await supabaseAdmin

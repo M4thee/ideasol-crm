@@ -60,9 +60,11 @@ export function GrantProcessing({
 }
 
 export function GrantWelcome({
+  collectionOnly = false,
   onNext,
   disabled,
 }: {
+  collectionOnly?: boolean;
   onNext: () => void;
   disabled: boolean;
 }) {
@@ -81,7 +83,9 @@ export function GrantWelcome({
         <p className="mt-5 max-w-2xl text-base leading-7 text-emerald-50/85">
           Rozpoczynasz proces przygotowania dokumentów do dotacji Przydomowe
           Magazyny Energii cz. 2. W kolejnych krokach skompletujesz wszystkie
-          załączniki oraz prześlesz klientowi dokumenty do podpisu.
+          {collectionOnly
+            ? "załączniki i poprosisz klienta o uzupełnienie braków."
+            : "załączniki oraz prześlesz klientowi dokumenty do podpisu."}
         </p>
       </div>
       <div className="p-6 sm:p-12">

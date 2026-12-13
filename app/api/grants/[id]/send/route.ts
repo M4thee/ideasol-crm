@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { signatureWorkflowError } from "@/lib/grants/workflow";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   grantActor,
@@ -49,6 +50,8 @@ export async function POST(
       );
     const c = await accessibleCase(actor, (await context.params).id);
     caseId = c.id;
+    const workflowError = signatureWorkflowError(c);
+    if (workflowError) throw new GrantError(workflowError, 409);
     if (
       body.version !== c.version ||
       body.supportingRevision !== c.supporting_revision ||

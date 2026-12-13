@@ -6,6 +6,7 @@ import { grantFolderName } from "../pme2";
 import { portalManifest } from "./server";
 import { additionalSourceHash } from "./additional-spec";
 import { clientDocumentRequests } from "../client-document-spec";
+import { signatureWorkflowError } from "../workflow";
 import {
   digest,
   newToken,
@@ -27,6 +28,11 @@ export async function prepareGrantPortal(
   mode: "signatures" | "collection" = "signatures",
 ) {
   const collection = mode === "collection";
+  const workflowError = collection
+    ? c.data.workflowMode !== "collection" &&
+      "Wybierz tryb Tylko brakujące załączniki."
+    : signatureWorkflowError(c);
+  if (workflowError) throw new GrantError(workflowError, 409);
   const requests = clientDocumentRequests(c.client_document_requests);
   if (collection && !requests.length)
     throw new GrantError("Wskaż dokumenty do uzupełnienia przez klienta.", 422);
@@ -75,7 +81,7 @@ export async function prepareGrantPortal(
     .maybeSingle();
   if (previous.error)
     throw new GrantError("Nie udało się odczytać strony klienta.", 503);
-  if (collection && previous.data && previous.data.mode !== "collection")
+  if (collection && started)
     throw new GrantError(
       "Ten link zawiera już dokumenty do podpisu. Skorzystaj z istniejącego pakietu.",
       409,

@@ -1253,3 +1253,15 @@ test("brak OSD od klienta nie blokuje kolejnego kroku, ale nie pozwala generowa�
   assert.ok(grantStepErrors({ ...data, firstName: "" }, 1, ["osd"]).firstName);
   assert.deepEqual(validateGrantData(data, false), {});
 });
+
+test("cel wysyłki jest jawny, zachowany przy zapisie i uwzględniony w zmianach danych", () => {
+  const empty = normalizeGrantData({});
+  assert.equal(empty.workflowMode, "");
+  assert.equal(normalizeGrantData({ workflowMode: "unexpected" }).workflowMode, "");
+  for (const mode of ["collection", "signatures"]) {
+    const selected = normalizeGrantData({ ...empty, workflowMode: mode });
+    assert.equal(selected.workflowMode, mode);
+    assert.equal(hasGrantDataChanges(empty, selected), true);
+    assert.equal(hasGrantDataChanges(selected, normalizeGrantData(selected)), false);
+  }
+});

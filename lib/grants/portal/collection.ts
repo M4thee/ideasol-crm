@@ -34,6 +34,11 @@ export function collectionData(
       422,
     );
   const data = normalizeGrantData(c.data);
+  if (data.workflowMode !== "collection")
+    throw new GrantError(
+      "Wybierz tryb Tylko brakujące załączniki przed wysłaniem linku.",
+      409,
+    );
   const fields: Record<string, string> = {};
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email))
     fields.email = "Wpisz poprawny e-mail klienta.";

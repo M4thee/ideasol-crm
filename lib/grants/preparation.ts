@@ -22,6 +22,7 @@ import {
 } from "./folder-layout";
 import { instructionPdf } from "./instruction";
 import type { UploadedGrantFiles } from "./client-folder";
+import { signatureWorkflowError } from "./workflow";
 
 type Document = {
   path: string;
@@ -72,6 +73,8 @@ export function validatePreparedCase(
   c: PreparedCase,
   body: Record<string, unknown>,
 ) {
+  const workflowError = signatureWorkflowError(c);
+  if (workflowError) throw new GrantError(workflowError, 409);
   if (
     body.version !== c.version ||
     body.supportingRevision !== c.supporting_revision ||

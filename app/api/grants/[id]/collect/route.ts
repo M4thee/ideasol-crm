@@ -47,11 +47,6 @@ export async function POST(
         { sent: true },
         { headers: { "Cache-Control": "no-store" } },
       );
-    if (previous.data && previous.data.mode !== "collection")
-      throw new GrantError(
-        "Klient ma już pakiet dokumentów do podpisu. Skorzystaj z istniejącego linku.",
-        409,
-      );
     if (previous.data && previous.data.collection_email_state !== "new")
       throw new GrantError(
         "Poprzednia wysyłka wymaga sprawdzenia. Wiadomości nie wysłano ponownie.",

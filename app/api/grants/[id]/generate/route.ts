@@ -13,6 +13,7 @@ import {
 import { GrantPdfLayoutError } from "@/lib/grants/pdf";
 import { generateGrantDocuments } from "@/lib/grants/documents";
 import { validateGrantData, normalizeGrantData } from "@/lib/grants/pme2";
+import { signatureWorkflowError } from "@/lib/grants/workflow";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 export async function POST(
@@ -26,6 +27,8 @@ export async function POST(
       c = await accessibleCase(actor, (await context.params).id),
       body = await grantJson(request);
     caseId = c.id;
+    const workflowError = signatureWorkflowError(c);
+    if (workflowError) throw new GrantError(workflowError, 409);
     if (body.version !== c.version)
       throw new GrantError("Dane zmieniły się. Odśwież sprawę.", 409);
     if (!["draft", "ready"].includes(c.status))

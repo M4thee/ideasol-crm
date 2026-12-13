@@ -55,7 +55,7 @@ function grantCase() {
     generated_version: 1,
     supporting_revision: 0,
     status: "ready",
-    data: { firstName: "Jan", lastName: "Testowy" },
+    data: { workflowMode: "signatures", firstName: "Jan", lastName: "Testowy" },
     documents: ["dnsh", "protocol", "attorney"].map((name) => ({
       path: `case/1/${name}.pdf`,
       fileName: `${name}.pdf`,
@@ -453,9 +453,8 @@ test("an unsent password is applied before recording its version, and a failed u
 });
 
 test("folder cleanup preserves modified files, persists progress, and never invokes messaging", async () => {
-  const { pruneGrantClientFolder } = await import(
-    "../lib/grants/client-folder.ts"
-  );
+  const { pruneGrantClientFolder } =
+    await import("../lib/grants/client-folder.ts");
   const signatures = Object.fromEntries(
     ["dnsh.pdf", "protocol.pdf", "attorney.pdf"].map((name) => [
       name,

@@ -523,6 +523,10 @@ export function normalizeGrantData(input: unknown): GrantData {
       ? (input as Record<string, unknown>)
       : {};
   return {
+    workflowMode:
+      obj.workflowMode === "collection" || obj.workflowMode === "signatures"
+        ? obj.workflowMode
+        : "",
     ...Object.fromEntries(
       PME2_FIELDS.map((f) => [
         f.key,
@@ -538,7 +542,10 @@ export function hasGrantDataChanges(saved: unknown, current: GrantData) {
   // JSONB may return keys in a different order than the form. Compare values
   // against the same normalized baseline used when opening or saving it.
   const baseline = normalizeGrantData(saved);
-  return PME2_FIELDS.some(({ key }) => baseline[key] !== current[key]);
+  return (
+    baseline.workflowMode !== (current.workflowMode || "") ||
+    PME2_FIELDS.some(({ key }) => baseline[key] !== current[key])
+  );
 }
 export function storageSerials(data: GrantData) {
   return (data.storageSerials || "")
