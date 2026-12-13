@@ -52,10 +52,21 @@ export function grantStepForField(key: string) {
   );
   return index < 0 ? 5 : index;
 }
-export function grantStepErrors(data: GrantData, step: number) {
+export const OSD_FIELDS = new Set(
+  PME2_SECTIONS.find((s) => s.id === "osd")!.fields.map((f) => f.key),
+);
+
+export function grantStepErrors(
+  data: GrantData,
+  step: number,
+  requestedDocuments: readonly string[] = [],
+) {
+  const deferredOsd = requestedDocuments.includes("osd");
   return Object.fromEntries(
     Object.entries(validateGrantData(data)).filter(
-      ([key]) => grantStepForField(key) === step,
+      ([key]) =>
+        grantStepForField(key) === step &&
+        !(deferredOsd && OSD_FIELDS.has(key) && !data[key]),
     ),
   );
 }

@@ -1225,3 +1225,31 @@ test("OCR sends only the saved PDF, disables response storage and fails closed o
     else process.env.OPENAI_API_KEY = oldKey;
   }
 });
+
+test("brak OSD od klienta nie blokuje kolejnego kroku, ale nie pozwala generować niekompletnych dokumentów", async () => {
+  const { grantStepErrors } = await import("../lib/grants/wizard.ts");
+  const data = { ...fixture, osdName: "", ppe: "", connectionDate: "" };
+  assert.deepEqual(grantStepErrors(data, 2, ["osd"]), {});
+  assert.deepEqual(Object.keys(grantStepErrors(data, 2)).sort(), [
+    "connectionDate",
+    "osdName",
+    "ppe",
+  ]);
+  assert.deepEqual(Object.keys(grantStepErrors(data, 2, ["bank"])).sort(), [
+    "connectionDate",
+    "osdName",
+    "ppe",
+  ]);
+  assert.ok(validateGrantData(data).osdName);
+  assert.ok(validateGrantData(data).ppe);
+  assert.ok(validateGrantData(data).connectionDate);
+  assert.ok(
+    grantStepErrors({ ...data, connectionDate: "2026-02-31" }, 2, ["osd"])
+      .connectionDate,
+  );
+  assert.ok(
+    grantStepErrors({ ...data, postalCode: "" }, 2, ["osd"]).postalCode,
+  );
+  assert.ok(grantStepErrors({ ...data, firstName: "" }, 1, ["osd"]).firstName);
+  assert.deepEqual(validateGrantData(data, false), {});
+});

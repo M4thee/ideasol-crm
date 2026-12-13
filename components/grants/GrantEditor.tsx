@@ -14,6 +14,7 @@ import {
   GRANT_STEPS,
   grantStepForField,
   grantStepErrors,
+  OSD_FIELDS,
 } from "@/lib/grants/wizard";
 import GrantInvoiceReview from "./GrantInvoiceReview";
 import type { InvoiceAmounts } from "@/lib/grants/invoice-amounts";
@@ -105,6 +106,12 @@ export default function GrantEditor({
   const operation = useRef(false);
   const dirty = hasGrantDataChanges(saved.data, data),
     locked = !["draft", "ready"].includes(saved.status);
+  const osdRequested = !!saved.client_document_requests?.includes("osd");
+  const waitingForOsd =
+    osdRequested &&
+    Object.keys(validateGrantData(data)).some(
+      (key) => OSD_FIELDS.has(key) && !data[key],
+    );
   const ready =
     saved.generated_version === saved.version &&
     saved.documents.length === 3 &&
@@ -196,7 +203,7 @@ export default function GrantEditor({
     });
   }
   function nextStep() {
-    const invalid = grantStepErrors(data, step);
+    const invalid = grantStepErrors(data, step, saved.client_document_requests);
     if (Object.keys(invalid).length) {
       errors(
         new GrantApiError(
@@ -515,43 +522,44 @@ export default function GrantEditor({
                 </p>
               )}
             </div>
-            {(step === 0 || step === 5) && !locked && (
-              <GrantCollectionRequest
-                key={`${saved.id}:${(saved.client_document_requests || []).join(",")}`}
-                requested={saved.client_document_requests || []}
-                delivery={delivery}
-                email={data.email}
-                phone={data.phone}
-                busy={!!busy || pendingFiles}
-                onContact={(key, value) =>
-                  setData((current) => ({ ...current, [key]: value }))
-                }
-                onSend={() =>
-                  void run(
-                    "Wysyłam link do uzupełnienia dokumentów…",
-                    async () => {
-                      const current = dirty ? await save() : saved;
-                      try {
-                        await grantApi(`/${current.id}/collect`, {
-                          method: "POST",
-                          body: JSON.stringify({
-                            version: current.version,
-                            supportingRevision: current.supporting_revision,
-                            confirmed: true,
-                          }),
-                        });
-                        setNotice(
-                          "Wysłano klientowi link do uzupełnienia dokumentów.",
-                        );
-                        await onHistoryChange?.();
-                      } finally {
-                        await refresh();
-                      }
-                    },
-                  )
-                }
-              />
-            )}
+            {(step === 0 || step === 5 || (step === 2 && osdRequested)) &&
+              !locked && (
+                <GrantCollectionRequest
+                  key={`${saved.id}:${(saved.client_document_requests || []).join(",")}`}
+                  requested={saved.client_document_requests || []}
+                  delivery={delivery}
+                  email={data.email}
+                  phone={data.phone}
+                  busy={!!busy || pendingFiles}
+                  onContact={(key, value) =>
+                    setData((current) => ({ ...current, [key]: value }))
+                  }
+                  onSend={() =>
+                    void run(
+                      "Wysyłam link do uzupełnienia dokumentów…",
+                      async () => {
+                        const current = dirty ? await save() : saved;
+                        try {
+                          await grantApi(`/${current.id}/collect`, {
+                            method: "POST",
+                            body: JSON.stringify({
+                              version: current.version,
+                              supportingRevision: current.supporting_revision,
+                              confirmed: true,
+                            }),
+                          });
+                          setNotice(
+                            "Wysłano klientowi link do uzupełnienia dokumentów.",
+                          );
+                          await onHistoryChange?.();
+                        } finally {
+                          await refresh();
+                        }
+                      },
+                    )
+                  }
+                />
+              )}
             {step === 0 && delivery?.portal_mode === "collection" && (
               <GrantReturnedDocuments
                 caseId={saved.id}
@@ -658,6 +666,66 @@ export default function GrantEditor({
                         {s.description}
                       </p>
                     )}
+                    {s.id === "osd" &&
+                      !locked &&
+                      !saved.supporting_documents?.some(
+                        (d) => d.kind === "osd",
+                      ) && (
+                        <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
+                          <label className="flex items-start gap-3 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={osdRequested}
+                              disabled={!!busy}
+                              className="mt-0.5 h-5 w-5 shrink-0 accent-blue-700"
+                              onChange={(event) => {
+                                const requested = event.target.checked;
+                                void run(
+                                  "Zapisuję sposób uzupełnienia OSD…",
+                                  async () => {
+                                    const result = await grantApi<{
+                                      case: GrantCase;
+                                    }>(`/${saved.id}/attachments`, {
+                                      method: "POST",
+                                      body: JSON.stringify({
+                                        action: "request-client",
+                                        kind: "osd",
+                                        requested,
+                                        revision:
+                                          saved.supporting_revision || 0,
+                                        version: saved.version,
+                                      }),
+                                    });
+                                    setSaved(result.case);
+                                    onChange(result.case);
+                                    setDelivery((d) =>
+                                      d ? { ...d, folder_ready: false } : d,
+                                    );
+                                    setConfirmed(false);
+                                    setFields((current) =>
+                                      Object.fromEntries(
+                                        Object.entries(current).filter(
+                                          ([key]) => !OSD_FIELDS.has(key),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                );
+                              }}
+                            />
+                            Nie mam zaświadczenia OSD — do uzupełnienia przez
+                            klienta
+                          </label>
+                          {osdRequested && (
+                            <p className="mt-3 leading-6">
+                              Możesz zostawić dane OSD puste i przejść dalej.
+                              Wyślij klientowi link do uzupełnienia dokumentów.
+                              Dane z zaświadczenia wpiszesz po jego otrzymaniu,
+                              przed przygotowaniem dokumentów do podpisu.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     {s.id === "attorney" && !locked && (
                       <div className="mb-5">
                         <label
@@ -782,7 +850,9 @@ export default function GrantEditor({
                                 className="text-sm font-semibold"
                               >
                                 {f.label}
-                                {f.required ? " *" : ""}
+                                {f.required && !(s.id === "osd" && osdRequested)
+                                  ? " *"
+                                  : ""}
                               </label>
                               {s.id === "addresses" ? (
                                 <GrantAddressField
@@ -988,7 +1058,11 @@ export default function GrantEditor({
                   <div className="mt-4 grid gap-2 sm:grid-cols-2">
                     {[1, 2, 3, 4].map((index) => {
                       const count = Object.keys(
-                        grantStepErrors(data, index),
+                        grantStepErrors(
+                          data,
+                          index,
+                          saved.client_document_requests,
+                        ),
                       ).length;
                       return (
                         <button
@@ -996,7 +1070,13 @@ export default function GrantEditor({
                           type="button"
                           disabled={!!busy}
                           onClick={() => {
-                            setFields(validateGrantData(data));
+                            setFields(
+                              grantStepErrors(
+                                data,
+                                index,
+                                saved.client_document_requests,
+                              ),
+                            );
                             if (index === 2) setShowAddressDetails(true);
                             goToStep(index);
                           }}
@@ -1009,7 +1089,9 @@ export default function GrantEditor({
                             <span className="mt-1 block text-xs">
                               {count
                                 ? `Do uzupełnienia: ${count}`
-                                : "✓ Kompletne"}
+                                : index === 2 && waitingForOsd
+                                  ? "Dane OSD uzupełnisz później"
+                                  : "✓ Kompletne"}
                             </span>
                           </span>
                           <span aria-hidden="true">→</span>
@@ -1151,27 +1233,54 @@ export default function GrantEditor({
                           )}
                         </div>
                       ) : (
-                        <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                          Po zakończeniu kreatora będzie gotowy indywidualny
-                          link do dokumentów. Wysyłkę do klienta zatwierdzisz
-                          osobno.
-                        </p>
+                        !waitingForOsd && (
+                          <p className="mt-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                            Po zakończeniu kreatora będzie gotowy indywidualny
+                            link do dokumentów. Wysyłkę do klienta zatwierdzisz
+                            osobno.
+                          </p>
+                        )
                       )}
-                      {saved.status !== "sent" && (!locked || ready) && (
-                        <button
-                          type="button"
-                          className={`${button} mt-5 w-full sm:w-auto`}
-                          disabled={
-                            !!busy || pendingFiles || (locked && !ready)
-                          }
-                          onClick={() =>
-                            void run("Zapisuję pakiet dokumentów…", finish)
-                          }
-                        >
-                          {delivery?.folder_ready && ready
-                            ? "Zapisz pakiet ponownie"
-                            : "Zakończ i przygotuj dokumenty →"}
-                        </button>
+                      {waitingForOsd && !locked ? (
+                        <div className="mt-5 rounded-xl bg-blue-50 p-4 text-sm leading-6 text-blue-950 dark:bg-blue-950 dark:text-blue-100">
+                          <p>
+                            Czekamy na dane z zaświadczenia OSD. Możesz już
+                            wysłać link do uzupełnienia braków w sekcji powyżej,
+                            a do przygotowania dokumentów do podpisu wrócić
+                            później.
+                          </p>
+                          <button
+                            type="button"
+                            className={`${secondary} mt-4`}
+                            disabled={!!busy || pendingFiles}
+                            onClick={() =>
+                              void run("Zapisuję wersję roboczą…", async () => {
+                                if (dirty) await save();
+                                onBack();
+                              })
+                            }
+                          >
+                            Zapisz i wróć do listy
+                          </button>
+                        </div>
+                      ) : (
+                        saved.status !== "sent" &&
+                        (!locked || ready) && (
+                          <button
+                            type="button"
+                            className={`${button} mt-5 w-full sm:w-auto`}
+                            disabled={
+                              !!busy || pendingFiles || (locked && !ready)
+                            }
+                            onClick={() =>
+                              void run("Zapisuję pakiet dokumentów…", finish)
+                            }
+                          >
+                            {delivery?.folder_ready && ready
+                              ? "Zapisz pakiet ponownie"
+                              : "Zakończ i przygotuj dokumenty →"}
+                          </button>
+                        )
                       )}
                     </>
                   )}
