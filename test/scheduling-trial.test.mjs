@@ -66,6 +66,16 @@ const rows = {
 const writes = [];
 globalThis.trialDb = {
   auth: { getUser: async (id) => ({ data: { user: { id } } }) },
+  rpc(name, { p_key }) {
+    assert.equal(name, "installation_trial_by_key");
+    const matches = rows[table].filter((r) =>
+      r.invitations.some((c) => c.token.slice(0, 24) === p_key),
+    );
+    return this.from(table).eq(
+      "id",
+      matches.length === 1 ? matches[0].id : null,
+    );
+  },
   from(name) {
     const filters = [];
     let op, values;
@@ -408,7 +418,7 @@ test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciel
       assert.equal((await send(undefined, id)).status, 403);
       rows.user_permissions = [{ user_id: id, realization: false }];
       assert.equal((await send(undefined, id)).status, 403);
-      for (const action of ["create", "reset", "choose"])
+      for (const action of ["create", "edit", "reset", "choose"])
         assert.equal((await send({ ...payload, action }, id)).status, 403);
       rows.user_permissions = [{ user_id: id, realization: true }];
       assert.equal((await send(undefined, id)).status, 200);
@@ -420,6 +430,102 @@ test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciel
     rows.user_permissions = saved;
     rows.sales[0].seller_id = "seller";
   }
+});
+test("Edycja zachowuje linki, chroni odpowiedzi i odrzuca stare warunki", async () => {
+  const create = (await send({ ...payload, crews: ["Alpha"] })).trial;
+  const codeOf = (t, i = 0) =>
+    previewMessages(t, t.invitations[i]).link.split("#")[1];
+  const code = codeOf(create);
+  const legacy = create.id + "." + create.invitations[0].token;
+  const change = (t, opts = {}) => ({
+    ...payload,
+    action: "edit",
+    id: t.id,
+    revision: t.revision,
+    ...opts,
+  });
+  const reply = async (crew, link) => {
+    assert.equal((await open(link, { action: "requestCode" })).status, 200);
+    const otp = (await send()).trial.invitations.find(
+      (c) => c.id === crew,
+    ).testCode;
+    const { session } = await open(link, { action: "verify", code: otp });
+    assert.equal(
+      (
+        await open(link, {
+          action: "reply",
+          session,
+          interested: true,
+          dates: [payload.earliest],
+          rate: null,
+        })
+      ).status,
+      200,
+    );
+    return session;
+  };
+  try {
+    assert.equal((await open(legacy)).status, 200);
+    assert.equal((await open("AAAAAAAAAAAAAAAA")).status, 404);
+    const session = await reply("Alpha", code);
+    assert.equal((await send(change(create))).status, 409);
+    const current = (await send()).trial;
+    assert.equal((await send(change(current), "second")).status, 409);
+    const added = (await send(change(current))).trial;
+    assert.equal(added.invitations.length, 2);
+    assert.equal(added.invitations[0].answer.rate, 350045);
+    assert.equal(codeOf(added), code);
+    const other = codeOf(added, 1);
+    const otherSession = await reply("Beta", other);
+    const answered = (await send()).trial;
+    const remove = change(answered, { crews: ["Alpha"] });
+    assert.equal((await send(remove)).confirmEdit, true);
+    const retained = (await send({ ...remove, confirmEdit: true })).trial;
+    assert.ok(retained.invitations[0].answer);
+    assert.equal(
+      (await open(other, { action: "view", session: otherSession })).status,
+      404,
+    );
+    assert.equal((await open(legacy, { action: "view", session })).status, 200);
+    const update = change(retained, {
+      rate: "4380",
+      earliest: "2099-04-12",
+      city: "Kielce",
+    });
+    assert.equal((await send(update)).confirmEdit, true);
+    assert.equal((await send()).trial.revision, retained.revision);
+    const updated = (await send({ ...update, confirmEdit: true })).trial;
+    assert.equal(updated.spec.rate, 438000);
+    assert.equal(updated.spec.earliest, "2099-04-12");
+    assert.equal(updated.spec.city, "Kielce");
+    assert.equal(codeOf(updated), code);
+    assert.notEqual(codeOf(updated, 1), other);
+    assert.equal(updated.invitations[0].answer, null);
+    assert.equal((await open(code, { action: "view", session })).status, 401);
+    assert.equal((await open(other)).status, 404);
+    assert.equal((await open(legacy)).status, 200);
+    assert.equal((await send({ ...remove, action: "reset" })).status, 409);
+    assert.equal(
+      (await send({ ...change(updated), action: "reset" })).trial,
+      null,
+    );
+    assert.equal((await open(code)).status, 404);
+    assert.equal((await open(legacy)).status, 404);
+  } finally {
+    rows[table] = [];
+  }
+});
+test("Skrót ma stały cel, bez przekazywania parametrów w adresie", async () => {
+  const { GET } = await import("../app/m0nt/route.ts");
+  const res = GET();
+  assert.equal(res.status, 302);
+  assert.equal(
+    res.headers.get("location"),
+    process.env.INSTALLER_PORTAL_READY === "true"
+      ? "https://instalator.ideasol.pl/montaz"
+      : "https://crm.ideasol.pl/montaz",
+  );
+  assert.match(res.headers.get("cache-control"), /no-store/);
 });
 test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", async () => {
   const original = globalThis.fetch;
@@ -447,13 +553,26 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await send(payload)).status, 409);
     const links = trial.invitations.map((c) => {
       const preview = previewMessages(trial, c);
-      const expected =
-        "https://instalator.ideasol.pl/montaz#" + trial.id + "." + c.token;
+      const shortCode = Buffer.from(c.token.slice(0, 24), "hex").toString(
+        "base64url",
+      );
+      const expected = "https://ideasol.pl/m0nt#" + shortCode;
       assert.equal(preview.link, expected);
       assert.ok(
         preview.sms.includes(expected) && preview.email.includes(expected),
       );
-      assert.equal(preview.previewPath, "/montaz#" + trial.id + "." + c.token);
+      assert.equal(preview.previewPath, "/montaz#" + shortCode);
+      assert.equal(
+        preview.sms,
+        "Szukamy ekipy do montażu po 04.04.2099. Lokalizacja: 90-001 Łódź. Sprawdź szczegóły i wskaż możliwy termin realizacji lub odrzuć zlecenie.\n" +
+          expected,
+      );
+      assert.equal(
+        preview.email,
+        "Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji 90-001 Łódź.\nSzczegóły pod linkiem " +
+          expected +
+          ". Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.",
+      );
       return preview.link.split("#")[1];
     });
     assert.notEqual(links[0], links[1]);
@@ -549,6 +668,17 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await send({ ...choice, revision: 1 })).status, 409);
     assert.equal((await send(choice, "second")).status, 409);
     const accepted = (await send(choice)).trial;
+    assert.equal(
+      (
+        await send({
+          ...payload,
+          action: "edit",
+          id: accepted.id,
+          revision: accepted.revision,
+        })
+      ).status,
+      409,
+    );
     assert.deepEqual(accepted.choice, {
       crew: "Alpha",
       date: choice.date,

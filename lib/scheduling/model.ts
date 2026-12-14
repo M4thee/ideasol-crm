@@ -1,5 +1,4 @@
 import { isValidDateOnly } from "../polishDateTime";
-import { installerPortal } from "./portal";
 
 export const equipmentLabels = {
   panels: "Panele fotowoltaiczne",
@@ -36,6 +35,7 @@ export type Spec = Site & {
   earliest: string;
   rate: number;
   equipment: Equipment | string; // Older trials stored a single description.
+  equipmentNote?: string;
 };
 export type Crew = {
   id: string;
@@ -206,6 +206,17 @@ export function parseSpec(body: Record<string, unknown>, now = today()): Spec {
     earliest,
     rate: parseRate(body.rate),
     equipment,
+    ...(body.equipmentNote &&
+    typeof body.equipmentNote === "string" &&
+    body.equipmentNote.trim()
+      ? {
+          equipmentNote: field(
+            body.equipmentNote,
+            800,
+            "Dodatkowy opis sprzętu",
+          ),
+        }
+      : {}),
     mounting: field(body.mounting, 200, "Miejsce montażu"),
   };
 }
@@ -283,16 +294,19 @@ export function choose(
 
 // These previews are rendered only for the organizer. No delivery queue or transport.
 export function previewMessages(trial: Trial, crew: Invitation) {
-  const fragment = "#" + trial.id + "." + crew.token;
-  const link = installerPortal + fragment;
+  const bytes = crew.token.slice(0, 24).match(/../g)!;
+  const code = btoa(String.fromCharCode(...bytes.map((b) => parseInt(b, 16))))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_");
+  const link = "https://ideasol.pl/m0nt#" + code;
   const { city, postalCode, earliest, rate } = trial.spec;
   const place = postalCode + " " + city;
   const a = crew.answer;
   return {
     link,
-    previewPath: "/montaz" + fragment,
-    sms: `IdeaSol: montaż w lokalizacji ${place}, od ${dayLabel(earliest)}. Wejście z kodem SMS. Podaj dostępne terminy: ${link}`,
-    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${paymentLabel(trial.spec)}.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną stawkę za montaż. Możesz również odmówić. Dostęp wymaga jednorazowego kodu SMS. Po wyborze wykonawcy pod tym samym linkiem sprawdzisz wynik.\n${link}\n\nZespół IdeaSol`,
+    previewPath: "/montaz#" + code,
+    sms: `Szukamy ekipy do montażu po ${earliest.split("-").reverse().join(".")}. Lokalizacja: ${place}. Sprawdź szczegóły i wskaż możliwy termin realizacji lub odrzuć zlecenie.\n${link}`,
+    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}.\nSzczegóły pod linkiem ${link}. Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.`,
     teams:
       a?.interested && a.rate
         ? `${crew.name} zgłasza się do montażu w lokalizacji ${place}. Terminy: ${a.dates.map(dayLabel).join(", ")}. ${a.rate === rate ? "Akceptuje stawkę" : "Proponuje"} ${paymentLabel(trial.spec, a.rate)}.`

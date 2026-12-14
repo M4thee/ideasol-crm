@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { normalizePolishPhoneNumber } from "@/lib/smsapi";
 import {
   accessFor,
@@ -41,6 +42,7 @@ class Failure extends Error {
     this.status = status;
   }
 }
+class ConfirmEdit extends Failure {}
 const conflict = () =>
   new Failure(
     409,
@@ -76,7 +78,10 @@ export async function handle(
   } catch (e) {
     if (e instanceof Failure || e instanceof TrialError)
       return Response.json(
-        { error: e.message },
+        {
+          error: e.message,
+          ...(e instanceof ConfirmEdit ? { confirmEdit: true } : {}),
+        },
         { status: e instanceof Failure ? e.status : 400, headers },
       );
     return Response.json(
@@ -211,6 +216,62 @@ export async function manageTrial(
   }
   if (!trial || trial.id !== body.id || trial.revision !== body.revision)
     throw conflict();
+  if (body.action === "edit") {
+    if (trial.choice) throw conflict();
+    const spec = parseSpec(body);
+    const selected = selectCrews(body.crews, crews);
+    const changed = !isDeepStrictEqual(spec, trial.spec);
+    const retained = new Set(selected.map((c) => c.id));
+    const discarded = trial.invitations.filter(
+      (c) => c.answer && (changed || !retained.has(c.id)),
+    );
+    if (discarded.length && body.confirmEdit !== true) {
+      throw new ConfirmEdit(
+        409,
+        changed
+          ? "Warunki montażu się zmieniły. Dotychczasowe odpowiedzi zostaną wyczyszczone. Ekipy będą mogły odpowiedzieć ponownie pod tym samym linkiem."
+          : "Usuwasz ekipy, które już odpowiedziały. Ich odpowiedzi zostaną usunięte, a linki przestaną działać.",
+      );
+    }
+    const invitations = selected.map((c) => {
+      const old = trial.invitations.find((entry) => entry.id === c.id);
+      return {
+        ...c,
+        token: old?.token ?? randomBytes(32).toString("hex"),
+        answer: changed ? null : (old?.answer ?? null),
+      };
+    });
+    // Keep throttles. A session that saw a different rate must not submit an old offer.
+    const access_state = Object.fromEntries(
+      Object.entries(trial.access_state)
+        .filter(([id]) => retained.has(id))
+        .map(([id, access]) => [
+          id,
+          changed
+            ? { binding: access.binding, requests: access.requests }
+            : access,
+        ]),
+    );
+    const { data, error } = await db
+      .from(table)
+      .update({
+        spec,
+        invitations,
+        access_state,
+        access_revision: trial.access_revision + 1,
+        revision: trial.revision + 1,
+      })
+      .match(scope)
+      .eq("id", trial.id)
+      .eq("revision", trial.revision)
+      .eq("access_revision", trial.access_revision)
+      .is("choice", null)
+      .select(columns)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw conflict();
+    return dashboard(data as ProtectedTrial, crews, phones);
+  }
   if (body.action === "reset") {
     const { data, error } = await db
       .from(table)
@@ -268,27 +329,37 @@ async function saveAccess(
 }
 
 export async function crewTrial(body: Payload) {
-  const parts = typeof body.link === "string" ? body.link.split(".") : [];
+  const link = typeof body.link === "string" ? body.link : "";
+  const short = /^[A-Za-z0-9_-]{16}$/.test(link);
+  const parts = link.split(".");
   if (
-    parts.length !== 2 ||
-    !uuid.test(parts[0]) ||
-    !/^[0-9a-f]{64}$/.test(parts[1])
+    !short &&
+    (parts.length !== 2 ||
+      !uuid.test(parts[0]) ||
+      !/^[0-9a-f]{64}$/.test(parts[1]))
   )
     throw unavailable();
-  const key = Buffer.from(parts[1], "hex");
+  const key = short
+    ? Buffer.from(link, "base64url")
+    : Buffer.from(parts[1], "hex");
   for (let attempt = 0; attempt < 4; attempt++) {
-    const { data, error } = await db
-      .from(table)
-      .select(columns + ",sale_id")
-      .eq("id", parts[0])
-      .maybeSingle();
+    const query = short
+      ? db
+          .rpc("installation_trial_by_key", { p_key: key.toString("hex") })
+          .select(columns + ",sale_id")
+      : db
+          .from(table)
+          .select(columns + ",sale_id")
+          .eq("id", parts[0]);
+    const { data, error } = await query.maybeSingle();
     if (error) throw error;
     const trial = data as (ProtectedTrial & { sale_id: string }) | null;
     if (!trial) throw unavailable();
-    const crew = trial.invitations.find((c) =>
-      timingSafeEqual(Buffer.from(c.token, "hex"), key),
+    const matches = trial.invitations.filter((c) =>
+      timingSafeEqual(Buffer.from(c.token, "hex").subarray(0, key.length), key),
     );
-    if (!crew) throw unavailable();
+    if (matches.length !== 1) throw unavailable();
+    const crew = matches[0];
     const [active, sale] = await Promise.all([
       db
         .from("installers")
@@ -345,10 +416,7 @@ export async function crewTrial(body: Payload) {
         );
       return {
         session: result.session,
-        view: view(
-          saved,
-          saved.invitations.find((c) => c.id === crew.id)!,
-        ),
+        view: view(saved, saved.invitations.find((c) => c.id === crew.id)!),
       };
     }
     if (!validSession(access, body.session))

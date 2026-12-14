@@ -8,6 +8,7 @@ import TrialBoard from "./TrialBoard";
 import { badge, eyebrow, secondary } from "./Shared";
 
 class AccessDenied extends Error {}
+class ConfirmEdit extends Error {}
 
 async function load(
   saleId: string,
@@ -26,6 +27,8 @@ async function load(
   });
   if (r.status === 403 || r.status === 401) throw new AccessDenied();
   const result = await r.json();
+  if (r.status === 409 && result.confirmEdit)
+    throw new ConfirmEdit(result.error);
   if (!r.ok)
     throw new Error(result.error || "Nie udało się odczytać zapytania.");
   return result;
@@ -105,9 +108,14 @@ function TrialDialog({
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState<{
+    message: string;
+    payload: Record<string, unknown>;
+  } | null>(null);
   const trial = dashboard?.trial;
   const running = useRef(false);
-  const polling = Boolean(trial);
+  const polling = Boolean(trial) && !editing;
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
@@ -171,9 +179,17 @@ function TrialDialog({
           : undefined,
       );
       setDashboard(data);
+      setEditing(false);
+      setPending(null);
       if (payload) ref.current?.scrollTo(0, 0);
     } catch (e) {
       if (e instanceof AccessDenied) return onDenied(true);
+      if (e instanceof ConfirmEdit && payload) {
+        setPending({ message: e.message, payload });
+        ref.current?.scrollTo(0, 0);
+        return;
+      }
+      setPending(null);
       setError(e instanceof Error ? e.message : "Błąd połączenia.");
       ref.current?.scrollTo(0, 0);
     } finally {
@@ -198,7 +214,7 @@ function TrialDialog({
         <div>
           <p className={eyebrow}>{number}</p>
           <h2 id="schedule-heading" className="text-xl font-bold sm:text-2xl">
-            Umów montaż
+            {editing ? "Edytuj zapytanie" : "Umów montaż"}
           </h2>
         </div>
         <button
@@ -222,30 +238,70 @@ function TrialDialog({
           >
             {error}
             <button className={secondary} disabled={busy} onClick={() => act()}>
-              Odśwież
+              {editing ? "Porzuć zmiany i odśwież" : "Odśwież"}
             </button>
           </div>
         )}
+        {pending && (
+          <section
+            role="alert"
+            className="space-y-3 rounded-xl border border-amber-400 bg-amber-50 p-4 text-amber-950"
+          >
+            <strong>Potwierdź zmianę zapytania</strong>
+            <p>{pending.message}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={secondary}
+                disabled={busy}
+                onClick={() => setPending(null)}
+              >
+                Wróć do edycji
+              </button>
+              <button
+                type="button"
+                className="rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white"
+                disabled={busy}
+                onClick={() => act({ ...pending.payload, confirmEdit: true })}
+              >
+                Potwierdź i zapisz zmiany
+              </button>
+            </div>
+          </section>
+        )}
         {!dashboard ? (
           !error && <p role="status">Pobieram listę ekip…</p>
-        ) : trial ? (
+        ) : trial && !editing ? (
           <TrialBoard
-            key={trial.id}
+            key={trial.id + ":" + trial.revision}
             trial={trial}
             archived={archived}
             crews={dashboard.crews}
             busy={busy}
             act={act}
+            edit={() => {
+              setEditing(true);
+              setError("");
+              ref.current?.scrollTo(0, 0);
+            }}
             refresh={() => act()}
           />
         ) : archived ? (
           <p>Brak testowego zapytania dla tej sprzedaży.</p>
         ) : (
           <TrialSetup
+            existing={editing && trial ? trial : undefined}
+            onCancel={() => {
+              setEditing(false);
+              setError("");
+              setPending(null);
+              ref.current?.scrollTo(0, 0);
+              void act();
+            }}
             job={job}
             manual={manual}
             crews={dashboard.crews}
-            busy={busy}
+            busy={busy || Boolean(pending)}
             onCreate={act}
           />
         )}

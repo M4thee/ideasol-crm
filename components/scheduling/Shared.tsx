@@ -126,6 +126,11 @@ export function JobDetails({
             })}
           </dl>
         )}
+        {spec.equipmentNote && (
+          <p className="mb-2 text-sm whitespace-pre-line break-words">
+            {spec.equipmentNote}
+          </p>
+        )}
       </div>
     </section>
   );

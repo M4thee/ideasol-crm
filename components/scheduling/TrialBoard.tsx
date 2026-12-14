@@ -16,6 +16,7 @@ type BoardProps = {
   archived: boolean;
   act: (payload: Record<string, unknown>) => void;
   refresh: () => void;
+  edit: () => void;
 };
 export default function TrialBoard({
   trial,
@@ -24,6 +25,7 @@ export default function TrialBoard({
   archived,
   act,
   refresh,
+  edit,
 }: BoardProps) {
   const [pick, setPick] = useState<{ crew: string; date: string } | null>(null);
   const [reset, setReset] = useState(false);
@@ -33,6 +35,55 @@ export default function TrialBoard({
   const total = invitations.filter((c) => c.answer).length;
   return (
     <div className="space-y-4">
+      {!archived &&
+        (reset ? (
+          <section role="alert" className={card + " space-y-3"}>
+            <h3 className="font-bold">Usunąć zapytanie o montaż?</h3>
+            <p className="text-sm">
+              Usuniesz odpowiedzi ekip i unieważnisz ich linki. Otworzy się nowy
+              formularz z danymi ze sprzedaży.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                className={secondary}
+                onClick={() => setReset(false)}
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white"
+                onClick={() => act({ action: "reset" })}
+              >
+                Usuń i zacznij od nowa
+              </button>
+            </div>
+          </section>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {open && (
+              <button
+                type="button"
+                disabled={busy}
+                className={secondary}
+                onClick={edit}
+              >
+                Edytuj zapytanie
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              className="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700 dark:text-red-300"
+              onClick={() => setReset(true)}
+            >
+              Usuń zapytanie
+            </button>
+          </div>
+        ))}
       {choice && selected ? (
         <section role="status" className={card + " border-teal-600"}>
           <p className={eyebrow}>Wybór zapisany w teście</p>
@@ -204,6 +255,14 @@ export default function TrialBoard({
                       {!c.hasEmail && " · brak adresu"}
                     </strong>
                     <p>{preview.email}</p>
+                    <a
+                      className="block font-semibold text-teal-700 underline dark:text-teal-300"
+                      href={preview.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {preview.link}
+                    </a>
                   </div>
                 </details>
               </div>
@@ -211,40 +270,6 @@ export default function TrialBoard({
           </section>
         );
       })}
-      {archived ? null : reset ? (
-        <div className={card}>
-          <p className="mb-3 text-sm">
-            Usunąć ten test wraz z odpowiedziami i unieważnić jego linki?
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              className={secondary}
-              onClick={() => setReset(false)}
-            >
-              Anuluj
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              className={primary}
-              onClick={() => act({ action: "reset" })}
-            >
-              Tak, zacznij od nowa
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          className={secondary}
-          onClick={() => setReset(true)}
-        >
-          Rozpocznij nowy test
-        </button>
-      )}
     </div>
   );
 }

@@ -1,4 +1,10 @@
-import type { Crew, Job, EquipmentKey, Source } from "@/lib/scheduling/model";
+import type {
+  Crew,
+  Job,
+  EquipmentKey,
+  Source,
+  Trial,
+} from "@/lib/scheduling/model";
 import {
   today,
   equipmentKeys,
@@ -8,7 +14,7 @@ import {
   money,
 } from "@/lib/scheduling/model";
 import { useState } from "react";
-import { card, eyebrow, input, label, primary } from "./Shared";
+import { card, eyebrow, input, label, primary, secondary } from "./Shared";
 
 function editableAmount(value?: number | null) {
   return value ? (value / 100).toFixed(2).replace(".", ",") : "";
@@ -19,25 +25,46 @@ export default function TrialSetup({
   crews,
   manual,
   busy,
+  existing,
+  onCancel,
   onCreate,
 }: {
   job: Job;
   crews: Crew[];
   manual: boolean;
   busy: boolean;
+  existing?: Trial;
+  onCancel: () => void;
   onCreate: (data: Record<string, unknown>) => void;
 }) {
-  const [picked, setPicked] = useState<string[]>([]);
-  const [pv, setPv] = useState(job.hasPv || !job.hasStorage);
-  const [storage, setStorage] = useState(job.hasStorage);
-  const [inverter, setInverter] = useState(Boolean(job.equipment.inverter));
+  const saved = existing?.spec;
+  const initial = saved ?? job;
+  const equipment =
+    typeof initial.equipment === "string" ? job.equipment : initial.equipment;
+  const note =
+    typeof saved?.equipment === "string"
+      ? saved.equipment
+      : saved?.equipmentNote;
+  const [picked, setPicked] = useState<string[]>(
+    () =>
+      existing?.invitations
+        .filter((c) => crews.some((crew) => crew.id === c.id && crew.hasPhone))
+        .map((c) => c.id) ?? [],
+  );
+  const [pv, setPv] = useState(
+    saved ? Boolean(saved.pv) : job.hasPv || !job.hasStorage,
+  );
+  const [storage, setStorage] = useState(initial.hasStorage);
+  const [inverter, setInverter] = useState(Boolean(equipment.inverter));
   const [sources, setSources] = useState<Partial<Record<EquipmentKey, Source>>>(
     {},
   );
   const [refunds, setRefunds] = useState<Partial<Record<EquipmentKey, string>>>(
     {},
   );
-  const [rate, setRate] = useState(editableAmount(job.suggestedRate));
+  const [rate, setRate] = useState(
+    editableAmount(saved?.rate ?? job.suggestedRate),
+  );
   const labour = readAmount(rate);
   const keys = equipmentKeys.filter((key) => {
     if (key === "panels" || key === "construction") return pv;
@@ -46,9 +73,13 @@ export default function TrialSetup({
     return true;
   });
   const sourceFor = (key: EquipmentKey) =>
-    sources[key] ?? job.equipment[key]?.source ?? "ideasol";
+    sources[key] ??
+    equipment[key]?.source ??
+    job.equipment[key]?.source ??
+    "ideasol";
   const refundFor = (key: EquipmentKey) =>
-    refunds[key] ?? editableAmount(job.suggestedRefunds[key]);
+    refunds[key] ??
+    editableAmount(equipment[key]?.refund ?? job.suggestedRefunds[key]);
   const amounts = keys
     .filter((key) => sourceFor(key) === "installer")
     .map((key) => readAmount(refundFor(key)));
@@ -66,7 +97,7 @@ export default function TrialSetup({
         const data = new FormData(e.currentTarget);
         onCreate({
           ...Object.fromEntries(data),
-          action: "create",
+          action: existing ? "edit" : "create",
           crews: picked,
           hasStorage: storage,
           hasInverter: inverter,
@@ -136,7 +167,7 @@ export default function TrialSetup({
               className={input}
               name="postalCode"
               required
-              defaultValue={job.postalCode}
+              defaultValue={initial.postalCode}
               maxLength={6}
               placeholder="00-000"
             />
@@ -148,7 +179,7 @@ export default function TrialSetup({
               name="city"
               required
               maxLength={80}
-              defaultValue={job.city}
+              defaultValue={initial.city}
             />
           </label>
         </div>
@@ -194,7 +225,7 @@ export default function TrialSetup({
                 inputMode="decimal"
                 name="pv"
                 required
-                defaultValue={job.pv}
+                defaultValue={(initial.pv || job.pv).replace(".", ",")}
               />
             </label>
           )}
@@ -206,7 +237,7 @@ export default function TrialSetup({
               required
               placeholder="np. dach z blachy, garaż"
               maxLength={200}
-              defaultValue={job.mounting}
+              defaultValue={initial.mounting}
             />
           </label>
         </div>
@@ -230,7 +261,9 @@ export default function TrialSetup({
                   className={input}
                   required
                   maxLength={240}
-                  defaultValue={job.equipment[key]?.detail || ""}
+                  defaultValue={
+                    equipment[key]?.detail ?? job.equipment[key]?.detail ?? ""
+                  }
                   placeholder={
                     key === "construction"
                       ? "Rodzaj konstrukcji"
@@ -265,7 +298,7 @@ export default function TrialSetup({
                 >
                   <span>
                     Zwrot za tę pozycję (zł netto)
-                    {!job.suggestedRefunds[key] && (
+                    {!job.suggestedRefunds[key] && !equipment[key]?.refund && (
                       <span className="block text-xs font-normal">
                         Brak kwoty na sprzedaży
                       </span>
@@ -294,6 +327,18 @@ export default function TrialSetup({
             </div>
           ))}
         </div>
+        {note && (
+          <label className={label}>
+            Dodatkowy opis sprzętu
+            <textarea
+              className={input}
+              rows={3}
+              name="equipmentNote"
+              maxLength={800}
+              defaultValue={note}
+            />
+          </label>
+        )}
       </fieldset>
       <fieldset className={card} disabled={busy}>
         <h3 className="text-lg font-bold">Termin i wynagrodzenie</h3>
@@ -303,6 +348,7 @@ export default function TrialSetup({
             <input
               type="date"
               name="earliest"
+              defaultValue={saved?.earliest}
               min={today()}
               required
               className={input}
@@ -368,7 +414,7 @@ export default function TrialSetup({
           </div>
         </dl>
       </fieldset>
-      {manual && (
+      {manual && !existing && (
         <label className="flex items-center gap-3 text-sm font-semibold">
           <input
             type="checkbox"
@@ -380,14 +426,29 @@ export default function TrialSetup({
         </label>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-sm text-slate-600">
-          Stały link dla każdej ekipy · dostęp kodem SMS
-        </span>
+        {existing ? (
+          <button
+            className={secondary}
+            disabled={busy}
+            type="button"
+            onClick={onCancel}
+          >
+            Anuluj edycję
+          </button>
+        ) : (
+          <span className="text-sm text-slate-600">
+            Stały link dla każdej ekipy · dostęp kodem SMS
+          </span>
+        )}
         <button
           className={primary}
           disabled={busy || !picked.length || !complete || !labour}
         >
-          {busy ? "Przygotowuję…" : "Przygotuj zapytanie testowe"}
+          {busy
+            ? "Proszę czekać…"
+            : existing
+              ? "Zapisz zmiany"
+              : "Przygotuj zapytanie testowe"}
         </button>
       </div>
     </form>
