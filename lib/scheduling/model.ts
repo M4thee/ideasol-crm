@@ -1,15 +1,42 @@
 import { isValidDateOnly } from "../polishDateTime";
 import { installerPortal } from "./portal";
 
-export type Job = {
+export const equipmentLabels = {
+  panels: "Panele fotowoltaiczne",
+  energy_storage: "Magazyn energii",
+  inverter: "Falownik",
+  construction: "Konstrukcja montażowa",
+  materials: "Pozostałe materiały",
+} as const;
+export const sourceLabels = {
+  ideasol: "Dostawa własna IdeaSol",
+  client: "Sprzęt Klienta",
+  installer: "Sprzęt instalatora",
+} as const;
+export type EquipmentKey = keyof typeof equipmentLabels;
+export const equipmentKeys = Object.keys(equipmentLabels) as EquipmentKey[];
+export type Source = keyof typeof sourceLabels;
+export type Equipment = Partial<
+  Record<EquipmentKey, { detail: string; source: Source; refund?: number }>
+>;
+type Site = {
   postalCode: string;
   city: string;
   pv: string;
   hasStorage: boolean;
-  equipment: string;
   mounting: string;
 };
-export type Spec = Job & { earliest: string; rate: number };
+export type Job = Site & {
+  hasPv: boolean;
+  suggestedRate: number | null;
+  suggestedRefunds: Partial<Record<EquipmentKey, number | null>>;
+  equipment: Equipment;
+};
+export type Spec = Site & {
+  earliest: string;
+  rate: number;
+  equipment: Equipment | string; // Older trials stored a single description.
+};
 export type Crew = {
   id: string;
   name: string;
@@ -79,6 +106,20 @@ export const money = (grosz: number) =>
     currency: "PLN",
   }) + " netto";
 
+export function reimbursement(spec: Spec) {
+  const { equipment } = spec;
+  if (typeof equipment === "string") return 0;
+  return equipmentKeys.reduce(
+    (total, key) => total + (equipment[key]?.refund ?? 0),
+    0,
+  );
+}
+export function paymentLabel(spec: Spec, rate = spec.rate) {
+  const refund = reimbursement(spec);
+  return refund
+    ? `${money(rate)} za montaż + ${money(refund)} zwrotu za materiały (łącznie ${money(rate + refund)})`
+    : `${money(rate)} za montaż`;
+}
 export class TrialError extends Error {}
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new TrialError(message);
@@ -90,7 +131,7 @@ function field(value: unknown, max: number, label: string) {
   );
   return value.trim();
 }
-function parseRate(value: unknown) {
+export function readAmount(value: unknown) {
   const clean =
     typeof value === "string"
       ? value
@@ -99,8 +140,12 @@ function parseRate(value: unknown) {
           .replace(",", ".")
       : "";
   const grosz = Math.round(Number(clean) * 100);
+  return /^\d{1,8}(\.\d{1,2})?$/.test(clean) && grosz > 0 ? grosz : null;
+}
+function parseRate(value: unknown) {
+  const grosz = readAmount(value);
   check(
-    /^\d{1,8}(\.\d{1,2})?$/.test(clean) && grosz > 0,
+    grosz !== null,
     "Podaj dodatnią stawkę netto z dokładnością do grosza.",
   );
   return grosz;
@@ -131,6 +176,28 @@ export function parseSpec(body: Record<string, unknown>, now = today()): Spec {
     isValidDateOnly(earliest) && earliest >= now,
     "Wybierz najwcześniejszy termin od dzisiaj.",
   );
+  const equipment: Equipment = {};
+  for (const key of equipmentKeys) {
+    if (key === "energy_storage" && !body.hasStorage) continue;
+    if ((key === "panels" || key === "construction") && !pv) continue;
+    if (key === "inverter" && body.hasInverter === false) continue;
+    const source = body[key + "Source"];
+    check(
+      source === "ideasol" || source === "client" || source === "installer",
+      "Wybierz dostawcę w polu „" + equipmentLabels[key] + "”.",
+    );
+    const detail = field(body[key], 240, equipmentLabels[key]);
+    if (source === "installer") {
+      const refund = readAmount(body[key + "Refund"]);
+      check(
+        refund !== null,
+        "Sprawdź kwotę zwrotu za pozycję „" + equipmentLabels[key] + "”.",
+      );
+      equipment[key] = { detail, source, refund };
+    } else {
+      equipment[key] = { detail, source };
+    }
+  }
   return {
     postalCode,
     city,
@@ -138,7 +205,7 @@ export function parseSpec(body: Record<string, unknown>, now = today()): Spec {
     hasStorage: body.hasStorage,
     earliest,
     rate: parseRate(body.rate),
-    equipment: field(body.equipment, 800, "Sprzęt"),
+    equipment,
     mounting: field(body.mounting, 200, "Miejsce montażu"),
   };
 }
@@ -225,10 +292,10 @@ export function previewMessages(trial: Trial, crew: Invitation) {
     link,
     previewPath: "/montaz" + fragment,
     sms: `IdeaSol: montaż w lokalizacji ${place}, od ${dayLabel(earliest)}. Wejście z kodem SMS. Podaj dostępne terminy: ${link}`,
-    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${money(rate)} za całość prac.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną. Możesz również odmówić. Dostęp wymaga jednorazowego kodu SMS. Po wyborze wykonawcy pod tym samym linkiem sprawdzisz wynik.\n${link}\n\nZespół IdeaSol`,
+    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${paymentLabel(trial.spec)}.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną stawkę za montaż. Możesz również odmówić. Dostęp wymaga jednorazowego kodu SMS. Po wyborze wykonawcy pod tym samym linkiem sprawdzisz wynik.\n${link}\n\nZespół IdeaSol`,
     teams:
       a?.interested && a.rate
-        ? `${crew.name} zgłasza się do montażu w lokalizacji ${place}. Terminy: ${a.dates.map(dayLabel).join(", ")}. ${a.rate === rate ? "Akceptuje stawkę" : "Proponuje"} ${money(a.rate)}.`
+        ? `${crew.name} zgłasza się do montażu w lokalizacji ${place}. Terminy: ${a.dates.map(dayLabel).join(", ")}. ${a.rate === rate ? "Akceptuje stawkę" : "Proponuje"} ${paymentLabel(trial.spec, a.rate)}.`
         : null,
   };
 }

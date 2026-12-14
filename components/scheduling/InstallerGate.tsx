@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { LoginInfo, PortalView } from "@/lib/scheduling/model";
-import { dayLabel, money } from "@/lib/scheduling/model";
+import { dayLabel } from "@/lib/scheduling/model";
 import InstallerReply from "./InstallerReply";
 import {
   card,
@@ -131,8 +131,8 @@ export default function InstallerGate() {
         <p className={eyebrow}>Zapytanie o montaż</p>
         <h1 className="mt-1 text-2xl font-bold">Otwórz link z zaproszenia</h1>
         <p className="mt-3 text-slate-600">
-          Każda ekipa ma swój link w wiadomości od IdeaSol. Otwórz go i poproś
-          o jednorazowy kod SMS. Po wyborze wykonawcy pod tym samym linkiem
+          Każda ekipa ma swój link w wiadomości od IdeaSol. Otwórz go i poproś o
+          jednorazowy kod SMS. Po wyborze wykonawcy pod tym samym linkiem
           sprawdzisz wynik.
         </p>
       </section>
@@ -229,9 +229,7 @@ export default function InstallerGate() {
           <section className={card + " border-teal-600"}>
             <p className={eyebrow}>{view.name}</p>
             <h1 className="mt-1 text-2xl font-bold">Wybraliśmy Waszą ekipę</h1>
-            <p className="mt-3 font-semibold">
-              {dayLabel(view.date)} · {money(view.rate)}
-            </p>
+            <p className="mt-3 font-semibold">{dayLabel(view.date)}</p>
           </section>
           <JobDetails
             spec={{ ...view.spec, rate: view.rate }}

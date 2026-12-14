@@ -1,7 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { dayLabel, money, type PortalView } from "@/lib/scheduling/model";
+import {
+  dayLabel,
+  money,
+  paymentLabel,
+  readAmount,
+  reimbursement,
+  type PortalView,
+} from "@/lib/scheduling/model";
 import Availability from "./Availability";
 import {
   card,
@@ -27,6 +34,8 @@ export default function InstallerReply({
   const [counter, setCounter] = useState(false);
   const [price, setPrice] = useState("");
   const { name, spec, answer } = view;
+  const proposal = readAmount(price);
+  const refund = reimbursement(spec);
   return (
     <>
       <div>
@@ -47,7 +56,9 @@ export default function InstallerReply({
           {answer.interested && answer.rate ? (
             <>
               <p>{answer.dates.map(dayLabel).join(" · ")}</p>
-              <p className="mt-1 font-bold">{money(answer.rate)}</p>
+              <p className="mt-1 font-bold">
+                {paymentLabel(spec, answer.rate)}
+              </p>
               <p className="mt-3 text-sm text-slate-600">
                 Ostateczny termin wybiera koordynator IdeaSol. Możesz zamknąć tę
                 stronę.
@@ -121,7 +132,7 @@ export default function InstallerReply({
                     checked={!counter}
                     onChange={() => setCounter(false)}
                   />
-                  Akceptujemy {money(spec.rate)}
+                  Akceptujemy {paymentLabel(spec)}
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -135,7 +146,7 @@ export default function InstallerReply({
                 </label>
                 {counter && (
                   <label className={label}>
-                    Własna stawka za całość (zł netto)
+                    Własna stawka za montaż (zł netto)
                     <input
                       className={input}
                       inputMode="decimal"
@@ -143,6 +154,16 @@ export default function InstallerReply({
                       value={price}
                       onChange={(e) => setPrice(e.target.value)}
                     />
+                    {refund > 0 && (
+                      <span className="mt-2 block text-sm" aria-live="polite">
+                        Zwrot za materiały pozostaje bez zmian · {money(refund)}
+                        {proposal && (
+                          <strong className="block">
+                            Razem {money(proposal + refund)}
+                          </strong>
+                        )}
+                      </span>
+                    )}
                   </label>
                 )}
               </div>

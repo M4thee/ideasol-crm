@@ -1,4 +1,12 @@
-import { dayLabel, money, type Spec } from "@/lib/scheduling/model";
+import {
+  dayLabel,
+  money,
+  type Spec,
+  equipmentKeys,
+  equipmentLabels,
+  sourceLabels,
+  reimbursement,
+} from "@/lib/scheduling/model";
 
 export const primary =
   "inline-flex items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50";
@@ -20,6 +28,8 @@ export function JobDetails({
   spec: Spec;
   confirmedDate?: string;
 }) {
+  const { equipment } = spec;
+  const refund = reimbursement(spec);
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#102e49] p-5 text-white">
@@ -33,10 +43,20 @@ export function JobDetails({
         </div>
         <div>
           <p className="mb-1 text-xs font-semibold tracking-widest text-teal-200 uppercase">
-            Stawka za całość
+            Razem dla ekipy
           </p>
-          <p className="text-xl font-bold">{money(spec.rate)}</p>
+          <p className="text-xl font-bold">{money(spec.rate + refund)}</p>
         </div>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-2 bg-slate-50 px-5 py-3 text-sm">
+        <p>
+          Montaż <strong>{money(spec.rate)}</strong>
+        </p>
+        {refund > 0 && (
+          <p>
+            Zwrot za materiały <strong>{money(refund)}</strong>
+          </p>
+        )}
       </div>
       <dl className="grid gap-4 p-5 sm:grid-cols-2">
         {[
@@ -53,7 +73,6 @@ export function JobDetails({
               .join(" · "),
           ],
           ["Miejsce montażu", spec.mounting],
-          ["Sprzęt", spec.equipment],
         ].map(([title, value]) => (
           <div key={title} className="min-w-0">
             <dt className="text-xs text-slate-500">{title}</dt>
@@ -63,6 +82,51 @@ export function JobDetails({
           </div>
         ))}
       </dl>
+      <div className="mx-5 border-t border-slate-200 py-4">
+        <p className={eyebrow}>Sprzęt i dostawa</p>
+        {typeof equipment === "string" ? (
+          <p className="mt-2 text-sm whitespace-pre-line">{equipment}</p>
+        ) : (
+          <dl className="mt-2 divide-y divide-slate-200">
+            {equipmentKeys.map((key) => {
+              const item = equipment[key];
+              return (
+                item && (
+                  <div
+                    key={key}
+                    className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                  >
+                    <dt className="min-w-0 flex-1 basis-52">
+                      <span className="block text-xs text-slate-600">
+                        {equipmentLabels[key]}
+                      </span>
+                      <span className="font-semibold break-words">
+                        {item.detail}
+                      </span>
+                    </dt>
+                    <dd className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={
+                          item.source === "installer"
+                            ? badge
+                            : "text-sm text-slate-600"
+                        }
+                      >
+                        {sourceLabels[item.source]}
+                      </span>
+                      {item.refund && (
+                        <span className="text-xs font-semibold">
+                          Zwrot {money(item.refund)}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                )
+              );
+            })}
+          </dl>
+        )}
+      </div>
     </section>
   );
 }

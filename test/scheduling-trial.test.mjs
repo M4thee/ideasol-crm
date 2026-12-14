@@ -138,14 +138,32 @@ globalThis.trialDb = {
 };
 const staff = await import("../app/api/sales/[id]/scheduling-trial/route.ts");
 const portal = await import("../app/api/montaz/route.ts");
-const { previewMessages, parseAnswer, parseSpec, canSchedule } =
-  await import("../lib/scheduling/model.ts");
+const {
+  previewMessages,
+  parseAnswer,
+  parseSpec,
+  canSchedule,
+  reimbursement,
+  paymentLabel,
+} = await import("../lib/scheduling/model.ts");
 const { installationJob } = await import("../lib/scheduling/prefill.ts");
 const payload = {
   action: "create",
   city: "Łódź",
   postalCode: "90-001",
-  equipment: "Test",
+  panels: "10 szt. · Panel 520 W",
+  panelsSource: "ideasol",
+  inverter: "Falownik hybrydowy",
+  inverterSource: "client",
+  hasInverter: true,
+  energy_storage: "ME 15",
+  energy_storageSource: "ideasol",
+  construction: "Grunt",
+  constructionSource: "installer",
+  constructionRefund: "2 500,45",
+  materials: "Okablowanie i zabezpieczenia",
+  materialsSource: "installer",
+  materialsRefund: "500",
   mounting: "Grunt",
   hasStorage: true,
   pv: "5,2",
@@ -221,6 +239,102 @@ test("Zakres i prywatność danych pobieranych ze sprzedaży", () => {
     true,
   );
 });
+test("Stawki z karty sprzedaży rozdzielają robociznę, sprzęt i materiały", () => {
+  const breakdown = [
+    { label: "Montaż PV", value: 2850.25 },
+    { label: "Montaż ME", value: 1450 },
+    { label: "Panele", value: 4000 },
+    { label: "Falownik", value: 6500 },
+    { label: "Magazyn energii", value: 12000 },
+    { label: "Konstrukcja / dach / grunt", value: 2500 },
+    { label: "Okablowanie", value: 350 },
+    { label: "Zabezpieczenia", value: "150,45" },
+    { label: "Transport", value: 500 },
+    { label: "Dokumentacja", value: 600 },
+  ];
+  const job = (type, rows = breakdown) =>
+    installationJob(
+      {
+        customer_data: {
+          installation_count: 2,
+          client_has_own_hybrid_inverter: true,
+        },
+        offer_snapshot: {
+          offer_type: type,
+          pv_power_kw: 5.2,
+          offer_data: { result: { breakdown: rows } },
+        },
+      },
+      [
+        { key: "panels", detail: payload.panels },
+        { key: "energy_storage", detail: "ME 15" },
+        { key: "inverter", detail: "auto" },
+      ],
+    );
+  const both = job("pv_storage");
+  assert.equal(both.suggestedRate, 430025);
+  assert.equal(both.pv, "5,2");
+  assert.equal(both.equipment.panels.detail, payload.panels);
+  assert.equal(both.equipment.inverter.source, "client");
+  assert.equal(both.equipment.energy_storage.detail, "ME 15");
+  assert.deepEqual(both.suggestedRefunds, {
+    panels: 400000,
+    inverter: 650000,
+    energy_storage: 1200000,
+    construction: 250000,
+    materials: 50045,
+  });
+  assert.equal(job("pv").suggestedRate, 285025);
+  assert.equal(job("storage").suggestedRate, 145000);
+  assert.equal(job("pv_storage", breakdown.slice(1)).suggestedRate, null);
+  assert.equal(job("storage", []).suggestedRefunds.materials, null);
+});
+test("Tylko dostawa instalatora podlega zwrotowi i negocjacje dotyczą jedynie pracy", () => {
+  const spec = parseSpec({
+    ...payload,
+    panelsRefund: "1000",
+    inverterRefund: "2000",
+    suggestedRate: 9999999,
+  });
+  assert.equal(spec.rate, 350045);
+  assert.equal(reimbursement(spec), 300045);
+  assert.equal(spec.equipment.panels.refund, undefined);
+  assert.equal(spec.equipment.inverter.refund, undefined);
+  assert.ok(!("suggestedRate" in spec));
+  const reply = parseAnswer(
+    {
+      interested: true,
+      rate: "3900",
+      dates: [payload.earliest],
+      materialsRefund: "900",
+    },
+    spec,
+  );
+  assert.equal(reply.rate, 390000);
+  assert.ok(
+    paymentLabel(spec, reply.rate).replace(/\s/g, "").includes("6900,45"),
+  );
+  const me = parseSpec({
+    ...payload,
+    pv: "",
+    hasInverter: false,
+    materialsSource: "client",
+  });
+  assert.equal(reimbursement(me), 0);
+  assert.deepEqual(Object.keys(me.equipment), ["energy_storage", "materials"]);
+  assert.equal(
+    reimbursement({ ...spec, equipment: "Poprzednie zgłoszenie" }),
+    0,
+  );
+  for (const patch of [
+    { materialsSource: "other" },
+    { constructionRefund: "-1" },
+    { materialsRefund: "" },
+    { materialsRefund: "0,004" },
+  ]) {
+    assert.throws(() => parseSpec({ ...payload, ...patch }));
+  }
+});
 test("Terminy i stawki są walidowane po stronie serwera", () => {
   const spec = parseSpec(payload);
   assert.equal(spec.rate, 350045);
@@ -246,24 +360,45 @@ test("Subdomena instalatora otwiera portal i odcina ekrany oraz API CRM", async 
   const domain = "https://instalator.ideasol.pl";
   for (const origin of [domain, "http://localhost:3000"]) {
     const route = (path) =>
-      proxy(new NextRequest(origin + path, { headers: { host: "instalator.ideasol.pl" } }));
-    assert.equal((await route("/")).headers.get("location"), domain + "/montaz");
+      proxy(
+        new NextRequest(origin + path, {
+          headers: { host: "instalator.ideasol.pl" },
+        }),
+      );
+    assert.equal(
+      (await route("/")).headers.get("location"),
+      domain + "/montaz",
+    );
     const page = await route("/montaz");
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("referrer-policy"), "no-referrer");
     assert.match(page.headers.get("x-robots-tag"), /noindex/);
     assert.equal((await route("/api/montaz")).status, 200);
     for (const path of [
-      "/login", "/clients", "/sales", "/admin/users", "/api/grants",
-      "/api/sales/" + saleId + "/scheduling-trial", "/dokumenty", "/sign", "/sw.js",
+      "/login",
+      "/clients",
+      "/sales",
+      "/admin/users",
+      "/api/grants",
+      "/api/sales/" + saleId + "/scheduling-trial",
+      "/dokumenty",
+      "/sign",
+      "/sw.js",
     ]) {
       const response = await route(path);
       assert.equal(response.status, 404);
       assert.equal(response.headers.get("location"), null);
     }
   }
-  assert.equal((await proxy(new NextRequest("https://crm.ideasol.pl/montaz"))).status, 200);
-  assert.equal((await proxy(new NextRequest("https://dokumenty.ideasol.pl/montaz"))).status, 404);
+  assert.equal(
+    (await proxy(new NextRequest("https://crm.ideasol.pl/montaz"))).status,
+    200,
+  );
+  assert.equal(
+    (await proxy(new NextRequest("https://dokumenty.ideasol.pl/montaz")))
+      .status,
+    404,
+  );
 });
 test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciela", async () => {
   const saved = rows.user_permissions;
@@ -312,9 +447,12 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await send(payload)).status, 409);
     const links = trial.invitations.map((c) => {
       const preview = previewMessages(trial, c);
-      const expected = "https://instalator.ideasol.pl/montaz#" + trial.id + "." + c.token;
+      const expected =
+        "https://instalator.ideasol.pl/montaz#" + trial.id + "." + c.token;
       assert.equal(preview.link, expected);
-      assert.ok(preview.sms.includes(expected) && preview.email.includes(expected));
+      assert.ok(
+        preview.sms.includes(expected) && preview.email.includes(expected),
+      );
       assert.equal(preview.previewPath, "/montaz#" + trial.id + "." + c.token);
       return preview.link.split("#")[1];
     });
@@ -396,10 +534,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     const board = (await send()).trial;
     assert.equal(board.revision, 3);
     assert.equal(board.choice, null);
-    assert.match(
-      previewMessages(board, board.invitations[0]).teams,
-      /Alpha/,
-    );
+    assert.match(previewMessages(board, board.invitations[0]).teams, /Alpha/);
     assert.equal(previewMessages(board, board.invitations[1]).teams, null);
     const choice = {
       action: "choose",
@@ -426,6 +561,8 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal(winner.view.result, "selected");
     assert.equal(winner.view.date, choice.date);
     assert.equal(winner.view.rate, 395030);
+    assert.equal(reimbursement(winner.view.spec), 300045);
+    assert.equal(winner.view.spec.equipment.materials.source, "installer");
     assert.deepEqual((await login(1)).view, { result: "notSelected" });
     assert.equal(
       (await open(links[0], { action: "view", session: alpha.session })).status,
@@ -492,8 +629,9 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
 });
 
 test("Kod wygasa po pięciu minutach, dostęp po piętnastu, link pozostaje", async () => {
-  const { issue, verify, validSession } =
-    await import("../lib/scheduling/access.ts");
+  const { issue, verify, validSession } = await import(
+    "../lib/scheduling/access.ts"
+  );
   const { activeCode } = await import("../lib/scheduling/access.ts");
   const access = issue({ binding: "test", requests: [] }, 10000);
   const code = activeCode(access, 10001);

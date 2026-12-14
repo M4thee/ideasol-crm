@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   dayLabel,
-  money,
+  paymentLabel,
   previewMessages,
   today,
   type Dashboard,
@@ -38,7 +38,7 @@ export default function TrialBoard({
           <p className={eyebrow}>Wybór zapisany w teście</p>
           <h3 className="mt-1 text-xl font-bold">{selected.name}</h3>
           <p className="mt-2 font-semibold">
-            {dayLabel(choice.date)} · {money(choice.rate)}
+            {dayLabel(choice.date)} · {paymentLabel(spec, choice.rate)}
           </p>
           <p className="mt-2 text-sm text-slate-600">
             Linki pozostają aktywne. Ekipy mogą sprawdzić wynik po wpisaniu kodu
@@ -118,7 +118,7 @@ export default function TrialBoard({
               <>
                 <p className="text-sm">
                   {offered ? "Własna stawka" : "Stawka zaakceptowana"}{" "}
-                  <strong>{money(a.rate)}</strong>
+                  <strong>{paymentLabel(spec, a.rate)}</strong>
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {a.dates.map((d) =>
@@ -148,7 +148,8 @@ export default function TrialBoard({
                   (date ? (
                     <div className="rounded-xl bg-slate-50 p-4">
                       <p className="mb-3 text-sm font-semibold">
-                        {c.name} · {dayLabel(date)} · {money(a.rate)}
+                        {c.name} · {dayLabel(date)} ·{" "}
+                        {paymentLabel(spec, a.rate)}
                       </p>
                       <button
                         type="button"

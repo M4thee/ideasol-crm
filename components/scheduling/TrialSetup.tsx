@@ -1,7 +1,18 @@
-import type { Crew, Job } from "@/lib/scheduling/model";
-import { today } from "@/lib/scheduling/model";
+import type { Crew, Job, EquipmentKey, Source } from "@/lib/scheduling/model";
+import {
+  today,
+  equipmentKeys,
+  equipmentLabels,
+  sourceLabels,
+  readAmount,
+  money,
+} from "@/lib/scheduling/model";
 import { useState } from "react";
 import { card, eyebrow, input, label, primary } from "./Shared";
+
+function editableAmount(value?: number | null) {
+  return value ? (value / 100).toFixed(2).replace(".", ",") : "";
+}
 
 export default function TrialSetup({
   job,
@@ -17,7 +28,36 @@ export default function TrialSetup({
   onCreate: (data: Record<string, unknown>) => void;
 }) {
   const [picked, setPicked] = useState<string[]>([]);
-  const [pv, setPv] = useState(Boolean(job.pv) || !job.hasStorage);
+  const [pv, setPv] = useState(job.hasPv || !job.hasStorage);
+  const [storage, setStorage] = useState(job.hasStorage);
+  const [inverter, setInverter] = useState(Boolean(job.equipment.inverter));
+  const [sources, setSources] = useState<Partial<Record<EquipmentKey, Source>>>(
+    {},
+  );
+  const [refunds, setRefunds] = useState<Partial<Record<EquipmentKey, string>>>(
+    {},
+  );
+  const [rate, setRate] = useState(editableAmount(job.suggestedRate));
+  const labour = readAmount(rate);
+  const keys = equipmentKeys.filter((key) => {
+    if (key === "panels" || key === "construction") return pv;
+    if (key === "energy_storage") return storage;
+    if (key === "inverter") return inverter;
+    return true;
+  });
+  const sourceFor = (key: EquipmentKey) =>
+    sources[key] ?? job.equipment[key]?.source ?? "ideasol";
+  const refundFor = (key: EquipmentKey) =>
+    refunds[key] ?? editableAmount(job.suggestedRefunds[key]);
+  const amounts = keys
+    .filter((key) => sourceFor(key) === "installer")
+    .map((key) => readAmount(refundFor(key)));
+  const refund = amounts.reduce<number>(
+    (total, value) => total + (value ?? 0),
+    0,
+  );
+  const complete = !amounts.includes(null);
+
   return (
     <form
       className="space-y-4"
@@ -28,7 +68,8 @@ export default function TrialSetup({
           ...Object.fromEntries(data),
           action: "create",
           crews: picked,
-          hasStorage: data.has("hasStorage"),
+          hasStorage: storage,
+          hasInverter: inverter,
           pv: pv ? data.get("pv") : "",
           signed: data.has("signed"),
         });
@@ -83,31 +124,6 @@ export default function TrialSetup({
         )}
       </fieldset>
       <fieldset className={card} disabled={busy}>
-        <h3 className="text-lg font-bold">Termin i wynagrodzenie</h3>
-        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <label className={label}>
-            Najwcześniejszy termin
-            <input
-              type="date"
-              name="earliest"
-              min={today()}
-              required
-              className={input}
-            />
-          </label>
-          <label className={label}>
-            Stawka za cały montaż (zł netto)
-            <input
-              inputMode="decimal"
-              name="rate"
-              placeholder="np. 3 500"
-              required
-              className={input}
-            />
-          </label>
-        </div>
-      </fieldset>
-      <fieldset className={card} disabled={busy}>
         <h3 className="text-lg font-bold">Dane widoczne dla ekip</h3>
         <p className="mt-1 text-sm text-slate-600">
           Sprawdź dane ze sprzedaży. Pomiń nazwisko, ulicę, numer domu i kontakt
@@ -150,10 +166,19 @@ export default function TrialSetup({
             <input
               type="checkbox"
               className="size-5 accent-teal-700"
-              name="hasStorage"
-              defaultChecked={job.hasStorage}
+              checked={storage}
+              onChange={(e) => setStorage(e.target.checked)}
             />
             Magazyn energii
+          </label>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input
+              type="checkbox"
+              className="size-5 accent-teal-700"
+              checked={inverter}
+              onChange={(e) => setInverter(e.target.checked)}
+            />
+            Falownik
           </label>
         </div>
         <div
@@ -184,19 +209,164 @@ export default function TrialSetup({
               defaultValue={job.mounting}
             />
           </label>
-          <label className={label + " col-span-full"}>
-            Sprzęt
-            <textarea
-              className={input}
-              name="equipment"
-              rows={3}
-              maxLength={800}
+        </div>
+      </fieldset>
+      <fieldset className={card} disabled={busy}>
+        <h3 className="text-lg font-bold">Sprzęt i dostawa</h3>
+        <p className="mt-1 text-sm text-slate-600">
+          Wybierz, kto dostarcza każdy element. Przy sprzęcie instalatora
+          sprawdź kwotę zwrotu.
+        </p>
+        <div className="mt-3 divide-y divide-slate-200">
+          {keys.map((key) => (
+            <div
+              key={key}
+              className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
+            >
+              <label className={label}>
+                {equipmentLabels[key]}
+                <input
+                  name={key}
+                  className={input}
+                  required
+                  maxLength={240}
+                  defaultValue={job.equipment[key]?.detail || ""}
+                  placeholder={
+                    key === "construction"
+                      ? "Rodzaj konstrukcji"
+                      : "Uzupełnij model"
+                  }
+                />
+              </label>
+              <label className={label}>
+                Dostawca
+                <select
+                  className={input}
+                  name={key + "Source"}
+                  aria-label={"Dostawca · " + equipmentLabels[key]}
+                  value={sourceFor(key)}
+                  onChange={(e) =>
+                    setSources({ ...sources, [key]: e.target.value as Source })
+                  }
+                >
+                  {Object.entries(sourceLabels).map(([id, title]) => (
+                    <option key={id} value={id}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {sourceFor(key) === "installer" && (
+                <label
+                  className={
+                    label +
+                    " col-span-full rounded-xl bg-slate-50 p-3 sm:flex sm:items-center sm:justify-between sm:gap-4"
+                  }
+                >
+                  <span>
+                    Zwrot za tę pozycję (zł netto)
+                    {!job.suggestedRefunds[key] && (
+                      <span className="block text-xs font-normal">
+                        Brak kwoty na sprzedaży
+                      </span>
+                    )}
+                  </span>
+                  <input
+                    name={key + "Refund"}
+                    className={input + " sm:mt-0 sm:max-w-52"}
+                    inputMode="decimal"
+                    required
+                    aria-label={"Zwrot · " + equipmentLabels[key]}
+                    value={refundFor(key)}
+                    aria-invalid={readAmount(refundFor(key)) === null}
+                    placeholder="Wpisz kwotę zwrotu"
+                    onChange={(e) =>
+                      setRefunds({ ...refunds, [key]: e.target.value })
+                    }
+                  />
+                  {refundFor(key) && !readAmount(refundFor(key)) && (
+                    <span className="text-sm text-red-700 dark:text-red-300">
+                      Podaj dodatnią kwotę do dwóch miejsc po przecinku.
+                    </span>
+                  )}
+                </label>
+              )}
+            </div>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className={card} disabled={busy}>
+        <h3 className="text-lg font-bold">Termin i wynagrodzenie</h3>
+        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className={label}>
+            Najwcześniejszy termin
+            <input
+              type="date"
+              name="earliest"
+              min={today()}
               required
-              placeholder="Modele i liczba urządzeń"
-              defaultValue={job.equipment}
+              className={input}
             />
           </label>
+          <label className={label}>
+            Stawka za montaż (zł netto)
+            <input
+              inputMode="decimal"
+              name="rate"
+              value={rate}
+              aria-invalid={rate !== "" && !labour}
+              onChange={(event) => setRate(event.target.value)}
+              placeholder="np. 3 500"
+              required
+              className={input}
+            />
+            {rate && !labour && (
+              <span className="text-sm text-red-700 dark:text-red-300">
+                Podaj dodatnią stawkę do dwóch miejsc po przecinku.
+              </span>
+            )}
+          </label>
         </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+          {job.suggestedRate ? (
+            <>
+              <span>Stawka ze sprzedaży · {money(job.suggestedRate)}</span>
+              {labour !== job.suggestedRate && (
+                <button
+                  type="button"
+                  className="font-semibold text-teal-700 underline dark:text-teal-300"
+                  onClick={() => setRate(editableAmount(job.suggestedRate))}
+                >
+                  Przywróć stawkę
+                </button>
+              )}
+            </>
+          ) : (
+            "Brak pełnej stawki na sprzedaży. Wpisz kwotę za montaż."
+          )}
+        </div>
+        {(pv !== job.hasPv || storage !== job.hasStorage) && (
+          <p className="mt-2 text-sm font-semibold text-amber-800 dark:text-amber-200">
+            Zakres prac różni się od sprzedaży. Sprawdź stawkę za montaż.
+          </p>
+        )}
+        <dl
+          aria-live="polite"
+          className="mt-4 space-y-2 rounded-xl bg-[#102e49] p-4 text-sm text-white"
+        >
+          <div className="flex flex-wrap justify-between gap-2">
+            <dt>Montaż</dt>
+            <dd>{labour ? money(labour) : "Uzupełnij stawkę"}</dd>
+          </div>
+          <div className="flex flex-wrap justify-between gap-2">
+            <dt>Zwrot za materiały</dt>
+            <dd>{complete ? money(refund) : "Uzupełnij kwoty"}</dd>
+          </div>
+          <div className="flex flex-wrap justify-between gap-2 border-t border-white/25 pt-2 text-lg font-bold">
+            <dt>Razem dla ekipy</dt>
+            <dd>{labour && complete ? money(labour + refund) : "—"}</dd>
+          </div>
+        </dl>
       </fieldset>
       {manual && (
         <label className="flex items-center gap-3 text-sm font-semibold">
@@ -213,7 +383,10 @@ export default function TrialSetup({
         <span className="text-sm text-slate-600">
           Stały link dla każdej ekipy · dostęp kodem SMS
         </span>
-        <button className={primary} disabled={busy || !picked.length}>
+        <button
+          className={primary}
+          disabled={busy || !picked.length || !complete || !labour}
+        >
           {busy ? "Przygotowuję…" : "Przygotuj zapytanie testowe"}
         </button>
       </div>
