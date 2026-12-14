@@ -13,7 +13,13 @@ export const eyebrow =
 export const badge =
   "inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-200";
 
-export function JobDetails({ spec }: { spec: Spec }) {
+export function JobDetails({
+  spec,
+  confirmedDate,
+}: {
+  spec: Spec;
+  confirmedDate?: string;
+}) {
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#102e49] p-5 text-white">
@@ -34,7 +40,9 @@ export function JobDetails({ spec }: { spec: Spec }) {
       </div>
       <dl className="grid gap-4 p-5 sm:grid-cols-2">
         {[
-          ["Najwcześniejszy termin", dayLabel(spec.earliest)],
+          confirmedDate
+            ? ["Uzgodniony termin montażu", dayLabel(confirmedDate)]
+            : ["Najwcześniejszy termin", dayLabel(spec.earliest)],
           [
             "Zakres prac",
             [

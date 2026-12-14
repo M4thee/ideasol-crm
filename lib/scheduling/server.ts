@@ -1,5 +1,15 @@
 import "server-only";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { normalizePolishPhoneNumber } from "@/lib/smsapi";
+import {
+  accessFor,
+  activeCode,
+  issue,
+  retryIn,
+  validSession,
+  verify,
+  type ProtectedTrial,
+} from "./access";
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import {
   requireSaleAccountingRequest,
@@ -7,18 +17,21 @@ import {
 } from "@/lib/auth/requireSaleAccountingRequest";
 import {
   canSchedule,
+  afterScheduling,
   choose,
   parseAnswer,
   parseSpec,
   selectCrews,
   TrialError,
   type Crew,
+  type Invitation,
   type Trial,
   type PortalView,
 } from "./model";
 
 const table = "installation_scheduling_trials";
-const columns = "id,revision,spec,invitations,expires_at,choice";
+const columns =
+  "id,revision,spec,invitations,choice,access_state,access_revision";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 type Payload = Record<string, unknown>;
 class Failure extends Error {
@@ -93,7 +106,7 @@ async function ensureAccess(
   if (
     !profile.data?.is_active ||
     !sale.data ||
-    !canSchedule(sale.data.status) ||
+    (!canSchedule(sale.data.status) && !afterScheduling(sale.data.status)) ||
     !(await canAccessSaleForAccounting({
       userId: user.id,
       role: user.role,
@@ -106,41 +119,60 @@ async function ensureAccess(
   return sale.data.status;
 }
 
-async function activeCrews(): Promise<Crew[]> {
+async function activeCrews() {
   const { data, error } = await db
     .from("installers")
     .select("id,company_name,phone,email")
     .eq("active", true)
     .order("company_name");
   if (error) throw error;
-  return data.map((c) => ({
-    id: c.id,
-    name: c.company_name,
-    hasPhone: !!c.phone?.trim(),
-    hasEmail: !!c.email?.trim(),
-  }));
+  const phones = new Map<string, string>();
+  const crews: Crew[] = data.map((c) => {
+    const phone = normalizePolishPhoneNumber(c.phone || "");
+    phones.set(c.id, phone);
+    return {
+      id: c.id,
+      name: c.company_name,
+      hasPhone: !!phone,
+      hasEmail: !!c.email?.trim(),
+    };
+  });
+  return { crews, phones };
 }
 
-function live(trial: Trial) {
-  return !trial.choice && Date.parse(trial.expires_at) > Date.now();
+function dashboard(
+  trial: ProtectedTrial | null,
+  crews: Crew[],
+  phones: Map<string, string>,
+) {
+  if (!trial) return { trial: null, crews };
+  const { id, revision, spec, choice } = trial;
+  const invitations = trial.invitations.map((c) => {
+    const phone = phones.get(c.id);
+    return {
+      ...c,
+      testCode: phone ? activeCode(accessFor(trial, c.id, phone)) : null,
+    };
+  });
+  return { trial: { id, revision, spec, choice, invitations }, crews };
 }
 
-// Compare and swap the complete snapshot so accepting one offer seals every link.
+// Business decisions and SMS logins have independent compare-and-swap revisions.
 async function update(
-  trial: Trial,
+  trial: ProtectedTrial,
   patch: Pick<Trial, "choice"> | Pick<Trial, "invitations">,
 ) {
-  const { data, error } = await db
+  const query = db
     .from(table)
     .update({ ...patch, revision: trial.revision + 1 })
     .eq("id", trial.id)
     .eq("revision", trial.revision)
-    .is("choice", null)
-    .gt("expires_at", new Date().toISOString())
-    .select(columns)
-    .maybeSingle();
+    .is("choice", null);
+  if ("invitations" in patch)
+    query.eq("access_revision", trial.access_revision);
+  const { data, error } = await query.select(columns).maybeSingle();
   if (error) throw error;
-  return data as Trial | null;
+  return data as ProtectedTrial | null;
 }
 
 export async function manageTrial(
@@ -152,13 +184,14 @@ export async function manageTrial(
   if (!user) throw denied();
   const status = await ensureAccess(saleId, user);
   const scope = { sale_id: saleId, organizer_id: user.id };
-  const [result, crews] = await Promise.all([
+  const [result, { crews, phones }] = await Promise.all([
     db.from(table).select(columns).match(scope).maybeSingle(),
     activeCrews(),
   ]);
   if (result.error) throw result.error;
-  const trial = result.data as Trial | null;
-  if (request.method === "GET") return { trial, crews };
+  const trial = result.data as ProtectedTrial | null;
+  if (request.method === "GET") return dashboard(trial, crews, phones);
+  if (!canSchedule(status)) throw unavailable();
   if (body.action === "create") {
     if (trial) throw conflict();
     if (status === "Oczekuje na sprawdzenie dokumentów" && body.signed !== true)
@@ -176,7 +209,7 @@ export async function manageTrial(
       .single();
     if (error?.code === "23505") throw conflict();
     if (error) throw error;
-    return { trial: data, crews };
+    return dashboard(data as ProtectedTrial, crews, phones);
   }
   if (!trial || trial.id !== body.id || trial.revision !== body.revision)
     throw conflict();
@@ -193,17 +226,50 @@ export async function manageTrial(
     if (!data) throw conflict();
     return { trial: null, crews };
   }
-  if (body.action !== "choose" || !live(trial)) throw unavailable();
+  if (body.action !== "choose" || trial.choice) throw unavailable();
   if (!crews.some((c) => c.id === body.crew))
     throw new TrialError("Ta ekipa nie jest już aktywna.");
   const saved = await update(trial, {
     choice: choose(trial, body.crew, body.date),
   });
   if (!saved) throw conflict();
-  return { trial: saved, crews };
+  return dashboard(saved, crews, phones);
 }
 
-export async function crewTrial(body: Payload): Promise<PortalView> {
+function view(trial: Trial, crew: Invitation): PortalView {
+  const { choice, spec } = trial;
+  if (!choice)
+    return { result: "open", spec, name: crew.name, answer: crew.answer };
+  if (choice.crew !== crew.id) return { result: "notSelected" };
+  return {
+    result: "selected",
+    spec,
+    name: crew.name,
+    date: choice.date,
+    rate: choice.rate,
+  };
+}
+
+async function saveAccess(
+  trial: ProtectedTrial,
+  crewId: string,
+  access: ReturnType<typeof accessFor>,
+) {
+  const { data, error } = await db
+    .from(table)
+    .update({
+      access_state: { ...trial.access_state, [crewId]: access },
+      access_revision: trial.access_revision + 1,
+    })
+    .eq("id", trial.id)
+    .eq("access_revision", trial.access_revision)
+    .select(columns)
+    .maybeSingle();
+  if (error) throw error;
+  return data as ProtectedTrial | null;
+}
+
+export async function crewTrial(body: Payload) {
   const parts = typeof body.link === "string" ? body.link.split(".") : [];
   if (
     parts.length !== 2 ||
@@ -212,15 +278,15 @@ export async function crewTrial(body: Payload): Promise<PortalView> {
   )
     throw unavailable();
   const key = Buffer.from(parts[1], "hex");
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const { data, error } = await db
       .from(table)
       .select(columns + ",sale_id")
       .eq("id", parts[0])
       .maybeSingle();
     if (error) throw error;
-    const trial = data as (Trial & { sale_id: string }) | null;
-    if (!trial || !live(trial)) throw unavailable();
+    const trial = data as (ProtectedTrial & { sale_id: string }) | null;
+    if (!trial) throw unavailable();
     const crew = trial.invitations.find((c) =>
       timingSafeEqual(Buffer.from(c.token, "hex"), key),
     );
@@ -228,32 +294,88 @@ export async function crewTrial(body: Payload): Promise<PortalView> {
     const [active, sale] = await Promise.all([
       db
         .from("installers")
-        .select("id")
+        .select("id,phone")
         .eq("id", crew.id)
         .eq("active", true)
         .maybeSingle(),
       db.from("sales").select("status").eq("id", trial.sale_id).maybeSingle(),
     ]);
-    if (!active.data || !sale.data || !canSchedule(sale.data.status))
+    if (
+      !active.data ||
+      !sale.data ||
+      !(
+        canSchedule(sale.data.status) ||
+        (trial.choice && afterScheduling(sale.data.status))
+      )
+    )
       throw unavailable();
-    const { spec } = trial;
-    if (body.action === "open")
-      return { spec, name: crew.name, answer: crew.answer };
+    const phone = normalizePolishPhoneNumber(active.data.phone || "");
+    if (!phone)
+      throw new Failure(
+        409,
+        "Brak numeru do autoryzacji. Skontaktuj się z IdeaSol.",
+      );
+    const access = accessFor(trial, crew.id, phone);
+    const mask = phone[2] + "** *** " + phone.slice(-3);
+    if (body.action === "open") {
+      return {
+        phone: mask,
+        requested: !!activeCode(access),
+        retryAfter: retryIn(access),
+      };
+    }
+    if (body.action === "requestCode") {
+      const wait = retryIn(access);
+      if (wait)
+        throw new Failure(429, "Kolejny kod możesz uzyskać za " + wait + " s.");
+      const next = issue(access);
+      if (!(await saveAccess(trial, crew.id, next))) continue;
+      return { phone: mask, requested: true, retryAfter: retryIn(next) };
+    }
+    if (body.action === "verify") {
+      const result = verify(access, body.code);
+      if (!result)
+        throw new Failure(401, "Kod jest nieważny. Poproś o nowy kod.");
+      const saved = await saveAccess(trial, crew.id, result.access);
+      if (!saved) continue;
+      if (!result.session)
+        throw new Failure(
+          401,
+          activeCode(result.access)
+            ? "Nieprawidłowy kod. Spróbuj ponownie."
+            : "Limit prób wyczerpany. Poproś o nowy kod.",
+        );
+      return {
+        session: result.session,
+        view: view(
+          saved,
+          saved.invitations.find((c) => c.id === crew.id)!,
+        ),
+      };
+    }
+    if (!validSession(access, body.session))
+      throw new Failure(401, "Zaloguj się ponownie kodem SMS.");
+    if (body.action === "logout") {
+      if (
+        !(await saveAccess(trial, crew.id, { ...access, session: undefined }))
+      )
+        continue;
+      return { ok: true };
+    }
+    if (body.action === "view") return view(trial, crew);
     if (body.action !== "reply") throw unavailable();
+    if (trial.choice) throw new Failure(409, "Wykonawca został już wybrany.");
     if (crew.answer)
       throw new Failure(
         409,
         "Odpowiedź już zapisana. Odśwież stronę, aby ją zobaczyć.",
       );
-    const answer = parseAnswer(body, spec);
+    const answer = parseAnswer(body, trial.spec);
     const invitations = trial.invitations.map((c) =>
       c.id === crew.id ? { ...c, answer } : c,
     );
     if (await update(trial, { invitations }))
-      return { spec, name: crew.name, answer };
+      return view(trial, { ...crew, answer });
   }
-  throw new Failure(
-    409,
-    "Inna odpowiedź jest właśnie zapisywana. Spróbuj ponownie.",
-  );
+  throw new Failure(409, "Trwa zapisywanie zmian. Spróbuj ponownie.");
 }

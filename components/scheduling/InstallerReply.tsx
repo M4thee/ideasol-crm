@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { dayLabel, money, type PortalView } from "@/lib/scheduling/model";
 import Availability from "./Availability";
 import {
@@ -13,54 +13,19 @@ import {
   secondary,
 } from "./Shared";
 
-async function portal(
-  action: "open" | "reply",
-  data: Record<string, unknown> = {},
-): Promise<PortalView> {
-  const response = await fetch("/api/montaz", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...data,
-      action,
-      link: window.location.hash.slice(1),
-    }),
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error);
-  return body;
-}
-
-export default function InstallerReply() {
-  const [view, setView] = useState<PortalView | null>(null);
+export default function InstallerReply({
+  view,
+  reply,
+}: {
+  view: Extract<PortalView, { result: "open" }>;
+  reply: (payload: Record<string, unknown>) => Promise<void>;
+}) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [dates, setDates] = useState<string[]>([]);
   const [interested, setInterested] = useState<boolean | null>(null);
   const [counter, setCounter] = useState(false);
   const [price, setPrice] = useState("");
-  useEffect(() => {
-    let current = true;
-    const reload = () => window.location.reload();
-    window.addEventListener("hashchange", reload);
-    portal("open")
-      .then((data) => {
-        if (current) setView(data);
-      })
-      .catch((e) => {
-        if (current) setError(e.message);
-      });
-    return () => {
-      current = false;
-      window.removeEventListener("hashchange", reload);
-    };
-  }, []);
-  if (!view)
-    return (
-      <p className={card} role="status">
-        {error || "Otwieram zapytanie…"}
-      </p>
-    );
   const { name, spec, answer } = view;
   return (
     <>
@@ -103,13 +68,7 @@ export default function InstallerReply() {
             setSaving(true);
             setError("");
             try {
-              setView(
-                await portal("reply", {
-                  interested,
-                  dates,
-                  rate: counter ? price : null,
-                }),
-              );
+              await reply({ interested, dates, rate: counter ? price : null });
             } catch (e) {
               setError(
                 e instanceof Error

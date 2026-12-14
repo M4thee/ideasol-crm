@@ -21,16 +21,37 @@ export type Answer = {
   rate: number | null;
   at: string;
 };
-export type Invitation = Crew & { token: string; answer: Answer | null };
+export type Invitation = Crew & {
+  token: string;
+  answer: Answer | null;
+  testCode?: string | null;
+};
 export type Trial = {
   id: string;
   revision: number;
   spec: Spec;
   invitations: Invitation[];
-  expires_at: string;
   choice: { crew: string; date: string; rate: number } | null;
 };
-export type PortalView = { spec: Spec; name: string; answer: Answer | null };
+export type PortalView =
+  | { result: "open"; spec: Spec; name: string; answer: Answer | null }
+  | { result: "selected"; spec: Spec; name: string; date: string; rate: number }
+  | { result: "notSelected" };
+export type LoginInfo = {
+  phone: string;
+  requested: boolean;
+  retryAfter: number;
+};
+export function afterScheduling(status: string) {
+  return (
+    [
+      "Montaż umówiony",
+      "W trakcie montażu",
+      "Montaż zakończony - oczekiwanie na pełną wpłatę",
+      "Zakończony",
+    ].includes(status) || status?.startsWith("Zakończony - ")
+  );
+}
 export type Dashboard = { trial: Trial | null; crews: Crew[] };
 
 export function canSchedule(status: string) {
@@ -131,6 +152,10 @@ export function selectCrews(ids: unknown, crews: Crew[]) {
     selected.length === ids.length,
     "Lista ekip się zmieniła. Odśwież formularz.",
   );
+  check(
+    selected.every((c) => c.hasPhone),
+    "Uzupełnij poprawny numer telefonu ekipy w panelu administratora.",
+  );
   return selected;
 }
 
@@ -200,8 +225,8 @@ export function previewMessages(
   const a = crew.answer;
   return {
     link,
-    sms: `IdeaSol: montaż w lokalizacji ${place}, od ${dayLabel(earliest)}. Sprawdź szczegóły i podaj dostępne terminy: ${link}`,
-    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${money(rate)} za całość prac.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną. Możesz również odmówić.\n${link}\n\nZespół IdeaSol`,
+    sms: `IdeaSol: montaż w lokalizacji ${place}, od ${dayLabel(earliest)}. Wejście z kodem SMS. Podaj dostępne terminy: ${link}`,
+    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${money(rate)} za całość prac.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną. Możesz również odmówić. Dostęp wymaga jednorazowego kodu SMS. Po wyborze wykonawcy pod tym samym linkiem sprawdzisz wynik.\n${link}\n\nZespół IdeaSol`,
     teams:
       a?.interested && a.rate
         ? `${crew.name} zgłasza się do montażu w lokalizacji ${place}. Terminy: ${a.dates.map(dayLabel).join(", ")}. ${a.rate === rate ? "Akceptuje stawkę" : "Proponuje"} ${money(a.rate)}.`

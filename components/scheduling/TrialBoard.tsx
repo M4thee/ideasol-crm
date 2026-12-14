@@ -13,7 +13,7 @@ type BoardProps = {
   trial: Trial;
   crews: Dashboard["crews"];
   busy: boolean;
-  expired: boolean;
+  archived: boolean;
   act: (payload: Record<string, unknown>) => void;
   refresh: () => void;
 };
@@ -21,14 +21,14 @@ export default function TrialBoard({
   trial,
   crews,
   busy,
-  expired,
+  archived,
   act,
   refresh,
 }: BoardProps) {
   const [pick, setPick] = useState<{ crew: string; date: string } | null>(null);
   const [reset, setReset] = useState(false);
   const { invitations, choice, spec } = trial;
-  const open = !choice && !expired;
+  const open = !choice && !archived;
   const selected = invitations.find((c) => c.id === choice?.crew);
   const total = invitations.filter((c) => c.answer).length;
   return (
@@ -41,11 +41,10 @@ export default function TrialBoard({
             {dayLabel(choice.date)} · {money(choice.rate)}
           </p>
           <p className="mt-2 text-sm text-slate-600">
-            Linki są zamknięte. Rzeczywisty termin montażu pozostał bez zmian.
+            Linki pozostają aktywne. Ekipy mogą sprawdzić wynik po wpisaniu kodu
+            SMS. Rzeczywisty termin montażu pozostał bez zmian.
           </p>
         </section>
-      ) : expired ? (
-        <p className={card}>Linki wygasły. Rozpocznij nowy test.</p>
       ) : null}
       <JobDetails spec={spec} />
       <div className="flex items-center justify-between gap-3">
@@ -66,15 +65,12 @@ export default function TrialBoard({
           {total === invitations.length
             ? "Wszystkie ekipy odpowiedziały."
             : "Otwórz widok ekipy w nowej karcie i zapisz próbną odpowiedź."}
-          Linki są ważne do{" "}
-          {new Date(trial.expires_at).toLocaleString("pl-PL", {
-            timeZone: "Europe/Warsaw",
-            dateStyle: "medium",
-            timeStyle: "short",
-          })}
-          .
         </p>
       )}
+      <p className="text-sm text-slate-600">
+        Po wybraniu „Poproś o kod SMS” wróć do tej karty. Kod testowy pojawi się
+        przy nazwie ekipy. W razie potrzeby kliknij „Odśwież”.
+      </p>
       {invitations.map((c) => {
         const a = c.answer;
         const preview = previewMessages(trial, c, window.location.origin);
@@ -105,6 +101,19 @@ export default function TrialBoard({
                           : "Zamknięte"}
               </span>
             </div>
+            {active && c.testCode && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-4 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+              >
+                <span className="text-sm font-bold">
+                  Kod SMS do testu · bez wysyłki
+                </span>
+                <strong className="font-mono text-2xl tracking-widest">
+                  {c.testCode}
+                </strong>
+              </div>
+            )}
             {a?.interested && a.rate && (
               <>
                 <p className="text-sm">
@@ -172,7 +181,7 @@ export default function TrialBoard({
                 {preview.teams}
               </div>
             )}
-            {open && active && (
+            {active && (!archived || choice) && (
               <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
                 <a
                   target="_blank"
@@ -201,7 +210,7 @@ export default function TrialBoard({
           </section>
         );
       })}
-      {reset ? (
+      {archived ? null : reset ? (
         <div className={card}>
           <p className="mb-3 text-sm">
             Usunąć ten test wraz z odpowiedziami i unieważnić jego linki?

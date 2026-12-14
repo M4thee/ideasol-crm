@@ -57,6 +57,7 @@ export default function TrialSetup({
                 <input
                   type="checkbox"
                   className="size-5 shrink-0 accent-teal-700"
+                  disabled={!crew.hasPhone}
                   checked={selected}
                   onChange={() =>
                     setPicked(
@@ -69,7 +70,7 @@ export default function TrialSetup({
                 <span className="min-w-0 break-words">
                   <span className="block text-sm font-bold">{crew.name}</span>
                   <span className="text-xs text-slate-600">
-                    {crew.hasPhone ? "SMS" : "Brak telefonu"} ·{" "}
+                    {crew.hasPhone ? "SMS" : "Uzupełnij telefon w CRM"} ·{" "}
                     {crew.hasEmail ? "E-mail" : "Brak e-maila"}
                   </span>
                 </span>
@@ -210,7 +211,7 @@ export default function TrialSetup({
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-sm text-slate-600">
-          Linki testowe wygasają po 7 dniach.
+          Stały link dla każdej ekipy · dostęp kodem SMS
         </span>
         <button className={primary} disabled={busy || !picked.length}>
           {busy ? "Przygotowuję…" : "Przygotuj zapytanie testowe"}

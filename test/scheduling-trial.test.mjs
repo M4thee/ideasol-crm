@@ -31,6 +31,7 @@ registerHooks({
   },
 });
 
+process.env.GRANTS_SECRET_KEY = "fa".repeat(32);
 const table = "installation_scheduling_trials",
   saleId = randomUUID();
 const actor = "owner";
@@ -39,7 +40,7 @@ const rows = {
     company_name: name,
     id: name,
     active: i !== 2,
-    phone: "test-phone",
+    phone: "50000000" + i,
     email: "test-email",
   })),
   sales: [
@@ -75,7 +76,9 @@ globalThis.trialDb = {
             id: randomUUID(),
             revision: 1,
             choice: null,
-            expires_at: "2099-12-01T00:00:00Z",
+            access_state: {},
+            access_revision: 0,
+            expires_at: null,
           };
           rows[name].push(row);
           matches = [row];
@@ -263,7 +266,46 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     );
     assert.notEqual(links[0], links[1]);
     assert.equal((await open(trial.id + "." + "0".repeat(64))).status, 404);
-    const first = await open(links[0]);
+    const login = async (i) => {
+      const gate = await open(links[i]);
+      assert.deepEqual(Object.keys(gate).sort(), [
+        "phone",
+        "requested",
+        "retryAfter",
+        "status",
+      ]);
+      assert.match(gate.phone, /^5\*\* \*\*\* 00[01]$/);
+      const issue = await open(links[i], { action: "requestCode" });
+      assert.equal(issue.status, 200);
+      assert.equal(issue.requested, true);
+      assert.equal(
+        (await open(links[i], { action: "requestCode" })).status,
+        429,
+      );
+      const board = (await send()).trial;
+      assert.ok(!board.access_state);
+      assert.equal((await send(undefined, "second")).trial, null);
+      const code = board.invitations[i].testCode;
+      assert.match(code, /^\d{6}$/);
+      assert.equal(
+        (
+          await open(links[i], {
+            action: "verify",
+            code: code === "111111" ? "222222" : "111111",
+          })
+        ).status,
+        401,
+      );
+      const requests = await Promise.all(
+        [0, 1].map(() => open(links[i], { action: "verify", code })),
+      );
+      assert.deepEqual(requests.map((r) => r.status).sort(), [200, 401]);
+      assert.equal((await send()).trial.invitations[i].testCode, null);
+      return requests.find((r) => r.status === 200);
+    };
+    const alpha = await login(0);
+    const beta = await login(1);
+    const first = alpha.view;
     assert.equal(first.name, "Alpha");
     assert.doesNotMatch(
       JSON.stringify(first),
@@ -275,13 +317,23 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       dates: ["2099-04-09", "2099-04-04", "2099-04-09"],
       rate: "3950,30",
     };
+    assert.equal((await open(links[0], reply)).status, 401);
+    assert.equal(
+      (await open(links[0], { ...reply, session: beta.session })).status,
+      401,
+    );
+    reply.session = alpha.session;
     assert.equal(
       (await open(links[0], { ...reply, dates: ["2099-04-02"] })).status,
       400,
     );
     const [one, two] = await Promise.all([
       open(links[0], reply),
-      open(links[1], { action: "reply", interested: false }),
+      open(links[1], {
+        action: "reply",
+        session: beta.session,
+        interested: false,
+      }),
     ]);
     assert.equal(one.status, 200);
     assert.equal(two.status, 200);
@@ -314,7 +366,31 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       rate: 395030,
     });
     assert.equal((await send(choice)).status, 409);
-    for (const link of links) assert.equal((await open(link)).status, 404);
+    rows[table][0].expires_at = "2000-01-01T00:00:00Z";
+    rows.sales[0].status = "Montaż umówiony";
+    const winner = await login(0);
+    assert.equal(winner.view.result, "selected");
+    assert.equal(winner.view.date, choice.date);
+    assert.equal(winner.view.rate, 395030);
+    assert.deepEqual((await login(1)).view, { result: "notSelected" });
+    assert.equal(
+      (await open(links[0], { action: "view", session: alpha.session })).status,
+      401,
+    );
+    assert.equal(
+      (await open(links[0], { ...reply, session: winner.session })).status,
+      409,
+    );
+    assert.equal(
+      (await open(links[0], { action: "logout", session: winner.session })).ok,
+      true,
+    );
+    assert.equal(
+      (await open(links[0], { action: "view", session: winner.session }))
+        .status,
+      401,
+    );
+    rows.sales[0].status = "Oczekuje na umówienie montażu";
     assert.equal(
       (await send({ ...choice, action: "reset", revision: accepted.revision }))
         .trial,
@@ -331,10 +407,44 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await open(freshLink)).status, 404);
     rows.sales[0].status = "Oczekuje na umówienie montażu";
     rows[table][0].expires_at = "2000-01-01T00:00:00Z";
-    assert.equal((await open(freshLink, reply)).status, 404);
+    assert.equal((await open(freshLink)).status, 200);
+    assert.equal((await open(freshLink, reply)).status, 401);
+    await open(freshLink, { action: "requestCode" });
+    const old = (await send()).trial.invitations[0].testCode;
+    rows.installers[0].phone = "501000000";
+    assert.equal(
+      (await open(freshLink, { action: "verify", code: old })).status,
+      401,
+    );
+    await open(freshLink, { action: "requestCode" });
+    const current = (await send()).trial.invitations[0].testCode;
+    for (let i = 0; i < 5; i++) {
+      const wrong = current === "000000" ? "111111" : "000000";
+      assert.equal(
+        (await open(freshLink, { action: "verify", code: wrong })).status,
+        401,
+      );
+    }
+    assert.equal(
+      (await open(freshLink, { action: "verify", code: current })).status,
+      401,
+    );
+    assert.equal((await send()).trial.invitations[0].testCode, null);
     assert.equal(network, 0);
     assert.deepEqual([...new Set(writes)], [table]);
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("Kod wygasa po pięciu minutach, dostęp po piętnastu, link pozostaje", async () => {
+  const { issue, verify, validSession } =
+    await import("../lib/scheduling/access.ts");
+  const { activeCode } = await import("../lib/scheduling/access.ts");
+  const access = issue({ binding: "test", requests: [] }, 10000);
+  const code = activeCode(access, 10001);
+  assert.equal(verify(access, code, 310000), null);
+  const login = verify(access, code, 10001);
+  assert.equal(validSession(login.access, login.session, 10002), true);
+  assert.equal(validSession(login.access, login.session, 910001), false);
 });

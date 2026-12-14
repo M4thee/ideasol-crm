@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import InstallerReply from "@/components/scheduling/InstallerReply";
+import InstallerGate from "@/components/scheduling/InstallerGate";
 
 export const metadata: Metadata = {
   title: "Zapytanie o montaż | IdeaSol",
@@ -22,7 +22,7 @@ export default function Page() {
         <strong>Tryb testowy.</strong> Odpowiedź nie rezerwuje terminu. Nikt nie
         otrzyma wiadomości.
       </div>
-      <InstallerReply />
+      <InstallerGate />
     </main>
   );
 }

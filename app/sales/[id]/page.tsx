@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import SaleSmsPanel from "@/components/sms/SaleSmsPanel";
 import ScheduleTrial from "@/components/scheduling/ScheduleTrial";
-import { canSchedule } from "@/lib/scheduling/model";
+import { afterScheduling, canSchedule } from "@/lib/scheduling/model";
 import { installationJob } from "@/lib/scheduling/prefill";
 import { getInstallationOrderScope } from "@/lib/installationOrderScope";
 import { getSaleInstallationCount } from "@/lib/installationCount";
@@ -1801,10 +1801,11 @@ export default function SalePage() {
               Generuj umowę
             </button>
 
-            {(canGenerateInstallationOrder || currentUserRole === "owner") && canSchedule(sale.status) && (
+            {(canGenerateInstallationOrder || currentUserRole === "owner") && (canSchedule(sale.status) || afterScheduling(sale.status)) && (
               <ScheduleTrial
                 saleId={sale.id}
                 number={visibleSaleId}
+                archived={afterScheduling(sale.status)}
                 manual={sale.status === "Oczekuje na sprawdzenie dokumentów"}
                 job={installationJob(sale, installationOrderItems)}
               />

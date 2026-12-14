@@ -33,13 +33,29 @@ export default function ScheduleTrial({
   number,
   job,
   manual,
+  archived,
 }: {
   saleId: string;
   number: string;
   job: Job;
   manual: boolean;
+  archived: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [available, setAvailable] = useState("");
+  useEffect(() => {
+    if (!archived) return;
+    let current = true;
+    load(saleId)
+      .then((r) => {
+        if (current && r.trial?.choice) setAvailable(saleId);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [saleId, archived]);
+  if (archived && available !== saleId) return null;
   return (
     <>
       <button
@@ -47,7 +63,7 @@ export default function ScheduleTrial({
         className="inline-flex items-center gap-2 rounded-xl bg-[#102e49] px-4 py-3 text-sm font-bold text-white hover:bg-[#194966]"
         onClick={() => setOpen(true)}
       >
-        Umów montaż{" "}
+        {archived ? "Wynik testu montażu" : "Umów montaż"}{" "}
         <span className="rounded-full bg-teal-100 px-2 py-0.5 text-xs text-teal-900">
           Test
         </span>
@@ -55,7 +71,7 @@ export default function ScheduleTrial({
       {open && (
         <TrialDialog
           key={saleId}
-          {...{ saleId, number, job, manual }}
+          {...{ saleId, number, job, manual, archived }}
           close={() => setOpen(false)}
         />
       )}
@@ -68,12 +84,14 @@ function TrialDialog({
   number,
   job,
   manual,
+  archived,
   close,
 }: {
   saleId: string;
   number: string;
   job: Job;
   manual: boolean;
+  archived: boolean;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -82,23 +100,7 @@ function TrialDialog({
   const [busy, setBusy] = useState(false);
   const trial = dashboard?.trial;
   const running = useRef(false);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!trial || trial.choice) return;
-    const timeout = window.setTimeout(
-      () => setNow(Date.now()),
-      Math.max(0, Date.parse(trial.expires_at) - Date.now()),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [trial]);
-  const expired = !!trial && Date.parse(trial.expires_at) <= now;
-  const polling = Boolean(
-    trial &&
-    !trial.choice &&
-    !expired &&
-    trial.invitations.some((c) => !c.answer),
-  );
-
+  const polling = Boolean(trial);
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
@@ -116,12 +118,15 @@ function TrialDialog({
       if (document.hidden || running.current) return;
       try {
         const result = await load(saleId);
-        if (current) setNow(Date.now());
         if (current && !running.current) {
           setDashboard((old) =>
             old?.trial?.id === result.trial?.id &&
             old?.trial?.revision === result.trial?.revision &&
             JSON.stringify(old?.crews) === JSON.stringify(result.crews) &&
+            JSON.stringify(old?.trial?.invitations.map((c) => c.testCode)) ===
+              JSON.stringify(
+                result.trial?.invitations.map((c) => c.testCode),
+              ) &&
             old
               ? old
               : result,
@@ -157,7 +162,6 @@ function TrialDialog({
           ? { ...payload, id: trial?.id, revision: trial?.revision }
           : undefined,
       );
-      setNow(Date.now());
       setDashboard(data);
       if (payload) ref.current?.scrollTo(0, 0);
     } catch (e) {
@@ -219,12 +223,14 @@ function TrialDialog({
           <TrialBoard
             key={trial.id}
             trial={trial}
-            expired={expired}
+            archived={archived}
             crews={dashboard.crews}
             busy={busy}
             act={act}
             refresh={() => act()}
           />
+        ) : archived ? (
+          <p>Brak testowego zapytania dla tej sprzedaży.</p>
         ) : (
           <TrialSetup
             job={job}
