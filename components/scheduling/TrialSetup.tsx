@@ -1,5 +1,7 @@
 import type {
   Crew,
+  DeviceNames,
+  DeviceKey,
   Job,
   EquipmentKey,
   Source,
@@ -9,6 +11,7 @@ import {
   today,
   equipmentKeys,
   equipmentLabels,
+  isDevice,
   sourceLabels,
   readAmount,
   money,
@@ -22,6 +25,7 @@ function editableAmount(value?: number | null) {
 
 export default function TrialSetup({
   job,
+  models,
   crews,
   manual,
   busy,
@@ -30,6 +34,7 @@ export default function TrialSetup({
   onCreate,
 }: {
   job: Job;
+  models: DeviceNames;
   crews: Crew[];
   manual: boolean;
   busy: boolean;
@@ -55,7 +60,18 @@ export default function TrialSetup({
     saved ? Boolean(saved.pv) : job.hasPv || !job.hasStorage,
   );
   const [storage, setStorage] = useState(initial.hasStorage);
-  const [inverter, setInverter] = useState(Boolean(equipment.inverter));
+  const [inverter, setInverter] = useState(
+    Boolean(equipment.inverter || (!saved && models.inverter)),
+  );
+  const [edits, setEdits] = useState<DeviceNames>({});
+  const fromSale = (key: DeviceKey) =>
+    models[key] || job.equipment[key]?.detail || "";
+  const deviceValue = (key: DeviceKey) =>
+    edits[key] ??
+    (typeof saved?.equipment === "object"
+      ? saved.equipment[key]?.detail
+      : undefined) ??
+    fromSale(key);
   const [sources, setSources] = useState<Partial<Record<EquipmentKey, Source>>>(
     {},
   );
@@ -65,6 +81,11 @@ export default function TrialSetup({
   const [rate, setRate] = useState(
     editableAmount(saved?.rate ?? job.suggestedRate),
   );
+  const [settlement, setSettlement] = useState<
+    Partial<Record<EquipmentKey, string>>
+  >({});
+  const byInvoice = (key: EquipmentKey) =>
+    settlement[key] ? settlement[key] === "invoice" : !equipment[key]?.refund;
   const labour = readAmount(rate);
   const keys = equipmentKeys.filter((key) => {
     if (key === "panels" || key === "construction") return pv;
@@ -80,8 +101,10 @@ export default function TrialSetup({
   const refundFor = (key: EquipmentKey) =>
     refunds[key] ??
     editableAmount(equipment[key]?.refund ?? job.suggestedRefunds[key]);
-  const amounts = keys
-    .filter((key) => sourceFor(key) === "installer")
+  const supplied = keys.filter((key) => sourceFor(key) === "installer");
+  const invoiced = supplied.some(byInvoice);
+  const amounts = supplied
+    .filter((key) => !byInvoice(key))
     .map((key) => readAmount(refundFor(key)));
   const refund = amounts.reduce<number>(
     (total, value) => total + (value ?? 0),
@@ -245,8 +268,8 @@ export default function TrialSetup({
       <fieldset className={card} disabled={busy}>
         <h3 className="text-lg font-bold">Sprzęt i dostawa</h3>
         <p className="mt-1 text-sm text-slate-600">
-          Wybierz, kto dostarcza każdy element. Przy sprzęcie instalatora
-          sprawdź kwotę zwrotu.
+          Wybierz dostawcę i sposób rozliczenia każdej pozycji dostarczanej
+          przez instalatora.
         </p>
         <div className="mt-3 divide-y divide-slate-200">
           {keys.map((key) => (
@@ -254,23 +277,37 @@ export default function TrialSetup({
               key={key}
               className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
             >
-              <label className={label}>
-                {equipmentLabels[key]}
-                <input
-                  name={key}
-                  className={input}
-                  required
-                  maxLength={240}
-                  defaultValue={
-                    equipment[key]?.detail ?? job.equipment[key]?.detail ?? ""
-                  }
-                  placeholder={
-                    key === "construction"
-                      ? "Rodzaj konstrukcji"
-                      : "Uzupełnij model"
-                  }
-                />
-              </label>
+              {isDevice(key) ? (
+                <label className={label}>
+                  {equipmentLabels[key]} · marka i model
+                  <input
+                    name={key}
+                    className={input}
+                    required
+                    maxLength={240}
+                    value={deviceValue(key)}
+                    onChange={(e) =>
+                      setEdits({ ...edits, [key]: e.target.value })
+                    }
+                    placeholder="Uzupełnij markę i model"
+                  />
+                  {fromSale(key) && fromSale(key) !== deviceValue(key) && (
+                    <button
+                      type="button"
+                      className="mt-1 text-xs text-teal-700 underline dark:text-teal-300"
+                      onClick={() =>
+                        setEdits({ ...edits, [key]: fromSale(key) })
+                      }
+                    >
+                      Przywróć ze sprzedaży
+                    </button>
+                  )}
+                </label>
+              ) : (
+                <p className="self-center text-sm font-semibold text-slate-800">
+                  {equipmentLabels[key]}
+                </p>
+              )}
               <label className={label}>
                 Dostawca
                 <select
@@ -290,39 +327,54 @@ export default function TrialSetup({
                 </select>
               </label>
               {sourceFor(key) === "installer" && (
-                <label
-                  className={
-                    label +
-                    " col-span-full rounded-xl bg-slate-50 p-3 sm:flex sm:items-center sm:justify-between sm:gap-4"
-                  }
-                >
-                  <span>
-                    Zwrot za tę pozycję (zł netto)
-                    {!job.suggestedRefunds[key] && !equipment[key]?.refund && (
-                      <span className="block text-xs font-normal">
-                        Brak kwoty na sprzedaży
+                <div className="col-span-full grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                  <label className={label}>
+                    Rozliczenie
+                    <select
+                      className={input}
+                      name={key + "Settlement"}
+                      aria-label={"Rozliczenie · " + equipmentLabels[key]}
+                      value={byInvoice(key) ? "invoice" : "fixed"}
+                      onChange={(e) =>
+                        setSettlement({ ...settlement, [key]: e.target.value })
+                      }
+                    >
+                      <option value="invoice">Zgodnie z FV instalatora</option>
+                      <option value="fixed">Ustalona kwota zwrotu</option>
+                    </select>
+                  </label>
+                  {!byInvoice(key) && (
+                    <label className={label}>
+                      <span>
+                        Zwrot za tę pozycję (zł netto)
+                        {!job.suggestedRefunds[key] &&
+                          !equipment[key]?.refund && (
+                            <span className="block text-xs font-normal">
+                              Brak kwoty na sprzedaży
+                            </span>
+                          )}
                       </span>
-                    )}
-                  </span>
-                  <input
-                    name={key + "Refund"}
-                    className={input + " sm:mt-0 sm:max-w-52"}
-                    inputMode="decimal"
-                    required
-                    aria-label={"Zwrot · " + equipmentLabels[key]}
-                    value={refundFor(key)}
-                    aria-invalid={readAmount(refundFor(key)) === null}
-                    placeholder="Wpisz kwotę zwrotu"
-                    onChange={(e) =>
-                      setRefunds({ ...refunds, [key]: e.target.value })
-                    }
-                  />
-                  {refundFor(key) && !readAmount(refundFor(key)) && (
-                    <span className="text-sm text-red-700 dark:text-red-300">
-                      Podaj dodatnią kwotę do dwóch miejsc po przecinku.
-                    </span>
+                      <input
+                        name={key + "Refund"}
+                        className={input}
+                        inputMode="decimal"
+                        required
+                        aria-label={"Zwrot · " + equipmentLabels[key]}
+                        value={refundFor(key)}
+                        aria-invalid={readAmount(refundFor(key)) === null}
+                        placeholder="Wpisz kwotę zwrotu"
+                        onChange={(e) =>
+                          setRefunds({ ...refunds, [key]: e.target.value })
+                        }
+                      />
+                      {refundFor(key) && !readAmount(refundFor(key)) && (
+                        <span className="text-sm text-red-700 dark:text-red-300">
+                          Podaj dodatnią kwotę do dwóch miejsc po przecinku.
+                        </span>
+                      )}
+                    </label>
                   )}
-                </label>
+                </div>
               )}
             </div>
           ))}
@@ -404,12 +456,20 @@ export default function TrialSetup({
             <dt>Montaż</dt>
             <dd>{labour ? money(labour) : "Uzupełnij stawkę"}</dd>
           </div>
-          <div className="flex flex-wrap justify-between gap-2">
-            <dt>Zwrot za materiały</dt>
-            <dd>{complete ? money(refund) : "Uzupełnij kwoty"}</dd>
-          </div>
+          {!!amounts.length && (
+            <div className="flex flex-wrap justify-between gap-2">
+              <dt>Ustalony zwrot za materiały</dt>
+              <dd>{complete ? money(refund) : "Uzupełnij kwoty"}</dd>
+            </div>
+          )}
+          {invoiced && (
+            <div className="flex flex-wrap justify-between gap-2">
+              <dt>Materiały na fakturę</dt>
+              <dd>Zgodnie z FV instalatora</dd>
+            </div>
+          )}
           <div className="flex flex-wrap justify-between gap-2 border-t border-white/25 pt-2 text-lg font-bold">
-            <dt>Razem dla ekipy</dt>
+            <dt>{invoiced ? "Kwota bez pozycji na FV" : "Razem dla ekipy"}</dt>
             <dd>{labour && complete ? money(labour + refund) : "—"}</dd>
           </div>
         </dl>
@@ -448,7 +508,7 @@ export default function TrialSetup({
             ? "Proszę czekać…"
             : existing
               ? "Zapisz zmiany"
-              : "Przygotuj zapytanie testowe"}
+              : "Zapisz zapytanie"}
         </button>
       </div>
     </form>

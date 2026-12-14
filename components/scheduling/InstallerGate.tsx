@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { LoginInfo, PortalView } from "@/lib/scheduling/model";
 import { dayLabel } from "@/lib/scheduling/model";
-import InstallerReply from "./InstallerReply";
+import InstallerReply, { MessageHistory } from "./InstallerReply";
 import {
   card,
   eyebrow,
@@ -16,7 +16,14 @@ import {
 
 type Login = { session: string; view: PortalView };
 async function portal<T>(
-  action: "open" | "requestCode" | "verify" | "view" | "reply" | "logout",
+  action:
+    | "open"
+    | "requestCode"
+    | "verify"
+    | "view"
+    | "reply"
+    | "comment"
+    | "logout",
   data: Record<string, unknown> = {},
 ): Promise<T> {
   const response = await fetch("/api/montaz", {
@@ -32,7 +39,7 @@ async function portal<T>(
   const body = await response.json();
   if (!response.ok) {
     if (
-      (action === "view" || action === "reply") &&
+      (action === "view" || action === "reply" || action === "comment") &&
       [401, 404].includes(response.status)
     )
       window.location.reload();
@@ -85,26 +92,31 @@ export default function InstallerGate() {
   useEffect(() => {
     if (!session) return;
     const timer = setTimeout(() => window.location.reload(), 15 * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [session]);
+  useEffect(() => {
+    if (!login || login.view.result !== "open") return;
+    const { session, view: current } = login;
     const refresh = async () => {
       if (document.hidden) return;
       try {
         const view = await portal<PortalView>("view", { session });
         setLogin((previous) =>
-          previous?.session === session &&
-          (view.result !== "open" || view.answer)
-            ? { session, view }
-            : previous,
+          previous === login ? { session, view } : previous,
         );
       } catch {
         /* Keep the form during a temporary connection loss. */
       }
     };
+    const timer = current.messages.some((m) => !m.response)
+      ? window.setInterval(refresh, 20000)
+      : undefined;
     document.addEventListener("visibilitychange", refresh);
     return () => {
-      clearTimeout(timer);
+      window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [session]);
+  }, [login]);
 
   async function submit(action: "requestCode" | "verify") {
     if (busy) return;
@@ -166,8 +178,7 @@ export default function InstallerGate() {
             }}
           >
             <p className="rounded-xl bg-slate-50 p-4 text-sm leading-6">
-              W trybie testowym kod znajdziesz na karcie sprzedaży w CRM, w
-              oknie „Umów montaż” przy swojej ekipie. Kod jest ważny 5 minut.
+              Wpisz sześciocyfrowy kod z SMS-a. Kod jest ważny 5 minut.
             </p>
             <label className={label}>
               Kod SMS
@@ -239,6 +250,14 @@ export default function InstallerGate() {
       ) : (
         <InstallerReply
           view={view}
+          comment={async (messageId, text) => {
+            const updated = await portal<PortalView>("comment", {
+              session: login.session,
+              messageId,
+              text,
+            });
+            setLogin({ ...login, view: updated });
+          }}
           reply={async (payload) => {
             try {
               const updated = await portal<PortalView>("reply", {
@@ -257,6 +276,12 @@ export default function InstallerGate() {
           }}
         />
       )}
+      {view.result !== "open" && view.messages?.length ? (
+        <section className={card + " space-y-3"}>
+          <h2 className="text-lg font-bold">Wasze wiadomości</h2>
+          <MessageHistory messages={view.messages} />
+        </section>
+      ) : null}
       <button
         type="button"
         className={secondary}

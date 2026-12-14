@@ -5,7 +5,7 @@ export const equipmentLabels = {
   energy_storage: "Magazyn energii",
   inverter: "Falownik",
   construction: "Konstrukcja montażowa",
-  materials: "Pozostałe materiały",
+  materials: "Pozostałe materiały montażowe (np. kable, zabezpieczenia itp.)",
 } as const;
 export const sourceLabels = {
   ideasol: "Dostawa własna IdeaSol",
@@ -13,10 +13,18 @@ export const sourceLabels = {
   installer: "Sprzęt instalatora",
 } as const;
 export type EquipmentKey = keyof typeof equipmentLabels;
+export type DeviceKey = Exclude<EquipmentKey, "construction" | "materials">;
+export type DeviceNames = Partial<Record<DeviceKey, string>>;
+export function isDevice(key: EquipmentKey): key is DeviceKey {
+  return key !== "construction" && key !== "materials";
+}
 export const equipmentKeys = Object.keys(equipmentLabels) as EquipmentKey[];
 export type Source = keyof typeof sourceLabels;
 export type Equipment = Partial<
-  Record<EquipmentKey, { detail: string; source: Source; refund?: number }>
+  Record<
+    EquipmentKey,
+    { detail: string; source: Source; refund?: number; byInvoice?: true }
+  >
 >;
 type Site = {
   postalCode: string;
@@ -43,6 +51,36 @@ export type Crew = {
   hasPhone: boolean;
   hasEmail: boolean;
 };
+export type Recipient = Crew & { phone: string; email: string };
+export type Channel = "sms" | "email";
+export type Delivery = { state: "sending" | "sent" | "unknown"; at: string };
+export type CrewMessage = {
+  id: string;
+  text: string;
+  at: string;
+  response?: { text: string; at: string };
+};
+export type Notice = "pending" | "sent" | "failed";
+export type StaffMessage = CrewMessage & {
+  notice: Notice;
+  responseBy?: string;
+  sms?: Delivery;
+};
+export type QuestionView = {
+  spec: Spec;
+  name: string;
+  message: StaffMessage;
+  revision: number;
+  phone: string | null;
+};
+export function questionPath(
+  sale: string,
+  trial: string,
+  crew: string,
+  question: string,
+) {
+  return `/sales/${sale}/montaz/${trial}/${crew}/${question}`;
+}
 export type Answer = {
   interested: boolean;
   dates: string[];
@@ -52,7 +90,11 @@ export type Answer = {
 export type Invitation = Crew & {
   token: string;
   answer: Answer | null;
-  testCode?: string | null;
+  delivery?: Partial<Record<Channel, Delivery>>;
+  phoneKey?: string;
+  activated?: boolean;
+  messages?: StaffMessage[];
+  answerNotice?: Notice;
 };
 export type Trial = {
   id: string;
@@ -62,9 +104,22 @@ export type Trial = {
   choice: { crew: string; date: string; rate: number } | null;
 };
 export type PortalView =
-  | { result: "open"; spec: Spec; name: string; answer: Answer | null }
-  | { result: "selected"; spec: Spec; name: string; date: string; rate: number }
-  | { result: "notSelected" };
+  | {
+      result: "open";
+      spec: Spec;
+      name: string;
+      answer: Answer | null;
+      messages: CrewMessage[];
+    }
+  | {
+      result: "selected";
+      spec: Spec;
+      name: string;
+      date: string;
+      rate: number;
+      messages?: CrewMessage[];
+    }
+  | { result: "notSelected"; messages?: CrewMessage[] };
 export type LoginInfo = {
   phone: string;
   requested: boolean;
@@ -80,7 +135,46 @@ export function afterScheduling(status: string) {
     ].includes(status) || status?.startsWith("Zakończony - ")
   );
 }
-export type Dashboard = { trial: Trial | null; crews: Crew[] };
+export type Dashboard = {
+  trial: Trial | null;
+  crews: Recipient[];
+  models?: DeviceNames;
+};
+
+export function inFlight(delivery: Delivery | undefined, now: number) {
+  return (
+    delivery?.state === "sending" && Date.parse(delivery.at) + 180_000 > now
+  );
+}
+
+// Only include channels that still need an invitation for these terms.
+export function invitationTargets(
+  trial: Trial,
+  crews: Recipient[],
+  now: number,
+) {
+  return trial.invitations.flatMap((c) => {
+    const recipient = crews.find((r) => r.id === c.id);
+    if (!recipient?.phone || c.answer || trial.choice) return [];
+    const channels = (["sms", "email"] as const).filter(
+      (key) =>
+        (key === "sms" || recipient.email) &&
+        c.delivery?.[key]?.state !== "sent" &&
+        !inFlight(c.delivery?.[key], now),
+    );
+    if (!channels.length) return [];
+    return [
+      {
+        id: c.id,
+        name: recipient.name,
+        phone: recipient.phone,
+        email: recipient.email,
+        channels,
+        retry: channels.some((channel) => !!c.delivery?.[channel]),
+      },
+    ];
+  });
+}
 
 export function canSchedule(status: string) {
   return [
@@ -110,12 +204,30 @@ export function reimbursement(spec: Spec) {
   const { equipment } = spec;
   if (typeof equipment === "string") return 0;
   return equipmentKeys.reduce(
-    (total, key) => total + (equipment[key]?.refund ?? 0),
+    (total, key) =>
+      total + (equipment[key]?.byInvoice ? 0 : (equipment[key]?.refund ?? 0)),
     0,
+  );
+}
+export function hasInvoice(spec: Spec) {
+  const { equipment } = spec;
+  return (
+    typeof equipment !== "string" &&
+    equipmentKeys.some(
+      (key) =>
+        equipment[key]?.source === "installer" && equipment[key]?.byInvoice,
+    )
   );
 }
 export function paymentLabel(spec: Spec, rate = spec.rate) {
   const refund = reimbursement(spec);
+  if (hasInvoice(spec))
+    return (
+      money(rate) +
+      " za montaż" +
+      (refund ? " + " + money(refund) + " ustalonego zwrotu" : "") +
+      " + materiały zgodnie z FV instalatora"
+    );
   return refund
     ? `${money(rate)} za montaż + ${money(refund)} zwrotu za materiały (łącznie ${money(rate + refund)})`
     : `${money(rate)} za montaż`;
@@ -186,8 +298,19 @@ export function parseSpec(body: Record<string, unknown>, now = today()): Spec {
       source === "ideasol" || source === "client" || source === "installer",
       "Wybierz dostawcę w polu „" + equipmentLabels[key] + "”.",
     );
-    const detail = field(body[key], 240, equipmentLabels[key]);
+    const detail = isDevice(key)
+      ? field(body[key], 240, equipmentLabels[key])
+      : equipmentLabels[key];
     if (source === "installer") {
+      const settlement = body[key + "Settlement"];
+      if (settlement === "invoice") {
+        equipment[key] = { detail, source, byInvoice: true };
+        continue;
+      }
+      check(
+        settlement === undefined || settlement === "fixed",
+        "Wybierz sposób rozliczenia materiałów.",
+      );
       const refund = readAmount(body[key + "Refund"]);
       check(
         refund !== null,
@@ -292,7 +415,7 @@ export function choose(
   return { crew: entry.id, date, rate: a.rate };
 }
 
-// These previews are rendered only for the organizer. No delivery queue or transport.
+// The server and CRM preview use the same template and individual link.
 export function previewMessages(trial: Trial, crew: Invitation) {
   const bytes = crew.token.slice(0, 24).match(/../g)!;
   const code = btoa(String.fromCharCode(...bytes.map((b) => parseInt(b, 16))))
@@ -304,9 +427,8 @@ export function previewMessages(trial: Trial, crew: Invitation) {
   const a = crew.answer;
   return {
     link,
-    previewPath: "/montaz#" + code,
     sms: `Szukamy ekipy do montażu po ${earliest.split("-").reverse().join(".")}. Lokalizacja: ${place}. Sprawdź szczegóły i wskaż możliwy termin realizacji lub odrzuć zlecenie.\n${link}`,
-    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}.\nSzczegóły pod linkiem ${link}. Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.`,
+    email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}.\nSzczegóły pod linkiem ${link}. Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.\n\nMasz pytania? Skontaktuj się bezpośrednio z Mateuszem pod nr tel. 577821805`,
     teams:
       a?.interested && a.rate
         ? `${crew.name} zgłasza się do montażu w lokalizacji ${place}. Terminy: ${a.dates.map(dayLabel).join(", ")}. ${a.rate === rate ? "Akceptuje stawkę" : "Proponuje"} ${paymentLabel(trial.spec, a.rate)}.`

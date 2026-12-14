@@ -1,38 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { supabase } from "@/lib/supabase";
-import type { Dashboard, Job } from "@/lib/scheduling/model";
+import { AccessDenied, ConfirmEdit, load } from "./api";
+import type { Dashboard, DeviceNames, Job } from "@/lib/scheduling/model";
 import TrialSetup from "./TrialSetup";
 import TrialBoard from "./TrialBoard";
 import { badge, eyebrow, secondary } from "./Shared";
-
-class AccessDenied extends Error {}
-class ConfirmEdit extends Error {}
-
-async function load(
-  saleId: string,
-  payload?: Record<string, unknown>,
-): Promise<Dashboard> {
-  const { data } = await supabase.auth.getSession();
-  if (!data.session) throw new Error("Sesja wygasła. Zaloguj się ponownie.");
-  const r = await fetch("/api/sales/" + saleId + "/scheduling-trial", {
-    method: payload ? "POST" : "GET",
-    cache: "no-store",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + data.session.access_token,
-    },
-    body: payload ? JSON.stringify(payload) : undefined,
-  });
-  if (r.status === 403 || r.status === 401) throw new AccessDenied();
-  const result = await r.json();
-  if (r.status === 409 && result.confirmEdit)
-    throw new ConfirmEdit(result.error);
-  if (!r.ok)
-    throw new Error(result.error || "Nie udało się odczytać zapytania.");
-  return result;
-}
 
 export default function ScheduleTrial({
   saleId,
@@ -70,10 +43,7 @@ export default function ScheduleTrial({
         className="inline-flex items-center gap-2 rounded-xl bg-[#102e49] px-4 py-3 text-sm font-bold text-white hover:bg-[#194966]"
         onClick={() => setOpen(true)}
       >
-        {archived ? "Wynik testu montażu" : "Umów montaż"}{" "}
-        <span className="rounded-full bg-teal-100 px-2 py-0.5 text-xs text-teal-900">
-          Test
-        </span>
+        {archived ? "Wynik zapytania" : "Umów montaż"}
       </button>
       {open && (
         <TrialDialog
@@ -106,6 +76,7 @@ function TrialDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [models, setModels] = useState<DeviceNames>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -132,16 +103,13 @@ function TrialDialog({
     async function read() {
       if (document.hidden || running.current) return;
       try {
-        const result = await load(saleId);
+        const result = await load(saleId, undefined, !dashboard);
         if (current && !running.current) {
+          if (result.models) setModels(result.models);
           setDashboard((old) =>
             old?.trial?.id === result.trial?.id &&
             old?.trial?.revision === result.trial?.revision &&
             JSON.stringify(old?.crews) === JSON.stringify(result.crews) &&
-            JSON.stringify(old?.trial?.invitations.map((c) => c.testCode)) ===
-              JSON.stringify(
-                result.trial?.invitations.map((c) => c.testCode),
-              ) &&
             old
               ? old
               : result,
@@ -177,7 +145,9 @@ function TrialDialog({
         payload
           ? { ...payload, id: trial?.id, revision: trial?.revision }
           : undefined,
+        !dashboard,
       );
+      if (data.models) setModels(data.models);
       setDashboard(data);
       setEditing(false);
       setPending(null);
@@ -228,8 +198,10 @@ function TrialDialog({
       </header>
       <div className="space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-          <span className={badge}>Tryb testowy</span>Bez wysyłki SMS, e-maili i
-          Teams. Bez rezerwacji montażu.
+          <span className={badge}>Umów montaż</span>
+          {trial?.choice
+            ? "Wybór ekipy nie zmienia terminu na karcie sprzedaży."
+            : "Zapisanie zapytania nie wysyła wiadomości. Wysyłkę potwierdzisz osobno."}
         </div>
         {error && (
           <div
@@ -273,6 +245,7 @@ function TrialDialog({
           !error && <p role="status">Pobieram listę ekip…</p>
         ) : trial && !editing ? (
           <TrialBoard
+            saleId={saleId}
             key={trial.id + ":" + trial.revision}
             trial={trial}
             archived={archived}
@@ -287,9 +260,10 @@ function TrialDialog({
             refresh={() => act()}
           />
         ) : archived ? (
-          <p>Brak testowego zapytania dla tej sprzedaży.</p>
+          <p>Brak zapytania dla tej sprzedaży.</p>
         ) : (
           <TrialSetup
+            models={models}
             existing={editing && trial ? trial : undefined}
             onCancel={() => {
               setEditing(false);

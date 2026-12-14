@@ -1,5 +1,7 @@
 import { handle, manageTrial } from "@/lib/scheduling/server";
 
+export const maxDuration = 120;
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },

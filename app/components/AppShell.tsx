@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
+import { isQuestionPath } from "@/lib/scheduling/questionLink";
 import {
   emitCrmResume,
   type CrmResumeReason,
@@ -76,6 +77,12 @@ export default function AppShell({ children }: AppShellProps) {
     isPrivacyPolicy;
 
   useEffect(() => {
+    if (!isLoggedIn || pathname !== "/") return;
+    const target = new URLSearchParams(window.location.search).get("pytanieMontaz");
+    if (isQuestionPath(target)) router.replace(target);
+  }, [isLoggedIn, pathname, router]);
+
+  useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
     function showSyncStatus(payload: OfflineSyncStatusPayload | null) {
@@ -140,6 +147,9 @@ export default function AppShell({ children }: AppShellProps) {
       return;
     }
 
+    const loginPath = isQuestionPath(pathname)
+      ? "/?pytanieMontaz=" + encodeURIComponent(pathname)
+      : "/";
     async function loadSession() {
       try {
         const { supabase } = await import("@/lib/supabase");
@@ -159,7 +169,7 @@ export default function AppShell({ children }: AppShellProps) {
         setIsLoggedIn(hasUser);
 
         if (!hasUser && pathname !== "/") {
-          router.replace("/");
+          router.replace(loginPath);
         }
       } catch (error) {
         console.error("AppShell auth crash:", error);
@@ -187,7 +197,7 @@ export default function AppShell({ children }: AppShellProps) {
           setIsLoggedIn(true);
         } else {
           setIsLoggedIn(false);
-          if (pathname !== "/") router.replace("/");
+          if (pathname !== "/") router.replace(loginPath);
         }
       });
       unsubscribeAuth = () => data.subscription.unsubscribe();

@@ -3,8 +3,46 @@ import { registerHooks } from "node:module";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+// Never use a real provider or address. Exercise the server and templates in process.
+Object.assign(process.env, {
+  VERCEL_ENV: "production",
+  SMS_TEST_MODE: "false",
+  SMSAPI_TOKEN: "mock",
+  SMTP_HOST: "smtp.example.invalid",
+  SMTP_PORT: "587",
+  SMTP_USER: "crm@example.invalid",
+  SMTP_PASS: "mock",
+});
+const outbox = { sms: [], email: [], teams: [] };
+const failing = new Set();
+globalThis.mockSend = async (channel, data) => {
+  outbox[channel].push(data);
+  if (failing.has(channel)) throw new Error("mock failure");
+  return {
+    providerMessageId: "mock",
+    actualRecipientPhone: data.to,
+    accepted: [data.to],
+    rejected: [],
+    messageId: "mock",
+  };
+};
+const mockModules = {
+  nodemailer:
+    'export default {createTransport:()=>({sendMail:data=>globalThis.mockSend("email",data)})}',
+  "@/lib/microsoftTeams":
+    'export const sendTeamsStickyDirectNotification=data=>globalThis.mockSend("teams",data)',
+  "@/lib/smsapi":
+    'export {resolveSmsDelivery,normalizePolishPhoneNumber} from "' +
+    new URL("../lib/smsapi.ts", import.meta.url).href +
+    '"; export const sendSmsApiMessage=data=>globalThis.mockSend("sms",data)',
+};
 registerHooks({
   resolve(id, context, next) {
+    if (Object.hasOwn(mockModules, id))
+      return {
+        shortCircuit: true,
+        url: "data:text/javascript," + encodeURIComponent(mockModules[id]),
+      };
     if (id === "next/server") return next("next/server.js", context);
     if (id === "server-only" || id === "@/lib/supabase/admin")
       return {
@@ -37,12 +75,15 @@ const table = "installation_scheduling_trials",
   saleId = randomUUID();
 const actor = "owner";
 const rows = {
+  panels: [{ code: "PV_525", manufacturer: "Sun", model: "SUN-525" }],
+  storages: [{ code: "ME_15", manufacturer: "Power", model: "ESS-15" }],
+  inverters: [{ name: "INV-5", manufacturer: "Solar", model: "INV-5" }],
   installers: ["Alpha", "Beta", "Inactive"].map((name, i) => ({
     company_name: name,
     id: name,
     active: i !== 2,
     phone: "50000000" + i,
-    email: "test-email",
+    email: name.toLowerCase() + "@example.invalid",
   })),
   sales: [
     {
@@ -65,7 +106,20 @@ const rows = {
 };
 const writes = [];
 globalThis.trialDb = {
-  auth: { getUser: async (id) => ({ data: { user: { id } } }) },
+  auth: {
+    getUser: async (id) => ({ data: { user: { id } } }),
+    admin: {
+      getUserById: async (id) => ({
+        data: {
+          user: {
+            id,
+            email: rows.profiles.find((p) => p.id === id)?.email,
+            email_confirmed_at: "2026-01-01",
+          },
+        },
+      }),
+    },
+  },
   rpc(name, { p_key }) {
     assert.equal(name, "installation_trial_by_key");
     const matches = rows[table].filter((r) =>
@@ -137,6 +191,9 @@ globalThis.trialDb = {
         return this;
       },
       order: run,
+      then(resolve, reject) {
+        return Promise.resolve(run()).then(resolve, reject);
+      },
       maybeSingle() {
         return { data: run().data[0] ?? null, error: null };
       },
@@ -150,13 +207,16 @@ const staff = await import("../app/api/sales/[id]/scheduling-trial/route.ts");
 const portal = await import("../app/api/montaz/route.ts");
 const {
   previewMessages,
+  invitationTargets,
   parseAnswer,
   parseSpec,
   canSchedule,
   reimbursement,
   paymentLabel,
 } = await import("../lib/scheduling/model.ts");
-const { installationJob } = await import("../lib/scheduling/prefill.ts");
+const { installationJob, saleDeviceNames } = await import(
+  "../lib/scheduling/prefill.ts"
+);
 const payload = {
   action: "create",
   city: "Łódź",
@@ -181,16 +241,19 @@ const payload = {
   earliest: "2099-04-04",
   crews: ["Alpha", "Beta"],
 };
-const send = async (body, who = actor) => {
+const send = async (body, who = actor, equipment = false) => {
   const method = body ? "POST" : "GET";
-  const request = new Request("https://example.invalid/", {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + who,
+  const request = new Request(
+    "https://example.invalid/" + (equipment ? "?equipment=1" : ""),
+    {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + who,
+      },
+      body: body ? JSON.stringify(body) : undefined,
     },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  );
   const response =
     who === "crew"
       ? await portal.POST(request)
@@ -201,6 +264,35 @@ const send = async (body, who = actor) => {
 };
 const open = (link, data = {}) =>
   send({ action: "open", link, ...data }, "crew");
+const confirm = ({ trial, crews }) => ({
+  action: "send",
+  id: trial.id,
+  revision: trial.revision,
+  targets: invitationTargets(trial, crews, Date.now()),
+  confirmSend: true,
+});
+const deliver = async (board) => {
+  const result = await send(confirm(board));
+  assert.equal(result.status, 200);
+  return result.trial;
+};
+const lastCode = (i = 0) =>
+  outbox.sms
+    .findLast(
+      (s) =>
+        s.to === "48" + rows.installers[i].phone &&
+        s.message.includes("kod do zapytania"),
+    )
+    ?.message.match(/\b\d{6}\b/)?.[0];
+const advanceCooldown = (i) => {
+  const a = rows[table][0].access_state[rows.installers[i].id];
+  if (a) a.requests = a.requests.map((t) => t - 61000);
+};
+const resetData = () => {
+  rows[table] = [];
+  for (const list of Object.values(outbox)) list.length = 0;
+  failing.clear();
+};
 test("Zakres i prywatność danych pobieranych ze sprzedaży", () => {
   const c = {
     installation_postal_code: "90001",
@@ -418,7 +510,7 @@ test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciel
       assert.equal((await send(undefined, id)).status, 403);
       rows.user_permissions = [{ user_id: id, realization: false }];
       assert.equal((await send(undefined, id)).status, 403);
-      for (const action of ["create", "edit", "reset", "choose"])
+      for (const action of ["create", "edit", "reset", "choose", "send"])
         assert.equal((await send({ ...payload, action }, id)).status, 403);
       rows.user_permissions = [{ user_id: id, realization: true }];
       assert.equal((await send(undefined, id)).status, 200);
@@ -432,7 +524,8 @@ test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciel
   }
 });
 test("Edycja zachowuje linki, chroni odpowiedzi i odrzuca stare warunki", async () => {
-  const create = (await send({ ...payload, crews: ["Alpha"] })).trial;
+  resetData();
+  const create = await deliver(await send({ ...payload, crews: ["Alpha"] }));
   const codeOf = (t, i = 0) =>
     previewMessages(t, t.invitations[i]).link.split("#")[1];
   const code = codeOf(create);
@@ -446,9 +539,7 @@ test("Edycja zachowuje linki, chroni odpowiedzi i odrzuca stare warunki", async 
   });
   const reply = async (crew, link) => {
     assert.equal((await open(link, { action: "requestCode" })).status, 200);
-    const otp = (await send()).trial.invitations.find(
-      (c) => c.id === crew,
-    ).testCode;
+    const otp = lastCode(crew === "Alpha" ? 0 : 1);
     const { session } = await open(link, { action: "verify", code: otp });
     assert.equal(
       (
@@ -476,6 +567,7 @@ test("Edycja zachowuje linki, chroni odpowiedzi i odrzuca stare warunki", async 
     assert.equal(added.invitations[0].answer.rate, 350045);
     assert.equal(codeOf(added), code);
     const other = codeOf(added, 1);
+    await deliver(await send());
     const otherSession = await reply("Beta", other);
     const answered = (await send()).trial;
     const remove = change(answered, { crews: ["Alpha"] });
@@ -528,6 +620,7 @@ test("Skrót ma stały cel, bez przekazywania parametrów w adresie", async () =
   assert.match(res.headers.get("cache-control"), /no-store/);
 });
 test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", async () => {
+  resetData();
   const original = globalThis.fetch;
   let network = 0;
   globalThis.fetch = () => {
@@ -548,7 +641,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     rows.sales[0].is_incognito = false;
     const result = await send({ ...payload, signed: true, phone: "SECRET" });
     assert.equal(result.status, 200);
-    const { trial } = result;
+    const trial = await deliver(result);
     assert.equal((await send(undefined, "second")).trial, null);
     assert.equal((await send(payload)).status, 409);
     const links = trial.invitations.map((c) => {
@@ -561,7 +654,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       assert.ok(
         preview.sms.includes(expected) && preview.email.includes(expected),
       );
-      assert.equal(preview.previewPath, "/montaz#" + shortCode);
+
       assert.equal(
         preview.sms,
         "Szukamy ekipy do montażu po 04.04.2099. Lokalizacja: 90-001 Łódź. Sprawdź szczegóły i wskaż możliwy termin realizacji lub odrzuć zlecenie.\n" +
@@ -571,13 +664,14 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
         preview.email,
         "Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji 90-001 Łódź.\nSzczegóły pod linkiem " +
           expected +
-          ". Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.",
+          ". Zaproponuj termin lub odrzuć zlecenie.\n\nPozdrawiamy,\nZespół IdeaSol.\n\nMasz pytania? Skontaktuj się bezpośrednio z Mateuszem pod nr tel. 577821805",
       );
       return preview.link.split("#")[1];
     });
     assert.notEqual(links[0], links[1]);
     assert.equal((await open(trial.id + "." + "0".repeat(64))).status, 404);
     const login = async (i) => {
+      advanceCooldown(i);
       const gate = await open(links[i]);
       assert.deepEqual(Object.keys(gate).sort(), [
         "phone",
@@ -596,7 +690,8 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       const board = (await send()).trial;
       assert.ok(!board.access_state);
       assert.equal((await send(undefined, "second")).trial, null);
-      const code = board.invitations[i].testCode;
+      const code = lastCode(i);
+      assert.ok(!("testCode" in board.invitations[i]));
       assert.match(code, /^\d{6}$/);
       assert.equal(
         (
@@ -611,7 +706,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
         [0, 1].map(() => open(links[i], { action: "verify", code })),
       );
       assert.deepEqual(requests.map((r) => r.status).sort(), [200, 401]);
-      assert.equal((await send()).trial.invitations[i].testCode, null);
+      assert.equal((await open(links[i])).requested, false);
       return requests.find((r) => r.status === 200);
     };
     const alpha = await login(0);
@@ -651,7 +746,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await open(links[0], reply)).status, 409);
     assert.deepEqual(one.answer.dates, ["2099-04-04", "2099-04-09"]);
     const board = (await send()).trial;
-    assert.equal(board.revision, 3);
+    assert.equal(board.revision, trial.revision + 3);
     assert.equal(board.choice, null);
     assert.match(previewMessages(board, board.invitations[0]).teams, /Alpha/);
     assert.equal(previewMessages(board, board.invitations[1]).teams, null);
@@ -718,7 +813,7 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       null,
     );
     assert.equal((await open(links[0])).status, 404);
-    const fresh = (await send({ ...payload, signed: true })).trial;
+    const fresh = await deliver(await send({ ...payload, signed: true }));
     const freshLink = fresh.id + "." + fresh.invitations[0].token;
     assert.equal((await open(links[0])).status, 404);
     rows.installers[0].active = false;
@@ -731,14 +826,21 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal((await open(freshLink)).status, 200);
     assert.equal((await open(freshLink, reply)).status, 401);
     await open(freshLink, { action: "requestCode" });
-    const old = (await send()).trial.invitations[0].testCode;
+    const old = lastCode();
+    const phone = rows.installers[0].phone;
     rows.installers[0].phone = "501000000";
     assert.equal(
       (await open(freshLink, { action: "verify", code: old })).status,
-      401,
+      404,
     );
+    assert.equal(
+      (await open(freshLink, { action: "requestCode" })).status,
+      404,
+    );
+    rows.installers[0].phone = phone;
+    advanceCooldown(0);
     await open(freshLink, { action: "requestCode" });
-    const current = (await send()).trial.invitations[0].testCode;
+    const current = lastCode();
     for (let i = 0; i < 5; i++) {
       const wrong = current === "000000" ? "111111" : "000000";
       assert.equal(
@@ -750,11 +852,12 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
       (await open(freshLink, { action: "verify", code: current })).status,
       401,
     );
-    assert.equal((await send()).trial.invitations[0].testCode, null);
+    assert.equal((await open(freshLink)).requested, false);
     assert.equal(network, 0);
     assert.deepEqual([...new Set(writes)], [table]);
   } finally {
     globalThis.fetch = original;
+    resetData();
   }
 });
 
@@ -762,11 +865,471 @@ test("Kod wygasa po pięciu minutach, dostęp po piętnastu, link pozostaje", as
   const { issue, verify, validSession } = await import(
     "../lib/scheduling/access.ts"
   );
-  const { activeCode } = await import("../lib/scheduling/access.ts");
-  const access = issue({ binding: "test", requests: [] }, 10000);
-  const code = activeCode(access, 10001);
+  const { access, code } = issue({ binding: "test", requests: [] }, 10000);
+  assert.deepEqual(Object.keys(access.challenge).sort(), [
+    "digest",
+    "expires",
+    "nonce",
+    "remaining",
+  ]);
   assert.equal(verify(access, code, 310000), null);
   const login = verify(access, code, 10001);
   assert.equal(validSession(login.access, login.session, 10002), true);
   assert.equal(validSession(login.access, login.session, 910001), false);
+});
+
+test("Rozliczenie zgodnie z FV pomija kwotę ze sprzedaży również przy negocjacji", () => {
+  const mixed = parseSpec({
+    ...payload,
+    materialsSettlement: "invoice",
+    panelsSettlement: "invoice",
+  });
+  assert.equal(mixed.equipment.materials.byInvoice, true);
+  assert.equal(mixed.equipment.materials.refund, undefined);
+  assert.equal(mixed.equipment.panels.byInvoice, undefined);
+  assert.equal(reimbursement(mixed), 250045);
+  assert.match(paymentLabel(mixed, 400000), /FV instalatora/);
+  assert.doesNotMatch(paymentLabel(mixed), /łącznie/);
+  const all = parseSpec({
+    ...payload,
+    constructionSettlement: "invoice",
+    constructionRefund: "",
+    materialsSettlement: "invoice",
+    materialsRefund: undefined,
+  });
+  assert.equal(reimbursement(all), 0);
+  assert.match(
+    paymentLabel(all),
+    /montaż \+ materiały zgodnie z FV instalatora/,
+  );
+  assert.throws(() => parseSpec({ ...payload, materialsSettlement: "other" }));
+  assert.throws(() =>
+    parseSpec({
+      ...payload,
+      materialsSettlement: "fixed",
+      materialsRefund: "",
+    }),
+  );
+});
+
+test("Zapis, edycja i podgląd są ciche, potwierdzenie wiąże odbiorców i nie dubluje zaproszeń", async () => {
+  resetData();
+  const draft = await send(payload);
+  const link = previewMessages(
+    draft.trial,
+    draft.trial.invitations[0],
+  ).link.split("#")[1];
+  assert.equal((await open(link, { action: "requestCode" })).status, 404);
+  const edited = await send({
+    ...payload,
+    action: "edit",
+    id: draft.trial.id,
+    revision: draft.trial.revision,
+    materialsSettlement: "invoice",
+  });
+  assert.equal(edited.status, 200);
+  const request = confirm(edited);
+  assert.equal((await send({ ...request, confirmSend: false })).status, 409);
+  assert.equal((await send({ ...request, targets: [] })).status, 409);
+  assert.equal((await send(request, "second")).status, 409);
+  const saved = rows.installers[0].email;
+  rows.installers[0].email = "changed@example.invalid";
+  assert.equal((await send(request)).status, 409);
+  rows.installers[0].email = saved;
+  assert.deepEqual(outbox, { sms: [], email: [], teams: [] });
+  const batch = await Promise.all([send(request), send(request)]);
+  assert.deepEqual(batch.map((b) => b.status).sort(), [200, 409]);
+  assert.equal((await send(confirm(await send()))).status, 409);
+  assert.equal(outbox.sms.length, 2);
+  assert.equal(outbox.email.length, 2);
+  assert.equal(outbox.teams.length, 0);
+  for (const [i, c] of edited.trial.invitations.entries()) {
+    const expected = previewMessages(edited.trial, c);
+    assert.equal(outbox.sms[i].to, "48" + rows.installers[i].phone);
+    assert.equal(outbox.sms[i].message, expected.sms);
+    assert.equal(outbox.email[i].to.address, rows.installers[i].email);
+    assert.equal(outbox.email[i].text, expected.email);
+    assert.ok(outbox.email[i].html.includes('href="' + expected.link + '"'));
+    assert.match(
+      outbox.email[i].text,
+      /Masz pytania\? Skontaktuj się bezpośrednio z Mateuszem pod nr tel\. 577821805$/,
+    );
+  }
+  assert.equal((await open(link)).requested, false);
+  assert.equal(outbox.sms.length, 2);
+  resetData();
+});
+
+test("Błąd e-maila nie powtarza SMS-a, brak adresu nie wysyła poczty, błędny kod nie trafia do CRM", async () => {
+  resetData();
+  const saved = rows.installers[1].email;
+  try {
+    rows.installers[1].email = "wrong@example.invalid,other@example.invalid";
+    failing.add("email");
+    const trial = await deliver(await send(payload));
+    assert.equal(trial.invitations[0].delivery.email.state, "unknown");
+    assert.equal(trial.invitations[1].delivery.email, undefined);
+    assert.equal(outbox.email.length, 1);
+    failing.clear();
+    await deliver(await send());
+    assert.equal(outbox.sms.length, 2);
+    assert.equal(outbox.email.length, 2);
+    assert.equal(outbox.email[0].to.address, outbox.email[1].to.address);
+    failing.add("sms");
+    const link = previewMessages(trial, trial.invitations[0]).link.split(
+      "#",
+    )[1];
+    assert.equal((await open(link, { action: "requestCode" })).status, 503);
+    assert.equal((await open(link)).requested, false);
+    assert.equal(
+      (await open(link, { action: "verify", code: lastCode() })).status,
+      401,
+    );
+    assert.equal((await open(link, { action: "requestCode" })).status, 429);
+  } finally {
+    rows.installers[1].email = saved;
+    resetData();
+  }
+});
+
+test("Prywatne pytanie pozostawia decyzję otwartą i jest idempotentne także po awarii Teams", async () => {
+  resetData();
+  const trial = await deliver(
+    await send({ ...payload, materialsSettlement: "invoice" }),
+  );
+  const links = trial.invitations.map(
+    (c) => previewMessages(trial, c).link.split("#")[1],
+  );
+  const login = async (i) => {
+    await open(links[i], { action: "requestCode" });
+    return (await open(links[i], { action: "verify", code: lastCode(i) }))
+      .session;
+  };
+  const session = await login(0);
+  const second = await login(1);
+  const comment = {
+    action: "comment",
+    messageId: randomUUID(),
+    text: " Czy <teren> jest dostępny? ",
+    session,
+  };
+  assert.equal((await open(links[1], comment)).status, 401);
+  assert.equal((await open(links[0], { ...comment, text: "  " })).status, 400);
+  assert.equal(
+    (await open(links[0], { ...comment, text: "X".repeat(1001) })).status,
+    400,
+  );
+  const results = await Promise.all([
+    open(links[0], comment),
+    open(links[0], comment),
+  ]);
+  assert.ok(
+    results.every(
+      (r) => r.status === 200 && r.answer === null && r.messages.length === 1,
+    ),
+  );
+  assert.equal(results[0].messages[0].text, comment.text.trim());
+  assert.equal(results[0].messages[0].notice, undefined);
+  assert.deepEqual(
+    (await open(links[1], { action: "view", session: second })).messages,
+    [],
+  );
+  assert.equal(outbox.teams.length, 1);
+  assert.equal(outbox.teams[0].userEmail, "mateusz.rapczewski@ideasol.pl");
+  assert.match(outbox.teams[0].message, /&lt;teren&gt;/);
+  assert.equal((await send()).trial.invitations[0].messages[0].notice, "sent");
+  const fail = { ...comment, text: "Drugie pytanie", messageId: randomUUID() };
+  failing.add("teams");
+  assert.equal((await open(links[0], fail)).status, 200);
+  assert.equal((await open(links[0], fail)).messages.length, 2);
+  const draft = await send();
+  assert.equal(draft.trial.invitations[0].messages[1].notice, "failed");
+  assert.equal(draft.trial.invitations[0].answer, null);
+  assert.equal(outbox.teams.length, 2);
+  failing.clear();
+  const reply = {
+    action: "reply",
+    session,
+    interested: true,
+    dates: [payload.earliest],
+    rate: null,
+  };
+  assert.equal((await open(links[0], reply)).status, 200);
+  assert.equal((await open(links[0], reply)).status, 409);
+  assert.equal(outbox.teams.length, 3);
+  assert.match(outbox.teams[2].message, /FV instalatora/);
+  assert.equal(
+    (await open(links[1], { ...reply, interested: false, session: second }))
+      .status,
+    200,
+  );
+  assert.equal(outbox.teams.length, 3);
+  const latest = (await send()).trial;
+  assert.equal(latest.invitations[0].answerNotice, "sent");
+  assert.equal(latest.invitations[0].messages.length, 2);
+  assert.equal(
+    (
+      await send({
+        action: "choose",
+        id: trial.id,
+        revision: latest.revision,
+        crew: "Alpha",
+        date: payload.earliest,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await open(links[0], { ...comment, messageId: randomUUID() })).status,
+    409,
+  );
+  assert.equal(outbox.teams.length, 3);
+  resetData();
+});
+
+test("Link w Teams prowadzi do konkretnego pytania. Tylko właściwa ekipa dostaje odpowiedź i powiadomienie", async () => {
+  resetData();
+  const trial = await deliver(await send(payload));
+  const links = trial.invitations.map((c) => previewMessages(trial, c).link);
+  const urls = links.map((link) => link.split("#")[1]);
+  const sessions = [];
+  for (const url of urls) {
+    const i = sessions.length;
+    await open(url, { action: "requestCode" });
+    sessions.push(
+      (await open(url, { action: "verify", code: lastCode(i) })).session,
+    );
+  }
+  const view = (i) => open(urls[i], { action: "view", session: sessions[i] });
+  const messageId = randomUUID();
+  for (const i of [0, 1]) {
+    const comment = {
+      action: "comment",
+      messageId,
+      text: "Pytanie " + i,
+      session: sessions[i],
+    };
+    assert.equal((await open(urls[i], comment)).status, 200);
+    const teams = outbox.teams[i];
+    assert.equal(teams.userEmail, "mateusz.rapczewski@ideasol.pl");
+    const link =
+      "https://crm.ideasol.pl/sales/" +
+      saleId +
+      "/montaz/" +
+      trial.id +
+      "/" +
+      trial.invitations[i].id +
+      "/" +
+      messageId;
+    assert.ok(teams.message.includes('href="' + link + '"'));
+    assert.ok(!teams.message.includes(urls[i]));
+  }
+  const ref = { action: "question", id: trial.id, crew: "Alpha", messageId };
+  const staffView = await send(ref);
+  assert.equal(staffView.message.text, "Pytanie 0");
+  assert.doesNotMatch(
+    JSON.stringify(staffView),
+    /Pytanie 1|phoneKey|access_state|token|Beta/,
+  );
+  assert.equal((await send(ref, "seller")).status, 403);
+  assert.equal((await send(ref, "second")).status, 403);
+  const peer = rows.profiles.find((p) => p.id === "second");
+  peer.email = "mateusz.rapczewski@ideasol.pl";
+  try {
+    assert.equal((await send(ref, "second")).status, 200);
+    assert.equal((await send(undefined, "second")).trial, null);
+    const body = {
+      ...ref,
+      action: "respond",
+      revision: staffView.revision,
+      phone: staffView.phone,
+      confirmSms: true,
+      text: "Wyłącznie dla Alfy",
+    };
+    const before = outbox.sms.length;
+    assert.equal((await send({ ...body, confirmSms: false })).status, 400);
+    assert.equal((await send({ ...body, crew: "Beta" })).status, 400);
+    assert.equal(
+      (await send({ ...body, messageId: randomUUID() })).status,
+      404,
+    );
+    assert.equal((await send({ ...body, text: "   " })).status, 400);
+    assert.equal((await send({ ...body, text: "a".repeat(1001) })).status, 400);
+    assert.equal((await send({ ...body, revision: 0 })).status, 409);
+    const number = rows.installers[0].phone;
+    rows.installers[0].phone = "501123456";
+    try {
+      assert.equal((await send(body)).status, 400);
+    } finally {
+      rows.installers[0].phone = number;
+    }
+    assert.equal(outbox.sms.length, before);
+    const answers = await Promise.all([
+      send(body, "second"),
+      send(body, "second"),
+    ]);
+    assert.ok(answers.some((r) => r.message?.sms.state === "sent"));
+    assert.equal((await send(body)).status, 200);
+    assert.equal((await send({ ...body, text: "Inne" })).status, 409);
+    assert.equal(outbox.sms.length, before + 1);
+    assert.equal(outbox.sms.at(-1).to, staffView.phone);
+    assert.ok(outbox.sms.at(-1).message.includes(links[0]));
+    assert.ok(!outbox.sms.at(-1).message.includes(body.text));
+    const alpha = await view(0);
+    assert.equal(alpha.answer, null);
+    assert.equal(alpha.messages[0].response.text, body.text);
+    assert.doesNotMatch(
+      JSON.stringify(alpha),
+      /responseBy|notice|sms|Pytanie 1/,
+    );
+    const beta = await view(1);
+    assert.equal(beta.messages[0].response, undefined);
+    assert.doesNotMatch(JSON.stringify(beta), /Pytanie 0|Alfy/);
+    const refB = { ...ref, crew: "Beta" };
+    const staffB = await send(refB);
+    failing.add("sms");
+    const responseB = {
+      ...body,
+      crew: "Beta",
+      revision: staffB.revision,
+      phone: staffB.phone,
+      text: "Tylko dla Bety",
+    };
+    assert.equal((await send(responseB)).message.sms.state, "unknown");
+    failing.clear();
+    assert.equal((await send(responseB)).message.sms.state, "unknown");
+    assert.equal(outbox.sms.length, before + 2);
+    assert.equal((await view(1)).messages[0].response.text, responseB.text);
+    assert.equal(
+      (
+        await open(urls[0], {
+          action: "reply",
+          session: sessions[0],
+          interested: true,
+          dates: [payload.earliest],
+          rate: null,
+        })
+      ).status,
+      200,
+    );
+    const latest = (await send()).trial;
+    assert.equal(
+      (
+        await send({
+          action: "choose",
+          id: trial.id,
+          revision: latest.revision,
+          crew: "Alpha",
+          date: payload.earliest,
+        })
+      ).status,
+      200,
+    );
+    assert.equal((await view(0)).result, "selected");
+    assert.equal((await view(1)).result, "notSelected");
+    assert.equal((await view(0)).messages[0].response.text, body.text);
+    assert.equal((await view(1)).messages[0].response.text, responseB.text);
+    assert.doesNotMatch(
+      JSON.stringify(await view(1)),
+      /Pytanie 0|Alfy|Alpha|responseBy|sms|notice/,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(await view(0)),
+      /Pytanie 1|Bety|Beta|responseBy|sms|notice/,
+    );
+    assert.equal((await send(body)).status, 400);
+    assert.equal(outbox.sms.length, before + 2);
+  } finally {
+    delete peer.email;
+    resetData();
+  }
+});
+
+test("Powrót po zalogowaniu dopuszcza tylko wewnętrzny adres pytania o montaż", async () => {
+  const { isQuestionPath } = await import("../lib/scheduling/questionLink.ts");
+  const path =
+    "/sales/" +
+    saleId +
+    "/montaz/" +
+    [randomUUID(), randomUUID(), randomUUID()].join("/");
+  assert.ok(isQuestionPath(path));
+  for (const wrong of [
+    null,
+    "",
+    "https://example.invalid" + path,
+    "//example.invalid" + path,
+    path + "/..",
+    path + "?x=1",
+    path.slice(0, -1),
+  ])
+    assert.equal(isQuestionPath(wrong), false);
+});
+
+test("Kody ze sprzedaży rozwijają się do marek i modeli bez cen ani danych klienta", async () => {
+  resetData();
+  const sale = rows.sales[0];
+  sale.offer_snapshot = {
+    offer_type: "pv_storage",
+    panel_count: 12,
+    panel_model: "PV_525",
+    energy_storage: "ME_15",
+    inverter: "auto",
+    offer_data: { result: { inverter: "INV-5", panelCostNet: 123 } },
+  };
+  sale.customer_data = { address: "SECRET", installation_count: 2 };
+  try {
+    assert.equal((await send(undefined, "seller", true)).status, 403);
+    const draft = await send(undefined, actor, true);
+    assert.deepEqual(draft.models, {
+      panels: "12 szt. · SUN-525",
+      inverter: "2 szt. · Solar INV-5",
+      energy_storage: "2 szt. · Power ESS-15",
+    });
+    assert.doesNotMatch(JSON.stringify(draft.models), /SECRET|123/);
+    const original = structuredClone(sale);
+    const saved = await send({
+      ...payload,
+      ...draft.models,
+      inverter: "Inna marka 5500",
+      construction: undefined,
+      materials: "SECRET",
+    });
+    const equipment = saved.trial.spec.equipment;
+    assert.equal(equipment.inverter.detail, "Inna marka 5500");
+    assert.equal(equipment.construction.detail, "Konstrukcja montażowa");
+    assert.equal(
+      equipment.materials.detail,
+      "Pozostałe materiały montażowe (np. kable, zabezpieczenia itp.)",
+    );
+    assert.deepEqual(sale, original);
+  } finally {
+    delete sale.offer_snapshot;
+    delete sale.customer_data;
+    resetData();
+  }
+});
+
+test("Sprzęt niestandardowy, marka spoza katalogu i brak dopasowania", () => {
+  const models = saleDeviceNames(
+    {
+      offer_snapshot: {
+        offer_type: "pv_storage",
+        panel_model: "CUSTOM_PANEL",
+        offer_data: {
+          customEquipment: { panel: { displayName: "Panel na zamówienie" } },
+          result: {
+            energyStorage: { brand: "Marka", model: "ES 10" },
+            inverterModel: "MX-2",
+            inverterBrand: "Przykład",
+          },
+        },
+      },
+    },
+    { inverter: [{ manufacturer: "Inny", model: "MX-20" }] },
+  );
+  assert.deepEqual(models, {
+    panels: "Panel na zamówienie",
+    energy_storage: "Marka ES 10",
+    inverter: "Przykład MX-2",
+  });
 });

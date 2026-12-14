@@ -4,14 +4,23 @@ import { isDeepStrictEqual } from "node:util";
 import { normalizePolishPhoneNumber } from "@/lib/smsapi";
 import {
   accessFor,
-  activeCode,
+  hasCode,
+  phoneBinding,
   issue,
   retryIn,
   validSession,
   verify,
   type ProtectedTrial,
 } from "./access";
+import {
+  checkDelivery,
+  contact,
+  sendInstallerMail,
+  sendInstallerSms,
+  notifyMateusz,
+} from "./notifications";
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
+import { saleDeviceNames } from "./prefill";
 import {
   requireSaleAccountingRequest,
   canAccessSaleForAccounting,
@@ -23,8 +32,17 @@ import {
   parseAnswer,
   parseSpec,
   selectCrews,
+  invitationTargets,
+  inFlight,
+  previewMessages,
+  questionPath,
+  today,
   TrialError,
   type Crew,
+  type Recipient,
+  type Delivery,
+  type Notice,
+  type QuestionView,
   type Invitation,
   type Trial,
   type PortalView,
@@ -127,33 +145,56 @@ async function activeCrews() {
     .eq("active", true)
     .order("company_name");
   if (error) throw error;
-  const phones = new Map<string, string>();
-  const crews: Crew[] = data.map((c) => {
+  const crews: Recipient[] = data.map((c) => {
     const phone = normalizePolishPhoneNumber(c.phone || "");
-    phones.set(c.id, phone);
+    const address = c.email?.trim() || "";
+    const email = /^[^\s,;<>@"()]+@[^\s,;<>@"()]+\.[^\s,;<>@"()]+$/.test(
+      address,
+    )
+      ? address
+      : "";
     return {
       id: c.id,
       name: c.company_name,
       hasPhone: !!phone,
-      hasEmail: !!c.email?.trim(),
+      hasEmail: !!email,
+      phone,
+      email,
     };
   });
-  return { crews, phones };
+  return crews;
 }
 
-function dashboard(
-  trial: ProtectedTrial | null,
-  crews: Crew[],
-  phones: Map<string, string>,
-) {
+async function loadSaleModels(saleId: string) {
+  const [sale, panels, storage, inverter] = await Promise.all([
+    db
+      .from("sales")
+      .select("offer_snapshot,sold_items,customer_data")
+      .eq("id", saleId)
+      .maybeSingle(),
+    db.from("panels").select("code,name,display_name,manufacturer,model"),
+    db.from("storages").select("code,name,display_name,manufacturer,model"),
+    db.from("inverters").select("name,display_name,manufacturer,model"),
+  ]);
+  if (!sale.data) return {};
+  return saleDeviceNames(sale.data, {
+    panels: panels.data ?? [],
+    energy_storage: storage.data ?? [],
+    inverter: inverter.data ?? [],
+  });
+}
+
+function crewInfo({ id, name, hasPhone, hasEmail }: Crew) {
+  return { id, name, hasPhone, hasEmail };
+}
+
+function dashboard(trial: ProtectedTrial | null, crews: Recipient[]) {
   if (!trial) return { trial: null, crews };
   const { id, revision, spec, choice } = trial;
   const invitations = trial.invitations.map((c) => {
-    const phone = phones.get(c.id);
-    return {
-      ...c,
-      testCode: phone ? activeCode(accessFor(trial, c.id, phone)) : null,
-    };
+    const copy = { ...c, activated: Boolean(c.phoneKey) };
+    delete copy.phoneKey;
+    return copy;
   });
   return { trial: { id, revision, spec, choice, invitations }, crews };
 }
@@ -176,6 +217,286 @@ async function update(
   return data as ProtectedTrial | null;
 }
 
+// Merge only delivery receipts. A newer decision or another crew's message must survive.
+async function recordReceipts(
+  trial: ProtectedTrial,
+  merge: (crew: Invitation) => Invitation,
+) {
+  let current = trial;
+  for (let i = 0; i < 6; i++) {
+    const { data, error } = await db
+      .from(table)
+      .update({
+        invitations: current.invitations.map(merge),
+        revision: current.revision + 1,
+      })
+      .eq("id", trial.id)
+      .eq("revision", current.revision)
+      .select(columns)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data as ProtectedTrial;
+    const latest = await db
+      .from(table)
+      .select(columns)
+      .eq("id", trial.id)
+      .maybeSingle();
+    if (latest.error || !latest.data) throw conflict();
+    current = latest.data as ProtectedTrial;
+  }
+  throw conflict();
+}
+
+async function dispatch(
+  trial: ProtectedTrial,
+  crews: Recipient[],
+  confirmation: unknown,
+) {
+  if (trial.spec.earliest < today())
+    throw new TrialError("Przed wysyłką zaktualizuj najwcześniejszy termin.");
+  const now = Date.now();
+  const targets = invitationTargets(trial, crews, now);
+  if (!targets.length || !isDeepStrictEqual(confirmation, targets))
+    throw new Failure(
+      409,
+      "Lista odbiorców lub ich dane się zmieniły. Odśwież zapytanie i sprawdź je ponownie.",
+    );
+  const pending: Delivery = {
+    state: "sending",
+    at: new Date(now).toISOString(),
+  };
+  const bindings = new Map<string, string>();
+  const invitations = trial.invitations.map((c) => {
+    const recipient = targets.find((r) => r.id === c.id);
+    if (!recipient) return c;
+    checkDelivery(recipient.phone, recipient.channels);
+    const binding = phoneBinding(trial.id, c.id, recipient.phone);
+    bindings.set(c.id, binding);
+    if (c.phoneKey && c.phoneKey !== binding)
+      throw new TrialError(
+        "Zmieniono numer ekipy " +
+          c.name +
+          ". Usuń ją z zapytania i dodaj ponownie, aby utworzyć nowy link.",
+      );
+    const delivery = { ...c.delivery };
+    for (const channel of recipient.channels) delivery[channel] = pending;
+    return { ...c, delivery };
+  });
+  // Claim the exact reviewed revision before contacting any provider.
+  const claimed = await update(trial, { invitations });
+  if (!claimed) throw conflict();
+  const receipts = new Map<
+    string,
+    Partial<Record<"sms" | "email", Delivery>>
+  >();
+  const queue = targets.slice();
+  async function worker() {
+    while (queue.length && Date.now() - now < 80_000) {
+      const target = queue.shift()!;
+      const crew = claimed!.invitations.find((c) => c.id === target.id)!;
+      const preview = previewMessages(trial, crew);
+      const delivery = { ...crew.delivery };
+      await Promise.all(
+        target.channels.map(async (channel) => {
+          let state: Delivery["state"] = "sent";
+          try {
+            if (channel === "sms")
+              await sendInstallerSms(target.phone, preview.sms);
+            else
+              await sendInstallerMail(
+                target.email,
+                trial.spec.city,
+                preview.email,
+                preview.link,
+              );
+          } catch {
+            state = "unknown";
+          }
+          delivery[channel] = { state, at: new Date().toISOString() };
+        }),
+      );
+      receipts.set(crew.id, delivery);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(5, queue.length) }, worker));
+  const saved = await recordReceipts(claimed, (c) => {
+    const target = targets.find((r) => r.id === c.id);
+    if (
+      !target ||
+      !target.channels.every((k) => c.delivery?.[k]?.at === pending.at)
+    )
+      return c;
+    const delivery =
+      receipts.get(c.id) ??
+      trial.invitations.find((old) => old.id === c.id)?.delivery;
+    const active = Object.values(delivery ?? {}).some(
+      (d) => d.state === "sent",
+    );
+    return {
+      ...c,
+      delivery,
+      phoneKey: active ? bindings.get(c.id) : c.phoneKey,
+    };
+  });
+  return dashboard(saved, crews);
+}
+
+async function sendNotice(
+  trial: ProtectedTrial,
+  crew: Invitation,
+  message: string,
+  question?: { saleId: string; messageId: string },
+) {
+  let notice: Notice = "sent";
+  try {
+    await notifyMateusz(
+      message,
+      question &&
+        questionPath(question.saleId, trial.id, crew.id, question.messageId),
+    );
+  } catch {
+    notice = "failed";
+  }
+  try {
+    await recordReceipts(trial, (c) => {
+      if (c.token !== crew.token) return c;
+      if (question)
+        return {
+          ...c,
+          messages: c.messages?.map((m) =>
+            m.id === question.messageId ? { ...m, notice } : m,
+          ),
+        };
+      return c.answer?.at === crew.answer?.at
+        ? { ...c, answerNotice: notice }
+        : c;
+    });
+  } catch {
+    // The reply is durable. Do not retry an external notification after an ambiguous result.
+  }
+}
+
+// A Teams link identifies one question. It grants no access to the organizer's dashboard.
+async function manageQuestion(
+  saleId: string,
+  userId: string,
+  status: string,
+  body: Payload,
+): Promise<QuestionView> {
+  if (
+    typeof body.id !== "string" ||
+    !uuid.test(body.id) ||
+    typeof body.crew !== "string" ||
+    typeof body.messageId !== "string" ||
+    !uuid.test(body.messageId)
+  )
+    throw unavailable();
+  const { data, error } = await db
+    .from(table)
+    .select(`${columns},organizer_id` as const)
+    .eq("sale_id", saleId)
+    .eq("id", body.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw unavailable();
+  if (data.organizer_id !== userId) {
+    const identity = await db.auth.admin.getUserById(userId);
+    const account = identity.data.user;
+    if (
+      identity.error ||
+      !account?.email_confirmed_at ||
+      account.email?.trim().toLowerCase() !== contact
+    )
+      throw denied();
+  }
+  const trial = data as ProtectedTrial;
+  const crew = trial.invitations.find((c) => c.id === body.crew);
+  const message = crew?.messages?.find((m) => m.id === body.messageId);
+  if (!crew || !message) throw unavailable();
+  const active = await db
+    .from("installers")
+    .select("phone")
+    .eq("id", crew.id)
+    .eq("active", true)
+    .maybeSingle();
+  if (active.error) throw active.error;
+  const number = normalizePolishPhoneNumber(active.data?.phone ?? "");
+  const phone =
+    number &&
+    !trial.choice &&
+    canSchedule(status) &&
+    phoneBinding(trial.id, crew.id, number) === crew.phoneKey
+      ? number
+      : null;
+  const result = {
+    spec: trial.spec,
+    name: crew.name,
+    message,
+    revision: trial.revision,
+    phone,
+  };
+  if (body.action === "question") return result;
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > 1000)
+    throw new TrialError("Wpisz odpowiedź do 1000 znaków.");
+  if (!phone || body.confirmSms !== true || body.phone !== phone)
+    throw new TrialError(
+      "Sprawdź numer telefonu, dostęp ekipy i potwierdź powiadomienie SMS.",
+    );
+  if (message.response) {
+    if (message.response.text === text) return result;
+    throw new Failure(
+      409,
+      "Na to pytanie już udzielono odpowiedzi. Odśwież zlecenie.",
+    );
+  }
+  if (trial.revision !== body.revision) throw conflict();
+  checkDelivery(phone, ["sms"]);
+  const at = new Date().toISOString();
+  const answered = {
+    ...message,
+    response: { text, at },
+    responseBy: userId,
+    sms: { state: "sending" as const, at },
+  };
+  // Persist the answer once before sending. A double click or lost HTTP response
+  // must never trigger another notification for the same question.
+  const saved = await update(trial, {
+    invitations: trial.invitations.map((c) =>
+      c.id !== crew.id
+        ? c
+        : {
+            ...c,
+            messages: c.messages?.map((m) =>
+              m.id === message.id ? answered : m,
+            ),
+          },
+    ),
+  });
+  if (!saved) throw conflict();
+  let state: Delivery["state"] = "sent";
+  try {
+    await sendInstallerSms(
+      phone,
+      `IdeaSol: Odpowiedzielismy na Wasze pytanie o montaz. Przeczytajcie odpowiedz w zleceniu: ${previewMessages(saved, crew).link}`,
+    );
+  } catch {
+    state = "unknown";
+  }
+  const sms = { state, at: new Date().toISOString() };
+  const final = await recordReceipts(saved, (c) =>
+    c.token !== crew.token
+      ? c
+      : {
+          ...c,
+          messages: c.messages?.map((m) =>
+            m.id === message.id && m.response?.at === at ? { ...m, sms } : m,
+          ),
+        },
+  );
+  return { ...result, message: { ...answered, sms }, revision: final.revision };
+}
+
 export async function manageTrial(
   request: Request,
   saleId: string,
@@ -186,14 +507,23 @@ export async function manageTrial(
   });
   if (!user) throw denied();
   const status = await ensureAccess(saleId, user);
+  if (body.action === "question" || body.action === "respond") {
+    return manageQuestion(saleId, user.id, status, body);
+  }
   const scope = { sale_id: saleId, organizer_id: user.id };
-  const [result, { crews, phones }] = await Promise.all([
+  const [result, crews] = await Promise.all([
     db.from(table).select(columns).match(scope).maybeSingle(),
     activeCrews(),
   ]);
   if (result.error) throw result.error;
   const trial = result.data as ProtectedTrial | null;
-  if (request.method === "GET") return dashboard(trial, crews, phones);
+  if (request.method === "GET") {
+    const board = dashboard(trial, crews);
+    if (new URL(request.url).searchParams.get("equipment") === "1") {
+      return { ...board, models: await loadSaleModels(saleId) };
+    }
+    return board;
+  }
   if (!canSchedule(status)) throw unavailable();
   if (body.action === "create") {
     if (trial) throw conflict();
@@ -201,7 +531,7 @@ export async function manageTrial(
       throw new TrialError("Potwierdź podpisanie umowy.");
     const spec = parseSpec(body);
     const invitations = selectCrews(body.crews, crews).map((c) => ({
-      ...c,
+      ...crewInfo(c),
       token: randomBytes(32).toString("hex"),
       answer: null,
     }));
@@ -212,10 +542,25 @@ export async function manageTrial(
       .single();
     if (error?.code === "23505") throw conflict();
     if (error) throw error;
-    return dashboard(data as ProtectedTrial, crews, phones);
+    return dashboard(data as ProtectedTrial, crews);
   }
   if (!trial || trial.id !== body.id || trial.revision !== body.revision)
     throw conflict();
+  if (
+    trial.invitations.some(
+      (c) =>
+        Object.values(c.delivery ?? {}).some((d) => inFlight(d, Date.now())) ||
+        c.messages?.some((m) => inFlight(m.sms, Date.now())),
+    )
+  )
+    throw new Failure(
+      409,
+      "Trwa wysyłka wiadomości. Poczekaj na jej zakończenie.",
+    );
+  if (body.action === "send") {
+    if (trial.choice || body.confirmSend !== true) throw conflict();
+    return dispatch(trial, crews, body.targets);
+  }
   if (body.action === "edit") {
     if (trial.choice) throw conflict();
     const spec = parseSpec(body);
@@ -223,22 +568,26 @@ export async function manageTrial(
     const changed = !isDeepStrictEqual(spec, trial.spec);
     const retained = new Set(selected.map((c) => c.id));
     const discarded = trial.invitations.filter(
-      (c) => c.answer && (changed || !retained.has(c.id)),
+      (c) =>
+        (c.answer && changed) ||
+        ((c.answer || c.messages?.length) && !retained.has(c.id)),
     );
     if (discarded.length && body.confirmEdit !== true) {
       throw new ConfirmEdit(
         409,
         changed
-          ? "Warunki montażu się zmieniły. Dotychczasowe odpowiedzi zostaną wyczyszczone. Ekipy będą mogły odpowiedzieć ponownie pod tym samym linkiem."
-          : "Usuwasz ekipy, które już odpowiedziały. Ich odpowiedzi zostaną usunięte, a linki przestaną działać.",
+          ? "Po zmianie warunków wyczyścimy decyzje ekip. Zachowamy wiadomości pozostawionych ekip. Usunięte ekipy stracą dostęp i historię."
+          : "Usuwasz ekipy, które już odpowiedziały lub napisały wiadomość. Ich odpowiedzi i wiadomości zostaną usunięte, a linki przestaną działać.",
       );
     }
     const invitations = selected.map((c) => {
       const old = trial.invitations.find((entry) => entry.id === c.id);
       return {
-        ...c,
+        ...old,
+        ...crewInfo(c),
         token: old?.token ?? randomBytes(32).toString("hex"),
         answer: changed ? null : (old?.answer ?? null),
+        ...(changed ? { delivery: undefined, answerNotice: undefined } : {}),
       };
     });
     // Keep throttles. A session that saw a different rate must not submit an old offer.
@@ -270,7 +619,7 @@ export async function manageTrial(
       .maybeSingle();
     if (error) throw error;
     if (!data) throw conflict();
-    return dashboard(data as ProtectedTrial, crews, phones);
+    return dashboard(data as ProtectedTrial, crews);
   }
   if (body.action === "reset") {
     const { data, error } = await db
@@ -286,22 +635,40 @@ export async function manageTrial(
     return { trial: null, crews };
   }
   if (body.action !== "choose" || trial.choice) throw unavailable();
+  if (!trial.invitations.find((c) => c.id === body.crew)?.phoneKey)
+    throw new TrialError(
+      "Nie można wybrać ekipy na podstawie odpowiedzi testowej.",
+    );
   if (!crews.some((c) => c.id === body.crew))
     throw new TrialError("Ta ekipa nie jest już aktywna.");
   const saved = await update(trial, {
     choice: choose(trial, body.crew, body.date),
   });
   if (!saved) throw conflict();
-  return dashboard(saved, crews, phones);
+  return dashboard(saved, crews);
 }
 
 function view(trial: Trial, crew: Invitation): PortalView {
   const { choice, spec } = trial;
+  const messages = (crew.messages ?? []).map(({ id, text, at, response }) => ({
+    id,
+    text,
+    at,
+    ...(response && { response: { text: response.text, at: response.at } }),
+  }));
+  const history = messages.length ? { messages } : {};
   if (!choice)
-    return { result: "open", spec, name: crew.name, answer: crew.answer };
-  if (choice.crew !== crew.id) return { result: "notSelected" };
+    return {
+      result: "open",
+      spec,
+      name: crew.name,
+      answer: crew.answer,
+      messages,
+    };
+  if (choice.crew !== crew.id) return { result: "notSelected", ...history };
   return {
     result: "selected",
+    ...history,
     spec,
     name: crew.name,
     date: choice.date,
@@ -360,6 +727,7 @@ export async function crewTrial(body: Payload) {
     );
     if (matches.length !== 1) throw unavailable();
     const crew = matches[0];
+    if (!crew.phoneKey) throw unavailable();
     const [active, sale] = await Promise.all([
       db
         .from("installers")
@@ -385,11 +753,12 @@ export async function crewTrial(body: Payload) {
         "Brak numeru do autoryzacji. Skontaktuj się z IdeaSol.",
       );
     const access = accessFor(trial, crew.id, phone);
+    if (access.binding !== crew.phoneKey) throw unavailable();
     const mask = phone[2] + "** *** " + phone.slice(-3);
     if (body.action === "open") {
       return {
         phone: mask,
-        requested: !!activeCode(access),
+        requested: hasCode(access),
         retryAfter: retryIn(access),
       };
     }
@@ -397,8 +766,21 @@ export async function crewTrial(body: Payload) {
       const wait = retryIn(access);
       if (wait)
         throw new Failure(429, "Kolejny kod możesz uzyskać za " + wait + " s.");
-      const next = issue(access);
-      if (!(await saveAccess(trial, crew.id, next))) continue;
+      const { access: next, code } = issue(access);
+      const reserved = await saveAccess(trial, crew.id, next);
+      if (!reserved) continue;
+      try {
+        await sendInstallerSms(
+          phone,
+          `IdeaSol: kod do zapytania o montaz: ${code}. Wazny 5 minut. Nie udostepniaj kodu innym osobom.`,
+        );
+      } catch {
+        await saveAccess(reserved, crew.id, { ...next, challenge: undefined });
+        throw new Failure(
+          503,
+          "Nie udało się potwierdzić wysyłki kodu SMS. Spróbuj ponownie za minutę.",
+        );
+      }
       return { phone: mask, requested: true, retryAfter: retryIn(next) };
     }
     if (body.action === "verify") {
@@ -410,7 +792,7 @@ export async function crewTrial(body: Payload) {
       if (!result.session)
         throw new Failure(
           401,
-          activeCode(result.access)
+          hasCode(result.access)
             ? "Nieprawidłowy kod. Spróbuj ponownie."
             : "Limit prób wyczerpany. Poproś o nowy kod.",
         );
@@ -429,19 +811,73 @@ export async function crewTrial(body: Payload) {
       return { ok: true };
     }
     if (body.action === "view") return view(trial, crew);
-    if (body.action !== "reply") throw unavailable();
     if (trial.choice) throw new Failure(409, "Wykonawca został już wybrany.");
+    if (body.action === "comment") {
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      const id = body.messageId;
+      if (
+        typeof id !== "string" ||
+        !uuid.test(id) ||
+        !text ||
+        text.length > 1000
+      )
+        throw new TrialError("Wpisz wiadomość do 1000 znaków.");
+      const previous = crew.messages ?? [];
+      const duplicate = previous.find((m) => m.id === id);
+      if (duplicate) {
+        if (duplicate.text !== text) throw conflict();
+        return view(trial, crew);
+      }
+      const now = Date.now();
+      if (
+        previous.length >= 50 ||
+        previous.filter((m) => now - Date.parse(m.at) < 3_600_000).length >= 10
+      )
+        throw new Failure(
+          429,
+          "Limit wiadomości został osiągnięty. Skontaktuj się z Mateuszem telefonicznie pod numerem 577821805.",
+        );
+      const note = {
+        id,
+        text,
+        at: new Date(now).toISOString(),
+        notice: "pending" as const,
+      };
+      const entry = { ...crew, messages: [...previous, note] };
+      const saved = await update(trial, {
+        invitations: trial.invitations.map((c) =>
+          c.id === crew.id ? entry : c,
+        ),
+      });
+      if (!saved) continue;
+      await sendNotice(
+        saved,
+        entry,
+        `Wiadomość od ekipy ${crew.name} · ${trial.spec.postalCode} ${trial.spec.city}\n${text}`,
+        { saleId: trial.sale_id, messageId: id },
+      );
+      return view(saved, entry);
+    }
+    if (body.action !== "reply") throw unavailable();
     if (crew.answer)
       throw new Failure(
         409,
         "Odpowiedź już zapisana. Odśwież stronę, aby ją zobaczyć.",
       );
     const answer = parseAnswer(body, trial.spec);
+    const entry = {
+      ...crew,
+      answer,
+      answerNotice: answer.interested ? ("pending" as const) : undefined,
+    };
     const invitations = trial.invitations.map((c) =>
-      c.id === crew.id ? { ...c, answer } : c,
+      c.id === crew.id ? entry : c,
     );
-    if (await update(trial, { invitations }))
-      return view(trial, { ...crew, answer });
+    const saved = await update(trial, { invitations });
+    if (!saved) continue;
+    const message = previewMessages(saved, entry).teams;
+    if (message) await sendNotice(saved, entry, message);
+    return view(saved, entry);
   }
   throw new Failure(409, "Trwa zapisywanie zmian. Spróbuj ponownie.");
 }

@@ -6,14 +6,15 @@ import {
   randomInt,
   timingSafeEqual,
 } from "node:crypto";
-import {
-  grantsKey,
-  encryptGrantSecret,
-  decryptGrantSecret,
-} from "../grants/secret";
+import { grantsKey } from "../grants/secret";
 import type { Trial } from "./model";
 
-type Challenge = { preview: string; expires: number; remaining: number };
+type Challenge = {
+  digest: string;
+  nonce: string;
+  expires: number;
+  remaining: number;
+};
 type Session = { digest: string; expires: number };
 type Access = {
   binding: string;
@@ -30,7 +31,7 @@ const minute = 60_000;
 export const sessionDuration = 15 * minute;
 export function phoneBinding(trialId: string, crewId: string, phone: string) {
   return createHmac("sha256", grantsKey())
-    .update("installation-otp:" + trialId + ":" + crewId + ":" + phone)
+    .update("installation-live:" + trialId + ":" + crewId + ":" + phone)
     .digest("hex");
 }
 export function accessFor(
@@ -42,32 +43,41 @@ export function accessFor(
   const old = trial.access_state[crewId];
   return old?.binding === binding ? old : { binding, requests: [] };
 }
-export function activeCode(access: Access, now = Date.now()) {
+export function hasCode(access: Access, now = Date.now()) {
   const challenge = access.challenge;
-  if (!challenge || challenge.remaining <= 0 || challenge.expires <= now)
-    return null;
-  return decryptGrantSecret<string>(
-    challenge.preview,
-    "installation-test:" + access.binding,
+  return (
+    !!challenge &&
+    challenge.remaining > 0 &&
+    challenge.expires > now &&
+    !!challenge.digest
   );
+}
+function codeDigest(binding: string, nonce: string, code: string) {
+  return createHmac("sha256", grantsKey())
+    .update(`installation-code:${binding}:${nonce}:${code}`)
+    .digest("hex");
 }
 export function retryIn(access: Access, now = Date.now()) {
   const sent = access.requests.filter((t) => now - t < 60 * minute);
   if (sent.length >= 10) return Math.ceil((sent[0] + 60 * minute - now) / 1000);
-  return access.challenge
-    ? Math.max(0, Math.ceil(((sent.at(-1) ?? 0) + minute - now) / 1000))
+  return sent.length
+    ? Math.max(0, Math.ceil((sent[sent.length - 1] + minute - now) / 1000))
     : 0;
 }
-// Test delivery is an encrypted SMS preview, only readable by the organizer.
-export function issue(access: Access, now = Date.now()): Access {
+export function issue(access: Access, now = Date.now()) {
   const code = String(randomInt(1_000_000)).padStart(6, "0");
+  const nonce = randomBytes(16).toString("hex");
   return {
-    ...access,
-    requests: [...access.requests.filter((t) => now - t < 60 * minute), now],
-    challenge: {
-      preview: encryptGrantSecret(code, "installation-test:" + access.binding),
-      expires: now + 5 * minute,
-      remaining: 5,
+    code,
+    access: {
+      ...access,
+      requests: [...access.requests.filter((t) => now - t < 60 * minute), now],
+      challenge: {
+        digest: codeDigest(access.binding, nonce, code),
+        nonce,
+        expires: now + 5 * minute,
+        remaining: 5,
+      },
     },
   };
 }
@@ -75,12 +85,17 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 export function verify(access: Access, code: unknown, now = Date.now()) {
-  const correct = activeCode(access, now);
-  if (!correct || !access.challenge) return null;
+  if (!hasCode(access, now) || !access.challenge) return null;
   if (
     typeof code !== "string" ||
     !/^\d{6}$/.test(code) ||
-    !timingSafeEqual(Buffer.from(code), Buffer.from(correct))
+    !timingSafeEqual(
+      Buffer.from(
+        codeDigest(access.binding, access.challenge.nonce, code),
+        "hex",
+      ),
+      Buffer.from(access.challenge.digest, "hex"),
+    )
   ) {
     return {
       access: {

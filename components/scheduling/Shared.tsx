@@ -6,6 +6,8 @@ import {
   equipmentLabels,
   sourceLabels,
   reimbursement,
+  hasInvoice,
+  isDevice,
 } from "@/lib/scheduling/model";
 
 export const primary =
@@ -30,6 +32,7 @@ export function JobDetails({
 }) {
   const { equipment } = spec;
   const refund = reimbursement(spec);
+  const invoiced = hasInvoice(spec);
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#102e49] p-5 text-white">
@@ -43,9 +46,14 @@ export function JobDetails({
         </div>
         <div>
           <p className="mb-1 text-xs font-semibold tracking-widest text-teal-200 uppercase">
-            Razem dla ekipy
+            {invoiced ? "Kwota bez pozycji na FV" : "Razem dla ekipy"}
           </p>
           <p className="text-xl font-bold">{money(spec.rate + refund)}</p>
+          {invoiced && (
+            <p className="text-sm font-semibold text-teal-200">
+              + materiały zgodnie z FV instalatora
+            </p>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-2 bg-slate-50 px-5 py-3 text-sm">
@@ -97,11 +105,13 @@ export function JobDetails({
                     className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
                   >
                     <dt className="min-w-0 flex-1 basis-52">
-                      <span className="block text-xs text-slate-600">
-                        {equipmentLabels[key]}
-                      </span>
+                      {isDevice(key) && (
+                        <span className="block text-xs text-slate-600">
+                          {equipmentLabels[key]}
+                        </span>
+                      )}
                       <span className="font-semibold break-words">
-                        {item.detail}
+                        {isDevice(key) ? item.detail : equipmentLabels[key]}
                       </span>
                     </dt>
                     <dd className="flex flex-wrap items-center gap-2">
@@ -114,10 +124,16 @@ export function JobDetails({
                       >
                         {sourceLabels[item.source]}
                       </span>
-                      {item.refund && (
+                      {item.byInvoice ? (
                         <span className="text-xs font-semibold">
-                          Zwrot {money(item.refund)}
+                          Zgodnie z FV instalatora
                         </span>
+                      ) : (
+                        item.refund && (
+                          <span className="text-xs font-semibold">
+                            Zwrot {money(item.refund)}
+                          </span>
+                        )
                       )}
                     </dd>
                   </div>
