@@ -87,7 +87,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/maintenance", request.url));
   }
 
-  if (pathname.startsWith("/sign")) {
+  if (pathname.startsWith("/sign") || pathname === "/montaz") {
     const response = NextResponse.next();
     const scriptPolicy =
       process.env.NODE_ENV === "production"

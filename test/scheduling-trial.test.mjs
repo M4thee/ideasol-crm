@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+registerHooks({
+  resolve(id, context, next) {
+    if (id === "server-only" || id === "@/lib/supabase/admin")
+      return {
+        shortCircuit: true,
+        url:
+          "data:text/javascript," +
+          encodeURIComponent(
+            id === "server-only"
+              ? ""
+              : "export const supabaseAdmin=globalThis.trialDb",
+          ),
+      };
+    if (id.startsWith("@/"))
+      return next(
+        new URL("../" + id.slice(2) + ".ts", import.meta.url).href,
+        context,
+      );
+    if (
+      id.startsWith(".") &&
+      context.parentURL?.endsWith(".ts") &&
+      !id.endsWith(".ts")
+    )
+      return next(id + ".ts", context);
+    return next(id, context);
+  },
+});
+
+const table = "installation_scheduling_trials",
+  saleId = randomUUID();
+const actor = "owner";
+const rows = {
+  installers: ["Alpha", "Beta", "Inactive"].map((name, i) => ({
+    company_name: name,
+    id: name,
+    active: i !== 2,
+    phone: "test-phone",
+    email: "test-email",
+  })),
+  sales: [
+    {
+      id: saleId,
+      seller_id: "seller",
+      status: "Oczekuje na umówienie montażu",
+      is_incognito: false,
+    },
+  ],
+  profiles: [
+    { id: actor, role: "owner", is_active: true },
+    { id: "seller", role: "seller", is_active: true },
+    { id: "second", role: "admin", is_active: true },
+  ],
+  user_permissions: [],
+  [table]: [],
+};
+const writes = [];
+globalThis.trialDb = {
+  auth: { getUser: async (id) => ({ data: { user: { id } } }) },
+  from(name) {
+    const filters = [];
+    let op, values;
+    const run = () => {
+      let matches = rows[name].filter((r) => filters.every((fn) => fn(r)));
+      if (op) {
+        writes.push(name);
+        assert.equal(name, table);
+        if (op === "insert") {
+          const row = {
+            ...values,
+            id: randomUUID(),
+            revision: 1,
+            choice: null,
+            expires_at: "2099-12-01T00:00:00Z",
+          };
+          rows[name].push(row);
+          matches = [row];
+        }
+        if (op === "update") matches.forEach((r) => Object.assign(r, values));
+        if (op === "delete")
+          rows[name] = rows[name].filter((r) => !matches.includes(r));
+      }
+      return { data: structuredClone(matches), error: null };
+    };
+    return {
+      select() {
+        return this;
+      },
+      eq(k, v) {
+        filters.push((r) => r[k] === v);
+        return this;
+      },
+      is(k, v) {
+        return this.eq(k, v);
+      },
+      match(obj) {
+        for (const [k, v] of Object.entries(obj)) this.eq(k, v);
+        return this;
+      },
+      gt(k, v) {
+        filters.push((r) => r[k] > v);
+        return this;
+      },
+      insert(v) {
+        op = "insert";
+        values = v;
+        return this;
+      },
+      update(v) {
+        op = "update";
+        values = v;
+        return this;
+      },
+      delete() {
+        op = "delete";
+        return this;
+      },
+      order: run,
+      maybeSingle() {
+        return { data: run().data[0] ?? null, error: null };
+      },
+      single() {
+        return this.maybeSingle();
+      },
+    };
+  },
+};
+const staff = await import("../app/api/sales/[id]/scheduling-trial/route.ts");
+const portal = await import("../app/api/montaz/route.ts");
+const { previewMessages, parseAnswer, parseSpec, canSchedule } =
+  await import("../lib/scheduling/model.ts");
+const { installationJob } = await import("../lib/scheduling/prefill.ts");
+const payload = {
+  action: "create",
+  city: "Łódź",
+  postalCode: "90-001",
+  equipment: "Test",
+  mounting: "Grunt",
+  hasStorage: true,
+  pv: "5,2",
+  rate: "3 500,45",
+  earliest: "2099-04-04",
+  crews: ["Alpha", "Beta"],
+};
+const send = async (body, who = actor) => {
+  const method = body ? "POST" : "GET";
+  const request = new Request("https://example.invalid/", {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + who,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const response =
+    who === "crew"
+      ? await portal.POST(request)
+      : await staff[method](request, {
+          params: Promise.resolve({ id: saleId }),
+        });
+  return { status: response.status, ...(await response.json()) };
+};
+const open = (link, data = {}) =>
+  send({ action: "open", link, ...data }, "crew");
+test("Zakres i prywatność danych pobieranych ze sprzedaży", () => {
+  const c = {
+    installation_postal_code: "90001",
+    installation_city: "Łódź",
+    installation_street: "SECRET",
+    phone: "SECRET",
+    contract_city: "OTHER",
+  };
+  const job = installationJob(
+    {
+      customer_data: c,
+      offer_snapshot: { offer_type: "storage", pv_power_kw: 8 },
+    },
+    [
+      { key: "panels", detail: "SECRET" },
+      { key: "energy_storage", label: "Magazyn", detail: "ME 15" },
+    ],
+  );
+  assert.equal(job.city, "Łódź");
+  assert.equal(job.postalCode, "90-001");
+  assert.equal(job.pv, "");
+  assert.ok(job.hasStorage);
+  assert.ok(!JSON.stringify(job).includes("SECRET"));
+  const pv = installationJob(
+    {
+      customer_data: { installation_address: "SECRET 1, 25-015 Kielce" },
+      offer_snapshot: {
+        offer_type: "pv",
+        panel_count: 10,
+        panel_power_wp: 505,
+      },
+    },
+    [],
+  );
+  assert.equal(pv.pv, "5,05");
+  assert.equal(pv.hasStorage, false);
+  assert.equal(pv.city, "Kielce");
+  assert.equal(
+    canSchedule(
+      "IdeaSign - umowa podpisana 1/2 - oczekiwania na drugiego klienta",
+    ),
+    false,
+  );
+  assert.equal(
+    canSchedule("IdeaSign - umowa podpisana 2/2 - oczekiwanie na zaliczkę"),
+    true,
+  );
+});
+test("Terminy i stawki są walidowane po stronie serwera", () => {
+  const spec = parseSpec(payload);
+  assert.equal(spec.rate, 350045);
+  for (const rate of ["0", "-1", "1.023", "abc", ""])
+    assert.throws(() => parseSpec({ ...payload, rate }));
+  for (const dates of [[], ["2099-04-03"], ["2099-04-31"]])
+    assert.throws(() =>
+      parseAnswer({ interested: true, dates, rate: null }, spec),
+    );
+  assert.throws(() =>
+    parseAnswer({ interested: true, dates: ["2099-04-04"], rate: "-10" }, spec),
+  );
+  assert.equal(
+    parseAnswer({ interested: true, dates: ["2099-04-04"], rate: null }, spec)
+      .rate,
+    spec.rate,
+  );
+  assert.throws(() => parseSpec({ ...payload, earliest: "1999-01-01" }));
+});
+test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", async () => {
+  const original = globalThis.fetch;
+  let network = 0;
+  globalThis.fetch = () => {
+    network++;
+    throw Error("no network");
+  };
+  try {
+    assert.equal((await send(payload, "seller")).status, 403);
+    assert.equal((await send({ ...payload, crews: ["Inactive"] })).status, 400);
+    assert.equal(
+      (await send({ ...payload, crews: ["Alpha", "Alpha"] })).status,
+      400,
+    );
+    rows.sales[0].status = "Oczekuje na sprawdzenie dokumentów";
+    assert.equal((await send(payload)).status, 400);
+    rows.sales[0].is_incognito = true;
+    assert.equal((await send({ ...payload, signed: true })).status, 403);
+    rows.sales[0].is_incognito = false;
+    const result = await send({ ...payload, signed: true, phone: "SECRET" });
+    assert.equal(result.status, 200);
+    const { trial } = result;
+    assert.equal((await send(undefined, "second")).trial, null);
+    assert.equal((await send(payload)).status, 409);
+    const links = trial.invitations.map(
+      (c) =>
+        previewMessages(trial, c, "https://example.invalid").link.split("#")[1],
+    );
+    assert.notEqual(links[0], links[1]);
+    assert.equal((await open(trial.id + "." + "0".repeat(64))).status, 404);
+    const first = await open(links[0]);
+    assert.equal(first.name, "Alpha");
+    assert.doesNotMatch(
+      JSON.stringify(first),
+      /Beta|SECRET|test-phone|test-email|token|organizer|sale_id/,
+    );
+    const reply = {
+      action: "reply",
+      interested: true,
+      dates: ["2099-04-09", "2099-04-04", "2099-04-09"],
+      rate: "3950,30",
+    };
+    assert.equal(
+      (await open(links[0], { ...reply, dates: ["2099-04-02"] })).status,
+      400,
+    );
+    const [one, two] = await Promise.all([
+      open(links[0], reply),
+      open(links[1], { action: "reply", interested: false }),
+    ]);
+    assert.equal(one.status, 200);
+    assert.equal(two.status, 200);
+    assert.equal((await open(links[0], reply)).status, 409);
+    assert.deepEqual(one.answer.dates, ["2099-04-04", "2099-04-09"]);
+    const board = (await send()).trial;
+    assert.equal(board.revision, 3);
+    assert.equal(board.choice, null);
+    assert.match(
+      previewMessages(board, board.invitations[0], "").teams,
+      /Alpha/,
+    );
+    assert.equal(previewMessages(board, board.invitations[1], "").teams, null);
+    const choice = {
+      action: "choose",
+      id: board.id,
+      revision: board.revision,
+      crew: "Alpha",
+      date: "2099-04-09",
+      rate: 100,
+    };
+    assert.equal((await send({ ...choice, crew: "Beta" })).status, 400);
+    assert.equal((await send({ ...choice, date: "2099-04-08" })).status, 400);
+    assert.equal((await send({ ...choice, revision: 1 })).status, 409);
+    assert.equal((await send(choice, "second")).status, 409);
+    const accepted = (await send(choice)).trial;
+    assert.deepEqual(accepted.choice, {
+      crew: "Alpha",
+      date: choice.date,
+      rate: 395030,
+    });
+    assert.equal((await send(choice)).status, 409);
+    for (const link of links) assert.equal((await open(link)).status, 404);
+    assert.equal(
+      (await send({ ...choice, action: "reset", revision: accepted.revision }))
+        .trial,
+      null,
+    );
+    assert.equal((await open(links[0])).status, 404);
+    const fresh = (await send({ ...payload, signed: true })).trial;
+    const freshLink = fresh.id + "." + fresh.invitations[0].token;
+    assert.equal((await open(links[0])).status, 404);
+    rows.installers[0].active = false;
+    assert.equal((await open(freshLink)).status, 404);
+    rows.installers[0].active = true;
+    rows.sales[0].status = "Anulowana";
+    assert.equal((await open(freshLink)).status, 404);
+    rows.sales[0].status = "Oczekuje na umówienie montażu";
+    rows[table][0].expires_at = "2000-01-01T00:00:00Z";
+    assert.equal((await open(freshLink, reply)).status, 404);
+    assert.equal(network, 0);
+    assert.deepEqual([...new Set(writes)], [table]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

@@ -67,6 +67,7 @@ export default function AppShell({ children }: AppShellProps) {
   const isDocumentPortal = pathname === "/dokumenty" || pathname?.startsWith("/dokumenty/");
   const isPrivacyPolicy = pathname?.startsWith("/privacy");
   const isPublicStandaloneApp =
+    pathname === "/montaz" ||
     isDocumentPortal ||
     isCalculatorApp ||
     isIdeaSignApp ||
