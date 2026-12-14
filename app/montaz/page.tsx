@@ -3,6 +3,8 @@ import InstallerGate from "@/components/scheduling/InstallerGate";
 
 export const metadata: Metadata = {
   title: "Zapytanie o montaż | IdeaSol",
+  manifest: null,
+  appleWebApp: null,
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

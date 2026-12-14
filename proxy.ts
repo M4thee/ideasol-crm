@@ -1,8 +1,28 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { installerHost, installerPortal } from "./lib/scheduling/portal";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  const isInstallerHost =
+    request.nextUrl.hostname === installerHost ||
+    request.headers.get("host")?.toLowerCase().split(":")[0] === installerHost;
+  if (isInstallerHost) {
+    if (path === "/") return NextResponse.redirect(installerPortal);
+    if (!["/montaz", "/api/montaz", "/logo.png", "/favicon.ico"].includes(path)) {
+      return new NextResponse(
+        "Nie znaleziono strony. Otwórz indywidualny link do zapytania o montaż.",
+        {
+          status: 404,
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+            "Content-Type": "text/plain; charset=utf-8",
+          },
+        },
+      );
+    }
+  }
   const documentHost =
     request.nextUrl.hostname === "dokumenty.ideasol.pl" ||
     request.headers.get("host")?.toLowerCase().split(":")[0] ===
@@ -78,6 +98,7 @@ export async function proxy(request: NextRequest) {
 
   if (
     maintenanceMode &&
+    !isInstallerHost &&
     pathname !== "/maintenance" &&
     !pathname.startsWith("/kalkulator-magazynu-energii") &&
     !pathname.startsWith("/_next") &&
@@ -89,6 +110,8 @@ export async function proxy(request: NextRequest) {
 
   if (pathname.startsWith("/sign") || pathname === "/montaz") {
     const response = NextResponse.next();
+    if (pathname === "/montaz")
+      response.headers.set("Cache-Control", "private, no-store");
     const scriptPolicy =
       process.env.NODE_ENV === "production"
         ? "script-src 'self' 'unsafe-inline'"

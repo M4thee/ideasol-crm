@@ -48,6 +48,7 @@ export default function InstallerGate() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [wait, setWait] = useState(0);
+  const [needsLink, setNeedsLink] = useState(false);
   useEffect(() => {
     let current = true;
     const reload = () => window.location.reload();
@@ -56,12 +57,15 @@ export default function InstallerGate() {
     };
     window.addEventListener("hashchange", reload);
     window.addEventListener("pageshow", onPage);
-    portal<LoginInfo>("open")
+    const opening = window.location.hash
+      ? portal<LoginInfo>("open")
+      : Promise.resolve(null);
+    opening
       .then((data) => {
-        if (current) {
-          setInfo(data);
-          setWait(data.retryAfter);
-        }
+        if (!current) return;
+        if (!data) return setNeedsLink(true);
+        setInfo(data);
+        setWait(data.retryAfter);
       })
       .catch((e) => {
         if (current) setError(e.message);
@@ -121,6 +125,18 @@ export default function InstallerGate() {
       setBusy(false);
     }
   }
+  if (needsLink)
+    return (
+      <section className={card}>
+        <p className={eyebrow}>Zapytanie o montaż</p>
+        <h1 className="mt-1 text-2xl font-bold">Otwórz link z zaproszenia</h1>
+        <p className="mt-3 text-slate-600">
+          Każda ekipa ma swój link w wiadomości od IdeaSol. Otwórz go i poproś
+          o jednorazowy kod SMS. Po wyborze wykonawcy pod tym samym linkiem
+          sprawdzisz wynik.
+        </p>
+      </section>
+    );
   if (!info)
     return (
       <p className={card} role="status">

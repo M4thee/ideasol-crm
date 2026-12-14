@@ -47,7 +47,7 @@ const themeInitScript = `
 
 const serviceWorkerRegistrationScript = `
   (function () {
-    if (!("serviceWorker" in navigator)) {
+    if (!("serviceWorker" in navigator) || window.location.pathname === "/montaz") {
       return;
     }
 

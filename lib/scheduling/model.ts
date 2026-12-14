@@ -1,4 +1,5 @@
 import { isValidDateOnly } from "../polishDateTime";
+import { installerPortal } from "./portal";
 
 export type Job = {
   postalCode: string;
@@ -214,17 +215,15 @@ export function choose(
 }
 
 // These previews are rendered only for the organizer. No delivery queue or transport.
-export function previewMessages(
-  trial: Trial,
-  crew: Invitation,
-  origin: string,
-) {
-  const link = origin + "/montaz#" + trial.id + "." + crew.token;
+export function previewMessages(trial: Trial, crew: Invitation) {
+  const fragment = "#" + trial.id + "." + crew.token;
+  const link = installerPortal + fragment;
   const { city, postalCode, earliest, rate } = trial.spec;
   const place = postalCode + " " + city;
   const a = crew.answer;
   return {
     link,
+    previewPath: "/montaz" + fragment,
     sms: `IdeaSol: montaż w lokalizacji ${place}, od ${dayLabel(earliest)}. Wejście z kodem SMS. Podaj dostępne terminy: ${link}`,
     email: `Dzień dobry,\n\nZapraszamy do realizacji montażu w lokalizacji ${place}. Najwcześniejszy termin to ${dayLabel(earliest)}. Proponujemy ${money(rate)} za całość prac.\n\nSprawdź szczegóły, wybierz dogodne dni i zaakceptuj stawkę lub zaproponuj własną. Możesz również odmówić. Dostęp wymaga jednorazowego kodu SMS. Po wyborze wykonawcy pod tym samym linkiem sprawdzisz wynik.\n${link}\n\nZespół IdeaSol`,
     teams:

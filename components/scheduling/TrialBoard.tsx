@@ -73,7 +73,7 @@ export default function TrialBoard({
       </p>
       {invitations.map((c) => {
         const a = c.answer;
-        const preview = previewMessages(trial, c, window.location.origin);
+        const preview = previewMessages(trial, c);
         const active = crews.some((crew) => crew.id === c.id);
         const offered = a?.rate && a.rate !== spec.rate;
         const date = pick?.crew === c.id ? pick.date : null;
@@ -187,7 +187,7 @@ export default function TrialBoard({
                   target="_blank"
                   rel="noopener noreferrer"
                   className={secondary}
-                  href={preview.link}
+                  href={preview.previewPath}
                 >
                   Otwórz jako ekipa ↗
                 </a>

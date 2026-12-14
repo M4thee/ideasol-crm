@@ -5,6 +5,7 @@ import test from "node:test";
 
 registerHooks({
   resolve(id, context, next) {
+    if (id === "next/server") return next("next/server.js", context);
     if (id === "server-only" || id === "@/lib/supabase/admin")
       return {
         shortCircuit: true,
@@ -239,6 +240,31 @@ test("Terminy i stawki są walidowane po stronie serwera", () => {
   );
   assert.throws(() => parseSpec({ ...payload, earliest: "1999-01-01" }));
 });
+test("Subdomena instalatora otwiera portal i odcina ekrany oraz API CRM", async () => {
+  const { proxy } = await import("../proxy.ts");
+  const { NextRequest } = await import("next/server.js");
+  const domain = "https://instalator.ideasol.pl";
+  for (const origin of [domain, "http://localhost:3000"]) {
+    const route = (path) =>
+      proxy(new NextRequest(origin + path, { headers: { host: "instalator.ideasol.pl" } }));
+    assert.equal((await route("/")).headers.get("location"), domain + "/montaz");
+    const page = await route("/montaz");
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.match(page.headers.get("x-robots-tag"), /noindex/);
+    assert.equal((await route("/api/montaz")).status, 200);
+    for (const path of [
+      "/login", "/clients", "/sales", "/admin/users", "/api/grants",
+      "/api/sales/" + saleId + "/scheduling-trial", "/dokumenty", "/sign", "/sw.js",
+    ]) {
+      const response = await route(path);
+      assert.equal(response.status, 404);
+      assert.equal(response.headers.get("location"), null);
+    }
+  }
+  assert.equal((await proxy(new NextRequest("https://crm.ideasol.pl/montaz"))).status, 200);
+  assert.equal((await proxy(new NextRequest("https://dokumenty.ideasol.pl/montaz"))).status, 404);
+});
 test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciela", async () => {
   const saved = rows.user_permissions;
   try {
@@ -284,10 +310,14 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     const { trial } = result;
     assert.equal((await send(undefined, "second")).trial, null);
     assert.equal((await send(payload)).status, 409);
-    const links = trial.invitations.map(
-      (c) =>
-        previewMessages(trial, c, "https://example.invalid").link.split("#")[1],
-    );
+    const links = trial.invitations.map((c) => {
+      const preview = previewMessages(trial, c);
+      const expected = "https://instalator.ideasol.pl/montaz#" + trial.id + "." + c.token;
+      assert.equal(preview.link, expected);
+      assert.ok(preview.sms.includes(expected) && preview.email.includes(expected));
+      assert.equal(preview.previewPath, "/montaz#" + trial.id + "." + c.token);
+      return preview.link.split("#")[1];
+    });
     assert.notEqual(links[0], links[1]);
     assert.equal((await open(trial.id + "." + "0".repeat(64))).status, 404);
     const login = async (i) => {
@@ -367,10 +397,10 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal(board.revision, 3);
     assert.equal(board.choice, null);
     assert.match(
-      previewMessages(board, board.invitations[0], "").teams,
+      previewMessages(board, board.invitations[0]).teams,
       /Alpha/,
     );
-    assert.equal(previewMessages(board, board.invitations[1], "").teams, null);
+    assert.equal(previewMessages(board, board.invitations[1]).teams, null);
     const choice = {
       action: "choose",
       id: board.id,
