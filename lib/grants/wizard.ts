@@ -17,7 +17,7 @@ export const GRANT_STEPS = [
   {
     title: "Miejsce inwestycji i OSD",
     short: "Inwestycja",
-    description: "Uzupełnij dane miejsca montażu i potwierdzenia przyłączenia.",
+    description: "Sprawdź miejsce montażu. Dane OSD możesz uzupełnić później.",
     sections: ["location", "osd"],
   },
   {
@@ -56,17 +56,13 @@ export const OSD_FIELDS = new Set(
   PME2_SECTIONS.find((s) => s.id === "osd")!.fields.map((f) => f.key),
 );
 
-export function grantStepErrors(
-  data: GrantData,
-  step: number,
-  requestedDocuments: readonly string[] = [],
-) {
-  const deferredOsd = requestedDocuments.includes("osd");
+export function grantStepErrors(data: GrantData, step: number) {
+  // Collecting attachments does not use any of the signing-form data.
+  if (data.workflowMode === "collection") return {};
   return Object.fromEntries(
     Object.entries(validateGrantData(data)).filter(
       ([key]) =>
-        grantStepForField(key) === step &&
-        !(deferredOsd && OSD_FIELDS.has(key) && !data[key]),
+        grantStepForField(key) === step && !(OSD_FIELDS.has(key) && !data[key]),
     ),
   );
 }

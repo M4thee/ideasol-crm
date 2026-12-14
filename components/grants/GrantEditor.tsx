@@ -111,11 +111,9 @@ export default function GrantEditor({
   const workflowMode = data.workflowMode || (locked ? "signatures" : "");
   const collectionOnly = workflowMode === "collection";
   const osdRequested = !!saved.client_document_requests?.includes("osd");
-  const waitingForOsd =
-    osdRequested &&
-    Object.keys(validateGrantData(data)).some(
-      (key) => OSD_FIELDS.has(key) && !data[key],
-    );
+  const waitingForOsd = Object.keys(validateGrantData(data)).some(
+    (key) => OSD_FIELDS.has(key) && !data[key],
+  );
   const ready =
     saved.generated_version === saved.version &&
     saved.documents.length === 3 &&
@@ -207,7 +205,7 @@ export default function GrantEditor({
     });
   }
   function nextStep() {
-    const invalid = grantStepErrors(data, step, saved.client_document_requests);
+    const invalid = grantStepErrors(data, step);
     if (Object.keys(invalid).length) {
       errors(
         new GrantApiError(
@@ -710,6 +708,13 @@ export default function GrantEditor({
                         {s.description}
                       </p>
                     )}
+                    {s.id === "osd" && !locked && (
+                      <p className="mb-4 text-sm leading-6 text-slate-600">
+                        Jeśli nie masz zaświadczenia, zostaw te pola puste. Dane
+                        OSD będą potrzebne dopiero do przygotowania dokumentów
+                        do podpisu.
+                      </p>
+                    )}
                     {s.id === "osd" &&
                       !locked &&
                       !saved.supporting_documents?.some(
@@ -762,10 +767,8 @@ export default function GrantEditor({
                           </label>
                           {osdRequested && (
                             <p className="mt-3 leading-6">
-                              Możesz zostawić dane OSD puste i przejść dalej.
-                              Wyślij klientowi link do uzupełnienia dokumentów.
-                              Dane z zaświadczenia wpiszesz po jego otrzymaniu,
-                              przed przygotowaniem dokumentów do podpisu.
+                              Aby poprosić klienta o zaświadczenie, u góry
+                              wybierz „Tylko brakujące załączniki”.
                             </p>
                           )}
                         </div>
@@ -894,9 +897,7 @@ export default function GrantEditor({
                                 className="text-sm font-semibold"
                               >
                                 {f.label}
-                                {f.required && !(s.id === "osd" && osdRequested)
-                                  ? " *"
-                                  : ""}
+                                {f.required && s.id !== "osd" ? " *" : ""}
                               </label>
                               {s.id === "addresses" ? (
                                 <GrantAddressField
@@ -1107,11 +1108,7 @@ export default function GrantEditor({
                       <div className="mt-4 grid gap-2 sm:grid-cols-2">
                         {[1, 2, 3, 4].map((index) => {
                           const count = Object.keys(
-                            grantStepErrors(
-                              data,
-                              index,
-                              saved.client_document_requests,
-                            ),
+                            grantStepErrors(data, index),
                           ).length;
                           return (
                             <button
@@ -1119,13 +1116,7 @@ export default function GrantEditor({
                               type="button"
                               disabled={!!busy}
                               onClick={() => {
-                                setFields(
-                                  grantStepErrors(
-                                    data,
-                                    index,
-                                    saved.client_document_requests,
-                                  ),
-                                );
+                                setFields(grantStepErrors(data, index));
                                 if (index === 2) setShowAddressDetails(true);
                                 goToStep(index);
                               }}
