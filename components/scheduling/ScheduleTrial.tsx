@@ -7,6 +7,8 @@ import TrialSetup from "./TrialSetup";
 import TrialBoard from "./TrialBoard";
 import { badge, eyebrow, secondary } from "./Shared";
 
+class AccessDenied extends Error {}
+
 async function load(
   saleId: string,
   payload?: Record<string, unknown>,
@@ -22,6 +24,7 @@ async function load(
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
+  if (r.status === 403 || r.status === 401) throw new AccessDenied();
   const result = await r.json();
   if (!r.ok)
     throw new Error(result.error || "Nie udało się odczytać zapytania.");
@@ -42,6 +45,7 @@ export default function ScheduleTrial({
   archived: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [denied, setDenied] = useState(false);
   const [available, setAvailable] = useState("");
   useEffect(() => {
     if (!archived) return;
@@ -55,7 +59,7 @@ export default function ScheduleTrial({
       current = false;
     };
   }, [saleId, archived]);
-  if (archived && available !== saleId) return null;
+  if (denied || (archived && available !== saleId)) return null;
   return (
     <>
       <button
@@ -72,6 +76,7 @@ export default function ScheduleTrial({
         <TrialDialog
           key={saleId}
           {...{ saleId, number, job, manual, archived }}
+          onDenied={setDenied}
           close={() => setOpen(false)}
         />
       )}
@@ -85,6 +90,7 @@ function TrialDialog({
   job,
   manual,
   archived,
+  onDenied,
   close,
 }: {
   saleId: string;
@@ -93,6 +99,7 @@ function TrialDialog({
   manual: boolean;
   archived: boolean;
   close: () => void;
+  onDenied: (denied: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -133,6 +140,7 @@ function TrialDialog({
           );
         }
       } catch (e) {
+        if (current && e instanceof AccessDenied) return onDenied(true);
         if (current && !running.current)
           setError(e instanceof Error ? e.message : "Błąd połączenia.");
       }
@@ -148,7 +156,7 @@ function TrialDialog({
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [saleId, polling, dashboard]);
+  }, [saleId, polling, dashboard, onDenied]);
 
   async function act(payload?: Record<string, unknown>) {
     if (running.current) return;
@@ -165,6 +173,7 @@ function TrialDialog({
       setDashboard(data);
       if (payload) ref.current?.scrollTo(0, 0);
     } catch (e) {
+      if (e instanceof AccessDenied) return onDenied(true);
       setError(e instanceof Error ? e.message : "Błąd połączenia.");
       ref.current?.scrollTo(0, 0);
     } finally {

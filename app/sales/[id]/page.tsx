@@ -1801,7 +1801,7 @@ export default function SalePage() {
               Generuj umowę
             </button>
 
-            {(canGenerateInstallationOrder || currentUserRole === "owner") && (canSchedule(sale.status) || afterScheduling(sale.status)) && (
+            {hasRealizationAccess && (canSchedule(sale.status) || afterScheduling(sale.status)) && (
               <ScheduleTrial
                 saleId={sale.id}
                 number={visibleSaleId}

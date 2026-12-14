@@ -90,11 +90,7 @@ async function ensureAccess(
   saleId: string,
   user: NonNullable<Awaited<ReturnType<typeof requireSaleAccountingRequest>>>,
 ) {
-  if (
-    !uuid.test(saleId) ||
-    !(["admin", "owner"].includes(user.role) || user.hasRealizationAccess)
-  )
-    throw denied();
+  if (!uuid.test(saleId)) throw denied();
   const [sale, profile] = await Promise.all([
     db
       .from("sales")
@@ -180,7 +176,9 @@ export async function manageTrial(
   saleId: string,
   body: Payload,
 ) {
-  const user = await requireSaleAccountingRequest(request);
+  const user = await requireSaleAccountingRequest(request, {
+    requireRealization: true,
+  });
   if (!user) throw denied();
   const status = await ensureAccess(saleId, user);
   const scope = { sale_id: saleId, organizer_id: user.id };

@@ -56,7 +56,10 @@ const rows = {
     { id: "seller", role: "seller", is_active: true },
     { id: "second", role: "admin", is_active: true },
   ],
-  user_permissions: [],
+  user_permissions: [
+    { user_id: actor, realization: true },
+    { user_id: "second", realization: true },
+  ],
   [table]: [],
 };
 const writes = [];
@@ -235,6 +238,27 @@ test("Terminy i stawki są walidowane po stronie serwera", () => {
     spec.rate,
   );
   assert.throws(() => parseSpec({ ...payload, earliest: "1999-01-01" }));
+});
+test("Realizacja jest wymagana dla wszystkich ról, także admina i właściciela", async () => {
+  const saved = rows.user_permissions;
+  try {
+    for (const id of [actor, "seller", "second"]) {
+      rows.user_permissions = [];
+      assert.equal((await send(undefined, id)).status, 403);
+      rows.user_permissions = [{ user_id: id, realization: false }];
+      assert.equal((await send(undefined, id)).status, 403);
+      for (const action of ["create", "reset", "choose"])
+        assert.equal((await send({ ...payload, action }, id)).status, 403);
+      rows.user_permissions = [{ user_id: id, realization: true }];
+      assert.equal((await send(undefined, id)).status, 200);
+    }
+    rows.sales[0].seller_id = "someone-else";
+    rows.user_permissions = [{ user_id: "seller", realization: true }];
+    assert.equal((await send(undefined, "seller")).status, 403);
+  } finally {
+    rows.user_permissions = saved;
+    rows.sales[0].seller_id = "seller";
+  }
 });
 test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", async () => {
   const original = globalThis.fetch;
