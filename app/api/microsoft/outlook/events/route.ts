@@ -1,13 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   createOutlookCalendarEvent,
-  refreshMicrosoftDelegatedAccessToken,
   updateOutlookCalendarEvent,
 } from "@/lib/microsoftGraph";
-import {
-  sendTeamsDelegatedDirectCalendarNotification,
-  sendTeamsDirectCalendarNotification,
-} from "@/lib/microsoftTeams";
+import { sendTeamsDirectNotification } from "@/lib/microsoftTeams";
 
 type CreateOutlookEventPayload = {
   userEmail?: string;
@@ -114,34 +110,9 @@ function buildRemovedMeetingTeamsMessage(payload: CreateOutlookEventPayload) {
   return `Twoje spotkanie z klientem ${clientName} w dniu ${meetingDate} zostało przypisane do innego doradcy.`;
 }
 
-async function sendTeamsRawNotification(targetUserEmail: string, message: string) {
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN?.trim();
-
-  if (delegatedRefreshToken) {
-    const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-    if (!delegatedToken.refresh_token) {
-      console.warn(
-        "Microsoft delegated token refreshed without a new refresh_token. Existing MICROSOFT_DELEGATED_REFRESH_TOKEN remains in use."
-      );
-    }
-
-    return sendTeamsDelegatedDirectCalendarNotification({
-      userEmail: targetUserEmail,
-      message,
-      accessToken: delegatedToken.access_token || "",
-    });
-  }
-
-  return sendTeamsDirectCalendarNotification({
-    userEmail: targetUserEmail,
-    message,
-  });
-}
-
 async function trySendTeamsRawNotification(targetUserEmail: string, message: string) {
   try {
-    const result = await sendTeamsRawNotification(targetUserEmail, message);
+    const result = await sendTeamsDirectNotification({ userEmail: targetUserEmail, message });
 
     return {
       ok: true,
@@ -161,7 +132,7 @@ async function trySendTeamsRawNotification(targetUserEmail: string, message: str
 }
 
 async function sendTeamsNotification(payload: CreateOutlookEventPayload, targetUserEmail: string) {
-  return sendTeamsRawNotification(targetUserEmail, buildTeamsMessage(payload));
+  return sendTeamsDirectNotification({ userEmail: targetUserEmail, message: buildTeamsMessage(payload) });
 }
 
 export async function POST(request: NextRequest) {

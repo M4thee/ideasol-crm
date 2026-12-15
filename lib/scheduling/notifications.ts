@@ -1,7 +1,7 @@
 import "server-only";
 import nodemailer from "nodemailer";
 import { resolveSmsDelivery, sendSmsApiMessage } from "@/lib/smsapi";
-import { sendTeamsStickyDirectNotification } from "@/lib/microsoftTeams";
+import { sendTeamsDirectNotification } from "@/lib/microsoftTeams";
 import { TrialError, type Channel } from "./model";
 
 export const contact = "mateusz.rapczewski@ideasol.pl";
@@ -88,7 +88,7 @@ export async function sendInstallerMail(
 
 export async function notifyMateusz(message: string, path?: string) {
   requireLive();
-  const result = await sendTeamsStickyDirectNotification({
+  const result = await sendTeamsDirectNotification({
     userEmail: contact,
     message:
       escapeHtml(message) +

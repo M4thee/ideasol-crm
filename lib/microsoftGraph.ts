@@ -1,5 +1,6 @@
 type MicrosoftGraphTokenResponse = {
   access_token?: string;
+  scope?: string;
   refresh_token?: string;
   expires_in?: number;
   token_type?: string;
@@ -151,6 +152,8 @@ export async function refreshMicrosoftDelegatedAccessToken(refreshToken: string)
     `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
     {
       method: "POST",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
       },

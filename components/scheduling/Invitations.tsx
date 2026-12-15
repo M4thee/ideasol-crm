@@ -18,22 +18,49 @@ export function timestamp(at: string) {
   });
 }
 
-export function TeamsStatus({ status }: { status?: Notice }) {
+export function TeamsStatus({
+  status,
+  retry,
+  busy,
+}: {
+  status?: Notice;
+  retry?: () => void;
+  busy?: boolean;
+}) {
   if (!status) return null;
   return (
-    <span
-      className={
-        status === "sent"
-          ? "text-xs font-semibold text-teal-700 dark:text-teal-300"
-          : "text-xs font-semibold text-amber-800 dark:text-amber-300"
-      }
-    >
-      {status === "sent"
-        ? "Teams · wysłano prywatnie do Mateusza"
-        : status === "pending"
-          ? "Teams · oczekuje na potwierdzenie"
-          : "Teams · brak potwierdzenia wysyłki do Mateusza"}
-    </span>
+    <div className="flex flex-wrap items-center gap-2" role="status">
+      <span
+        className={
+          status === "sent"
+            ? "text-xs font-semibold text-teal-700 dark:text-teal-300"
+            : "text-xs font-semibold text-amber-800 dark:text-amber-300"
+        }
+      >
+        {status === "sent"
+          ? "Teams · wysłano prywatnie do Mateusza"
+          : status === "pending"
+            ? "Teams · oczekuje na potwierdzenie"
+            : "Teams · brak potwierdzenia wysyłki do Mateusza"}
+      </span>
+      {status === "failed" && retry && (
+        <button
+          type="button"
+          className={secondary}
+          disabled={busy}
+          onClick={() => {
+            if (
+              window.confirm(
+                "Ponowić prywatne powiadomienie do Mateusza w Teams? Ekipa nie otrzyma żadnej wiadomości.",
+              )
+            )
+              retry();
+          }}
+        >
+          Ponów w Teams
+        </button>
+      )}
+    </div>
   );
 }
 

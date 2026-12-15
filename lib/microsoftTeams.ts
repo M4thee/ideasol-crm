@@ -1,8 +1,8 @@
 import {
   graphApiRequest,
   graphApiRequestWithAccessToken,
-  refreshMicrosoftDelegatedAccessToken,
 } from "@/lib/microsoftGraph";
+import { getTeamsConnection } from "./teamsConnection";
 import { buildMeetingConfirmationReminderMessage } from "@/lib/meetingConfirmation";
 import type { BusinessArea } from "@/lib/businessAreas";
 import { getMetaLeadBoardChatId } from "@/lib/metaLeadBoardNotification";
@@ -44,10 +44,6 @@ export type TeamsStickyNoteReminderPayload = {
   authorName: string;
   noteContent: string;
   noteUrl: string;
-};
-
-export type TeamsDelegatedCalendarNotificationPayload = TeamsCalendarNotificationPayload & {
-  accessToken: string;
 };
 
 export type TeamsChannelNotificationPayload = {
@@ -387,24 +383,10 @@ export async function sendTeamsSaleChannelNotification(
   const salesChatId = process.env.MICROSOFT_TEAMS_SALES_CHAT_ID;
 
   if (salesChatId) {
-    const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
-
-    if (!delegatedRefreshToken) {
-      throw new Error(
-        "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki wiadomości na czat Teams."
-      );
-    }
-
-    const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-    const delegatedAccessToken = delegatedToken.access_token;
-
-    if (!delegatedAccessToken) {
-      throw new Error("Nie udało się pobrać delegowanego tokenu Microsoft Graph.");
-    }
-
+    const { accessToken } = await getTeamsConnection();
     const message = await graphApiRequestWithAccessToken<GraphChannelMessage>(
       `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(salesChatId)}/messages`,
-      delegatedAccessToken,
+      accessToken,
       {
         method: "POST",
         body: JSON.stringify({
@@ -444,95 +426,23 @@ export async function sendTeamsSaleChannelNotification(
   };
 }
 
-export async function sendTeamsDirectCalendarNotification(
-  payload: TeamsCalendarNotificationPayload
-) {
-  const senderEmail = requireEnv("MICROSOFT_TEAMS_SENDER_EMAIL");
+export async function sendTeamsDirectNotification(payload: TeamsCalendarNotificationPayload) {
   const targetEmail = payload.userEmail.trim();
-
-  if (!targetEmail) {
-    throw new Error("Brakuje adresu e-mail odbiorcy Teams.");
-  }
-
-  const sender = await graphApiRequest<GraphUser>(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(senderEmail)}?$select=id,mail,userPrincipalName`
-  );
-
-  const recipient = await graphApiRequest<GraphUser>(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(targetEmail)}?$select=id,mail,userPrincipalName`
-  );
-
-  const chat = await graphApiRequest<GraphChat>(
-    "https://graph.microsoft.com/v1.0/chats",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        chatType: "oneOnOne",
-        members: [
-          {
-            "@odata.type": "#microsoft.graph.aadUserConversationMember",
-            roles: ["owner"],
-            "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${sender.id}')`,
-          },
-          {
-            "@odata.type": "#microsoft.graph.aadUserConversationMember",
-            roles: ["owner"],
-            "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${recipient.id}')`,
-          },
-        ],
-      }),
-    }
-  );
-
-  const message = await graphApiRequest<GraphChannelMessage>(
-    `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(chat.id)}/messages`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        body: {
-          contentType: "html",
-          content: payload.message.replaceAll("\n", "<br />"),
-        },
-      }),
-    }
-  );
-
-  return {
-    success: true,
-    chatId: chat.id,
-    messageId: message.id,
-  };
-}
-
-export async function sendTeamsDelegatedDirectCalendarNotification(
-  payload: TeamsDelegatedCalendarNotificationPayload
-) {
-  const targetEmail = payload.userEmail.trim();
-
-  if (!targetEmail) {
-    throw new Error("Brakuje adresu e-mail odbiorcy Teams.");
-  }
-
-  const me = await graphApiRequestWithAccessToken<GraphUser>(
-    "https://graph.microsoft.com/v1.0/me?$select=id,mail,userPrincipalName",
-    payload.accessToken
-  );
+  if (!targetEmail) throw new Error("Brakuje adresu e-mail odbiorcy Teams.");
+  const { accessToken, senderId } = await getTeamsConnection();
 
   const recipient = await graphApiRequestWithAccessToken<GraphUser>(
     `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(targetEmail)}?$select=id,mail,userPrincipalName`,
-    payload.accessToken
+    accessToken
   );
 
-
-  if (me.id === recipient.id) {
-    throw new Error(
-      `Nie można wysłać prywatnej wiadomości Teams 1:1 do tego samego konta. Nadawca tokenu: ${me.mail || me.userPrincipalName || me.id}. Odbiorca: ${recipient.mail || recipient.userPrincipalName || recipient.id}. Wygeneruj MICROSOFT_DELEGATED_REFRESH_TOKEN na koncie technicznym, np. crm@ideasol.pl, albo przetestuj spotkanie przypisane do innego użytkownika.`
-    );
+  if (!recipient.id || senderId === recipient.id) {
+    throw new Error("Brak odrębnego odbiorcy prywatnej wiadomości Teams.");
   }
 
   const chat = await graphApiRequestWithAccessToken<GraphChat>(
     "https://graph.microsoft.com/v1.0/chats",
-    payload.accessToken,
+    accessToken,
     {
       method: "POST",
       body: JSON.stringify({
@@ -541,7 +451,7 @@ export async function sendTeamsDelegatedDirectCalendarNotification(
           {
             "@odata.type": "#microsoft.graph.aadUserConversationMember",
             roles: ["owner"],
-            "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${me.id}')`,
+            "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${senderId}')`,
           },
           {
             "@odata.type": "#microsoft.graph.aadUserConversationMember",
@@ -555,7 +465,7 @@ export async function sendTeamsDelegatedDirectCalendarNotification(
 
   const message = await graphApiRequestWithAccessToken<GraphChannelMessage>(
     `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(chat.id)}/messages`,
-    payload.accessToken,
+    accessToken,
     {
       method: "POST",
       body: JSON.stringify({
@@ -574,52 +484,16 @@ export async function sendTeamsDelegatedDirectCalendarNotification(
   };
 }
 
-export async function sendTeamsDirectMetaLeadNotification(payload: TeamsCalendarNotificationPayload) {
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
-
-  if (!delegatedRefreshToken) {
-    throw new Error(
-      "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki indywidualnej wiadomości Teams o leadzie Meta."
-    );
-  }
-
-  const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-  if (!delegatedToken.access_token) {
-    throw new Error(
-      "Nie udało się pobrać delegowanego tokenu Microsoft Graph dla powiadomienia o leadzie Meta."
-    );
-  }
-
-  return sendTeamsDelegatedDirectCalendarNotification({
-    ...payload,
-    accessToken: delegatedToken.access_token,
-  });
-}
+export const sendTeamsDirectMetaLeadNotification = sendTeamsDirectNotification;
 
 export async function sendTeamsBoardMetaLeadNotification(
   payload: TeamsChannelNotificationPayload & { businessArea: BusinessArea }
 ) {
   const boardChatId = getMetaLeadBoardChatId(payload.businessArea);
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
-
-  if (!delegatedRefreshToken) {
-    throw new Error(
-      "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki wiadomości Teams na czat Zarządu."
-    );
-  }
-
-  const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-  if (!delegatedToken.access_token) {
-    throw new Error(
-      "Nie udało się pobrać delegowanego tokenu Microsoft Graph dla czatu Zarządu."
-    );
-  }
-
+  const { accessToken } = await getTeamsConnection();
   const message = await graphApiRequestWithAccessToken<GraphChannelMessage>(
     `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(boardChatId)}/messages`,
-    delegatedToken.access_token,
+    accessToken,
     {
       method: "POST",
       body: JSON.stringify({
@@ -638,76 +512,19 @@ export async function sendTeamsBoardMetaLeadNotification(
   };
 }
 
-export async function sendTeamsDirectEnergyStorageLeadNotification(payload: TeamsCalendarNotificationPayload) {
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
-
-  if (!delegatedRefreshToken) {
-    throw new Error(
-      "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki wiadomości Teams o leadzie z kalkulatora."
-    );
-  }
-
-  const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-  if (!delegatedToken.access_token) {
-    throw new Error(
-      "Nie udało się pobrać delegowanego tokenu Microsoft Graph dla leada z kalkulatora."
-    );
-  }
-
-  return sendTeamsDelegatedDirectCalendarNotification({
-    ...payload,
-    accessToken: delegatedToken.access_token,
-  });
-}
+export const sendTeamsDirectEnergyStorageLeadNotification = sendTeamsDirectNotification;
 
 export async function sendTeamsDirectNoteMentionNotification(
   payload: TeamsNoteMentionNotificationPayload
 ) {
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN;
-
-  if (!delegatedRefreshToken) {
-    throw new Error(
-      "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki indywidualnej wiadomości Teams o wzmiance."
-    );
-  }
-
-  const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-  const delegatedAccessToken = delegatedToken.access_token;
-
-  if (!delegatedAccessToken) {
-    throw new Error("Nie udało się pobrać delegowanego tokenu Microsoft Graph dla wzmianki Teams.");
-  }
-
-  return sendTeamsDelegatedDirectCalendarNotification({
+  return sendTeamsDirectNotification({
     userEmail: payload.userEmail,
     message: buildTeamsNoteMentionMessage(payload),
-    accessToken: delegatedAccessToken,
   });
 }
 
-async function getStickyNotesDelegatedAccessToken() {
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN?.trim();
-
-  if (!delegatedRefreshToken) {
-    throw new Error(
-      "Brak MICROSOFT_DELEGATED_REFRESH_TOKEN do wysyłki powiadomień tablicy zadań."
-    );
-  }
-
-  const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-  if (!delegatedToken.access_token) {
-    throw new Error(
-      "Nie udało się pobrać delegowanego tokenu Microsoft Graph dla tablicy zadań."
-    );
-  }
-
-  return delegatedToken.access_token;
-}
-
 async function sendTeamsStickyChatNotification(chatId: string, messageContent: string) {
-  const accessToken = await getStickyNotesDelegatedAccessToken();
+  const { accessToken } = await getTeamsConnection();
   const message = await graphApiRequestWithAccessToken<GraphChannelMessage>(
     `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(chatId)}/messages`,
     accessToken,
@@ -736,42 +553,13 @@ export async function sendTeamsStickyGeneralNotification(message: string) {
   );
 }
 
-export async function sendTeamsStickyDirectNotification(
-  payload: TeamsCalendarNotificationPayload
-) {
-  const accessToken = await getStickyNotesDelegatedAccessToken();
-  return sendTeamsDelegatedDirectCalendarNotification({
-    ...payload,
-    accessToken,
-  });
-}
+export const sendTeamsStickyDirectNotification = sendTeamsDirectNotification;
 
 export async function sendTeamsDirectMeetingConfirmationReminder(
   payload: TeamsMeetingConfirmationReminderPayload
 ) {
   const message = buildTeamsMeetingConfirmationReminderMessage(payload);
-  const delegatedRefreshToken = process.env.MICROSOFT_DELEGATED_REFRESH_TOKEN?.trim();
-
-  if (delegatedRefreshToken) {
-    const delegatedToken = await refreshMicrosoftDelegatedAccessToken(delegatedRefreshToken);
-
-    if (!delegatedToken.access_token) {
-      throw new Error(
-        "Nie udało się pobrać delegowanego tokenu Microsoft Graph dla przypomnienia Teams."
-      );
-    }
-
-    return sendTeamsDelegatedDirectCalendarNotification({
-      userEmail: payload.userEmail,
-      message,
-      accessToken: delegatedToken.access_token,
-    });
-  }
-
-  return sendTeamsDirectCalendarNotification({
-    userEmail: payload.userEmail,
-    message,
-  });
+  return sendTeamsDirectNotification({ userEmail: payload.userEmail, message });
 }
 
 export async function sendTeamsDelegatedLeadChannelNotification(

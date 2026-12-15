@@ -341,6 +341,10 @@ async function dispatch(
   return dashboard(saved, crews);
 }
 
+function questionText(trial: Trial, crew: Invitation, text: string) {
+  return `Wiadomość od ekipy ${crew.name} · ${trial.spec.postalCode} ${trial.spec.city}\n${text}`;
+}
+
 async function sendNotice(
   trial: ProtectedTrial,
   crew: Invitation,
@@ -354,11 +358,19 @@ async function sendNotice(
       question &&
         questionPath(question.saleId, trial.id, crew.id, question.messageId),
     );
-  } catch {
+  } catch (error) {
     notice = "failed";
+    // Graph errors can contain customer data. Record only the failure category.
+    const code =
+      error instanceof Error ? error.message.match(/AADSTS\d+/)?.[0] : null;
+    console.error(
+      "[installer-teams]",
+      question ? "comment" : "interest",
+      code ?? "unconfirmed",
+    );
   }
   try {
-    await recordReceipts(trial, (c) => {
+    return await recordReceipts(trial, (c) => {
       if (c.token !== crew.token) return c;
       if (question)
         return {
@@ -373,7 +385,56 @@ async function sendNotice(
     });
   } catch {
     // The reply is durable. Do not retry an external notification after an ambiguous result.
+    console.error("[installer-teams] receipt-not-saved");
+    return null;
   }
+}
+
+async function retryNotice(
+  trial: ProtectedTrial,
+  saleId: string,
+  body: Payload,
+) {
+  const crew = trial.invitations.find((c) => c.id === body.crew);
+  if (!crew?.phoneKey || trial.choice || body.confirmTeams !== true)
+    throw conflict();
+  const question = crew.messages?.find((m) => m.id === body.messageId);
+  if (
+    body.messageId !== undefined
+      ? question?.notice !== "failed"
+      : crew.answerNotice !== "failed"
+  )
+    throw conflict();
+  const text = question
+    ? questionText(trial, crew, question.text)
+    : previewMessages(trial, crew).teams;
+  if (!text) throw conflict();
+  // Only an explicit retry can claim a failed notice. Never resubmit the crew decision or SMS.
+  const claimed = await update(trial, {
+    invitations: trial.invitations.map((c) => {
+      if (c.id !== crew.id) return c;
+      if (!question) return { ...c, answerNotice: "pending" };
+      return {
+        ...c,
+        messages: c.messages?.map((m) =>
+          m.id === question.id ? { ...m, notice: "pending" } : m,
+        ),
+      };
+    }),
+  });
+  if (!claimed) throw conflict();
+  const result = await sendNotice(
+    claimed,
+    crew,
+    text,
+    question && { saleId, messageId: question.id },
+  );
+  if (!result)
+    throw new Failure(
+      503,
+      "Nie udało się potwierdzić zapisu statusu Teams. Odśwież zlecenie.",
+    );
+  return result;
 }
 
 // A Teams link identifies one question. It grants no access to the organizer's dashboard.
@@ -557,6 +618,9 @@ export async function manageTrial(
       409,
       "Trwa wysyłka wiadomości. Poczekaj na jej zakończenie.",
     );
+  if (body.action === "retryTeams") {
+    return dashboard(await retryNotice(trial, saleId, body), crews);
+  }
   if (body.action === "send") {
     if (trial.choice || body.confirmSend !== true) throw conflict();
     return dispatch(trial, crews, body.targets);
@@ -850,12 +914,10 @@ export async function crewTrial(body: Payload) {
         ),
       });
       if (!saved) continue;
-      await sendNotice(
-        saved,
-        entry,
-        `Wiadomość od ekipy ${crew.name} · ${trial.spec.postalCode} ${trial.spec.city}\n${text}`,
-        { saleId: trial.sale_id, messageId: id },
-      );
+      await sendNotice(saved, entry, questionText(trial, crew, text), {
+        saleId: trial.sale_id,
+        messageId: id,
+      });
       return view(saved, entry);
     }
     if (body.action !== "reply") throw unavailable();

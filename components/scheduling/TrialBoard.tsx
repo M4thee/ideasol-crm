@@ -142,6 +142,13 @@ export default function TrialBoard({
         const recipient = crews.find((crew) => crew.id === c.id);
         const active = !!recipient;
         const testAnswer = !!a && !c.activated;
+        const retryTeams = (messageId?: string) =>
+          act({
+            action: "retryTeams",
+            crew: c.id,
+            messageId,
+            confirmTeams: true,
+          });
         const offered = a?.rate && a.rate !== spec.rate;
         const date = pick?.crew === c.id ? pick.date : null;
         return (
@@ -195,7 +202,13 @@ export default function TrialBoard({
                 <p className="my-2 whitespace-pre-wrap wrap-anywhere">
                   {m.text}
                 </p>
-                <TeamsStatus status={m.notice} />
+                <TeamsStatus
+                  status={m.notice}
+                  busy={busy}
+                  retry={
+                    open && c.activated ? () => retryTeams(m.id) : undefined
+                  }
+                />
                 {m.response ? (
                   <div className="mt-3 border-t border-slate-200 pt-3">
                     <p className={eyebrow}>
@@ -280,7 +293,11 @@ export default function TrialBoard({
                   ))}
               </>
             )}
-            <TeamsStatus status={c.answerNotice} />
+            <TeamsStatus
+              status={c.answerNotice}
+              busy={busy}
+              retry={open && c.activated ? () => retryTeams() : undefined}
+            />
             {active && (!archived || choice) && (
               <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
                 <details className="min-w-0 flex-auto text-sm">

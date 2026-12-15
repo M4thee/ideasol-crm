@@ -151,7 +151,7 @@ function TrialDialog({
       setDashboard(data);
       setEditing(false);
       setPending(null);
-      if (payload) ref.current?.scrollTo(0, 0);
+      if (payload && payload.action !== "retryTeams") ref.current?.scrollTo(0, 0);
     } catch (e) {
       if (e instanceof AccessDenied) return onDenied(true);
       if (e instanceof ConfirmEdit && payload) {

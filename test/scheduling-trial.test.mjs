@@ -30,7 +30,7 @@ const mockModules = {
   nodemailer:
     'export default {createTransport:()=>({sendMail:data=>globalThis.mockSend("email",data)})}',
   "@/lib/microsoftTeams":
-    'export const sendTeamsStickyDirectNotification=data=>globalThis.mockSend("teams",data)',
+    'export const sendTeamsDirectNotification=data=>globalThis.mockSend("teams",data)',
   "@/lib/smsapi":
     'export {resolveSmsDelivery,normalizePolishPhoneNumber} from "' +
     new URL("../lib/smsapi.ts", import.meta.url).href +
@@ -1243,6 +1243,76 @@ test("Link w Teams prowadzi do konkretnego pytania. Tylko właściwa ekipa dosta
     delete peer.email;
     resetData();
   }
+});
+
+test("Ręczne ponowienie dotyczy tylko właściwego błędu Teams i nie powtarza wiadomości do ekipy", async () => {
+  resetData();
+  const trial = await deliver(await send(payload));
+  const crew = trial.invitations[0];
+  const link = previewMessages(trial, crew).link.split("#")[1];
+  await open(link, { action: "requestCode" });
+  const { session } = await open(link, { action: "verify", code: lastCode() });
+  const messageId = randomUUID();
+  failing.add("teams");
+  await open(link, {
+    action: "comment",
+    messageId,
+    session,
+    text: "Czy jest dostęp do dachu?",
+  });
+  await open(link, {
+    action: "reply",
+    session,
+    interested: true,
+    dates: [payload.earliest],
+    rate: null,
+  });
+  failing.clear();
+  const latest = (await send()).trial;
+  const sms = outbox.sms.length,
+    email = outbox.email.length;
+  assert.equal(latest.invitations[0].messages[0].notice, "failed");
+  assert.equal(latest.invitations[0].answerNotice, "failed");
+  const retry = {
+    action: "retryTeams",
+    id: trial.id,
+    revision: latest.revision,
+    crew: crew.id,
+    messageId,
+    confirmTeams: true,
+  };
+  assert.equal((await send({ ...retry, confirmTeams: false })).status, 409);
+  assert.equal((await send({ ...retry, crew: "Beta" })).status, 409);
+  assert.equal((await send(retry, "seller")).status, 403);
+  assert.equal((await send(retry, "second")).status, 409);
+  assert.equal((await send({ ...retry, messageId: randomUUID() })).status, 409);
+  assert.equal(outbox.teams.length, 2);
+  const results = await Promise.all([send(retry), send(retry)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(outbox.teams.length, 3);
+  assert.deepEqual(outbox.teams[0], outbox.teams[2]);
+  const saved = (await send()).trial;
+  assert.equal(saved.invitations[0].messages[0].notice, "sent");
+  assert.equal(saved.invitations[0].answerNotice, "failed");
+  assert.equal(
+    (await send({ ...retry, revision: saved.revision })).status,
+    409,
+  );
+  const success = await send({
+    ...retry,
+    revision: saved.revision,
+    messageId: undefined,
+  });
+  assert.equal(success.trial.invitations[0].answerNotice, "sent");
+  assert.equal(outbox.teams.length, 4);
+  assert.deepEqual(outbox.teams[1], outbox.teams[3]);
+  assert.equal(outbox.sms.length, sms);
+  assert.equal(outbox.email.length, email);
+  assert.deepEqual(
+    success.trial.invitations[0].answer,
+    latest.invitations[0].answer,
+  );
+  resetData();
 });
 
 test("Powrót po zalogowaniu dopuszcza tylko wewnętrzny adres pytania o montaż", async () => {

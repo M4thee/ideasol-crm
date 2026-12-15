@@ -24,15 +24,7 @@ const report = (stage, result) =>
 let stage = "setup";
 try {
   const { supabaseAdmin: db } = await import("../lib/supabase/admin.ts");
-  const { readGrantMicrosoftConnection } = await import(
-    "../lib/grants/microsoft-connection.ts"
-  );
-  const { GRANT_MICROSOFT_ACCOUNT: sender } = await import(
-    "../lib/grants/microsoft-account.ts"
-  );
-  const { refreshMicrosoftDelegatedAccessToken } = await import(
-    "../lib/microsoftGraph.ts"
-  );
+  const { getTeamsConnection } = await import("../lib/teamsConnection.ts");
   const recipient = "mateusz.rapczewski@ideasol.pl";
   stage = "comments";
   const query = await db
@@ -47,24 +39,13 @@ try {
         if (Object.hasOwn(counts, m.notice)) counts[m.notice]++;
   report(stage, query.error ? { available: false } : counts);
   stage = "connection";
-  const c = await readGrantMicrosoftConnection();
-  report(stage, {
-    connected: c?.accountLabel?.toLowerCase() === sender,
-    matchesSetting:
-      process.env.MICROSOFT_TEAMS_SENDER_EMAIL?.trim().toLowerCase() === sender,
+  const { accessToken, senderId } = await getTeamsConnection({
+    persist: false,
   });
-  if (c?.accountLabel?.toLowerCase() !== sender) throw new Error();
-  stage = "refresh";
-  const token = await refreshMicrosoftDelegatedAccessToken(c.refreshToken);
-  const scopes = (token.scope ?? "").split(" ").map((s) => s.split("/").pop());
-  report(stage, {
-    renewable: !!token.refresh_token,
-    canChat: scopes.includes("Chat.ReadWrite"),
-    canSend: scopes.includes("ChatMessage.Send"),
-  });
+  report(stage, { senderVerified: true, canChat: true, canSend: true });
   const read = async (path) => {
     const r = await fetch("https://graph.microsoft.com/v1.0/" + path, {
-      headers: { Authorization: "Bearer " + token.access_token },
+      headers: { Authorization: "Bearer " + accessToken },
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });
@@ -74,10 +55,6 @@ try {
     }
     return r.json();
   };
-  stage = "sender";
-  const me = await read("me?$select=id,userPrincipalName");
-  if (!me.id || me.userPrincipalName?.toLowerCase() !== sender)
-    throw new Error();
   stage = "recipient";
   const user = await read(
     "users/" +
@@ -86,7 +63,7 @@ try {
   );
   if (
     !user.id ||
-    me.id === user.id ||
+    senderId === user.id ||
     ![user.mail, user.userPrincipalName].some(
       (x) => x?.toLowerCase() === recipient,
     )
