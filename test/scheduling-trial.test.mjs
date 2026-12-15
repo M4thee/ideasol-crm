@@ -241,6 +241,20 @@ const payload = {
   earliest: "2099-04-04",
   crews: ["Alpha", "Beta"],
 };
+const installerOrigin = "https://instalator.ideasol.pl";
+const portalRequest = (body, cookie = "", origin = installerOrigin) =>
+  portal.POST(
+    new Request(installerOrigin + "/api/montaz", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: origin,
+        Cookie: cookie,
+      },
+      body: JSON.stringify(body),
+    }),
+  );
+const devices = new Map();
 const send = async (body, who = actor, equipment = false) => {
   const method = body ? "POST" : "GET";
   const request = new Request(
@@ -254,16 +268,22 @@ const send = async (body, who = actor, equipment = false) => {
       body: body ? JSON.stringify(body) : undefined,
     },
   );
-  const response =
-    who === "crew"
-      ? await portal.POST(request)
-      : await staff[method](request, {
-          params: Promise.resolve({ id: saleId }),
-        });
+  const response = await staff[method](request, {
+    params: Promise.resolve({ id: saleId }),
+  });
   return { status: response.status, ...(await response.json()) };
 };
-const open = (link, data = {}) =>
-  send({ action: "open", link, ...data }, "crew");
+// Simulate different browser profiles. Only tests explicitly reusing a tab send its cookie.
+const open = async (link, data = {}) => {
+  const response = await portalRequest(
+    { action: "open", link, ...data },
+    devices.get(data.session),
+  );
+  const body = await response.json();
+  const cookie = response.headers.get("set-cookie");
+  if (cookie && body.session) devices.set(body.session, cookie.split(";")[0]);
+  return { status: response.status, ...body };
+};
 const confirm = ({ trial, crews }) => ({
   action: "send",
   id: trial.id,
@@ -289,6 +309,7 @@ const advanceCooldown = (i) => {
   if (a) a.requests = a.requests.map((t) => t - 61000);
 };
 const resetData = () => {
+  devices.clear();
   rows[table] = [];
   for (const list of Object.values(outbox)) list.length = 0;
   failing.clear();
@@ -790,8 +811,8 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
     assert.equal(winner.view.spec.equipment.materials.source, "installer");
     assert.deepEqual((await login(1)).view, { result: "notSelected" });
     assert.equal(
-      (await open(links[0], { action: "view", session: alpha.session })).status,
-      401,
+      (await open(links[0], { action: "view", session: alpha.session })).result,
+      "selected",
     );
     assert.equal(
       (await open(links[0], { ...reply, session: winner.session })).status,
@@ -861,8 +882,8 @@ test("Pełen test dwóch ekip, izolacja, prywatna akceptacja i brak wysyłek", a
   }
 });
 
-test("Kod wygasa po pięciu minutach, dostęp po piętnastu, link pozostaje", async () => {
-  const { issue, verify, validSession } = await import(
+test("Kod wygasa po 5 minutach, dostęp po 8 godzinach lub 7 dniach, link pozostaje", async () => {
+  const { issue, verify, currentSession } = await import(
     "../lib/scheduling/access.ts"
   );
   const { access, code } = issue({ binding: "test", requests: [] }, 10000);
@@ -874,8 +895,153 @@ test("Kod wygasa po pięciu minutach, dostęp po piętnastu, link pozostaje", as
   ]);
   assert.equal(verify(access, code, 310000), null);
   const login = verify(access, code, 10001);
-  assert.equal(validSession(login.access, login.session, 10002), true);
-  assert.equal(validSession(login.access, login.session, 910001), false);
+  const hour = 3600000;
+  assert.ok(currentSession(login.access, login.session, 910001));
+  assert.ok(!currentSession(login.access, login.session, 10001 + 8 * hour));
+  const remembered = verify(access, code, 10001, true);
+  assert.ok(
+    currentSession(
+      remembered.access,
+      remembered.session,
+      10000 + 7 * 24 * hour,
+    ),
+  );
+  assert.ok(
+    !currentSession(
+      remembered.access,
+      remembered.session,
+      10001 + 7 * 24 * hour,
+    ),
+  );
+});
+
+test("Zapamiętane zaproszenie otwiera się w kolejnych kartach bez kolejnego SMS-a", async () => {
+  resetData();
+  const trial = await deliver(await send(payload));
+  const [link, other] = trial.invitations.map(
+    (c) => previewMessages(trial, c).link.split("#")[1],
+  );
+  const login = async (remember) => {
+    advanceCooldown(0);
+    assert.equal((await open(link, { action: "requestCode" })).status, 200);
+    const response = await portalRequest({
+      action: "verify",
+      link,
+      code: lastCode(),
+      remember,
+    });
+    assert.equal(response.status, 200);
+    const header = response.headers.get("set-cookie");
+    assert.match(
+      header,
+      /^__Host-montaz-[0-9a-f]+=([0-9a-f]{64}); Path=\/; Secure; HttpOnly; SameSite=Strict/,
+    );
+    if (remember) assert.match(header, /Max-Age=604800/);
+    else assert.doesNotMatch(header, /Max-Age|Expires/i);
+    assert.ok(!header.includes(link));
+    const data = await response.json();
+    const cookie = header.split(";")[0];
+    const raw = cookie.split("=")[1];
+    assert.ok(!JSON.stringify(data).includes(raw));
+    assert.ok(!JSON.stringify(rows[table]).includes(raw));
+    return { cookie, session: data.session };
+  };
+  const first = await login(true);
+  const count = outbox.sms.length;
+  for (const action of ["open", "requestCode", "open"]) {
+    const data = await (
+      await portalRequest({ action, link }, first.cookie)
+    ).json();
+    assert.equal(data.view.name, "Alpha");
+    assert.equal(data.session, first.session);
+    assert.ok(data.remainingMs > 6 * 86400000);
+  }
+  assert.equal(outbox.sms.length, count);
+  assert.equal(
+    (
+      await (
+        await portalRequest({ link: other, action: "open" }, first.cookie)
+      ).json()
+    ).view,
+    undefined,
+  );
+  assert.equal(
+    (await (await portalRequest({ link, action: "open" })).json()).view,
+    undefined,
+  );
+  const view = { action: "view", link, session: first.session };
+  assert.equal((await portalRequest(view)).status, 401);
+  assert.equal(
+    (await portalRequest(view, first.cookie, "https://other.invalid")).status,
+    403,
+  );
+  const second = await login(false);
+  assert.equal((await portalRequest(view, second.cookie)).status, 401);
+  assert.equal((await portalRequest(view, first.cookie)).status, 200);
+  const logout = await portalRequest(
+    { ...view, action: "logout" },
+    first.cookie,
+  );
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+  assert.equal((await portalRequest(view, first.cookie)).status, 401);
+  assert.equal(
+    (await portalRequest({ ...view, session: second.session }, second.cookie))
+      .status,
+    200,
+  );
+  const third = await login(true);
+  await login(true);
+  await login(true);
+  assert.equal(
+    (await portalRequest({ ...view, session: second.session }, second.cookie))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await portalRequest({ ...view, session: third.session }, third.cookie))
+      .status,
+    200,
+  );
+  const updated = (await send()).trial;
+  await send({
+    ...payload,
+    action: "edit",
+    id: trial.id,
+    revision: updated.revision,
+    rate: "3800",
+  });
+  assert.equal(
+    (await (await portalRequest({ link, action: "open" }, third.cookie)).json())
+      .view,
+    undefined,
+  );
+  const next = await login(true);
+  assert.equal(
+    (await portalRequest({ ...view, session: third.session }, next.cookie))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await portalRequest({ ...view, session: next.session }, next.cookie))
+      .status,
+    200,
+  );
+  resetData();
+});
+
+test("Równoczesne prośby o kod z dwóch kart powodują jedną wysyłkę", async () => {
+  resetData();
+  const trial = await deliver(await send(payload));
+  const link = previewMessages(trial, trial.invitations[0]).link.split("#")[1];
+  const count = outbox.sms.length;
+  const responses = await Promise.all(
+    [0, 1].map(() => open(link, { action: "requestCode" })),
+  );
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 429]);
+  assert.equal(outbox.sms.length, count + 1);
+  assert.ok((await open(link)).requested);
+  resetData();
 });
 
 test("Rozliczenie zgodnie z FV pomija kwotę ze sprzedaży również przy negocjacji", () => {

@@ -127,6 +127,7 @@ export type LoginInfo = {
   requested: boolean;
   retryAfter: number;
 };
+export const rememberedDays = 7;
 export function afterScheduling(status: string) {
   return (
     [

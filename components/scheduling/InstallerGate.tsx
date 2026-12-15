@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LoginInfo, PortalView } from "@/lib/scheduling/model";
-import { dayLabel } from "@/lib/scheduling/model";
+import { dayLabel, rememberedDays } from "@/lib/scheduling/model";
 import InstallerReply, { MessageHistory } from "./InstallerReply";
 import {
   card,
@@ -14,7 +14,9 @@ import {
   secondary,
 } from "./Shared";
 
-type Login = { session: string; view: PortalView };
+type Login = { session: string; remainingMs: number; view: PortalView };
+type Gate = LoginInfo | Login;
+
 async function portal<T>(
   action:
     | "open"
@@ -49,9 +51,11 @@ async function portal<T>(
 }
 
 export default function InstallerGate() {
+  const tabs = useRef<BroadcastChannel | null>(null);
   const [info, setInfo] = useState<LoginInfo | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
   const [code, setCode] = useState("");
+  const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [wait, setWait] = useState(0);
@@ -65,12 +69,13 @@ export default function InstallerGate() {
     window.addEventListener("hashchange", reload);
     window.addEventListener("pageshow", onPage);
     const opening = window.location.hash
-      ? portal<LoginInfo>("open")
+      ? portal<Gate>("open")
       : Promise.resolve(null);
     opening
       .then((data) => {
         if (!current) return;
         if (!data) return setNeedsLink(true);
+        if ("view" in data) return setLogin(data);
         setInfo(data);
         setWait(data.retryAfter);
       })
@@ -89,28 +94,43 @@ export default function InstallerGate() {
     return () => clearTimeout(timer);
   }, [wait, login]);
   const session = login?.session;
+  const remainingMs = login?.remainingMs;
   useEffect(() => {
-    if (!session) return;
-    const timer = setTimeout(() => window.location.reload(), 15 * 60 * 1000);
-    return () => clearTimeout(timer);
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("montaz:" + window.location.hash);
+    tabs.current = channel;
+    channel.onmessage = ({ data }) => {
+      if ((data === "logout" && session) || (data === "login" && !session))
+        window.location.reload();
+    };
+    return () => {
+      tabs.current = null;
+      channel.close();
+    };
   }, [session]);
   useEffect(() => {
-    if (!login || login.view.result !== "open") return;
+    if (!session || remainingMs === undefined) return;
+    const timer = setTimeout(() => window.location.reload(), remainingMs);
+    return () => clearTimeout(timer);
+  }, [session, remainingMs]);
+  useEffect(() => {
+    if (!login) return;
     const { session, view: current } = login;
     const refresh = async () => {
       if (document.hidden) return;
       try {
         const view = await portal<PortalView>("view", { session });
         setLogin((previous) =>
-          previous === login ? { session, view } : previous,
+          previous === login ? { ...login, view } : previous,
         );
       } catch {
         /* Keep the form during a temporary connection loss. */
       }
     };
-    const timer = current.messages.some((m) => !m.response)
-      ? window.setInterval(refresh, 20000)
-      : undefined;
+    const timer =
+      current.result === "open" && current.messages.some((m) => !m.response)
+        ? window.setInterval(refresh, 20000)
+        : undefined;
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(timer);
@@ -120,15 +140,25 @@ export default function InstallerGate() {
 
   async function submit(action: "requestCode" | "verify") {
     if (busy) return;
+    if (navigator.cookieEnabled === false) {
+      setError(
+        "Aby się zalogować, zezwól na pliki cookie dla tej strony i odśwież ją przed zamówieniem kodu.",
+      );
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      if (action === "requestCode") {
-        const data = await portal<LoginInfo>(action);
+      const data = await portal<Gate>(
+        action,
+        action === "verify" ? { code, remember } : {},
+      );
+      if ("view" in data) {
+        setLogin(data);
+        tabs.current?.postMessage("login");
+      } else {
         setInfo(data);
         setWait(data.retryAfter);
-      } else {
-        setLogin(await portal<Login>(action, { code }));
       }
       setCode("");
     } catch (e) {
@@ -149,13 +179,13 @@ export default function InstallerGate() {
         </p>
       </section>
     );
-  if (!info)
-    return (
-      <p className={card} role="status">
-        {error || "Sprawdzam link…"}
-      </p>
-    );
-  if (!login)
+  if (!login) {
+    if (!info)
+      return (
+        <p className={card} role="status">
+          {error || "Sprawdzam link…"}
+        </p>
+      );
     return (
       <section className={card + " space-y-5"}>
         <div>
@@ -196,6 +226,23 @@ export default function InstallerGate() {
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
               />
             </label>
+            <label className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-blue-700"
+              />
+              <span>
+                <strong>
+                  Zapamiętaj tę przeglądarkę na {rememberedDays} dni
+                </strong>
+                <span className="mt-1 block">
+                  Odznacz na wspólnym urządzeniu. W trybie prywatnym po
+                  zamknięciu okna możesz potrzebować nowego kodu.
+                </span>
+              </span>
+            </label>
             <button
               className={primary + " w-full"}
               disabled={busy || code.length !== 6}
@@ -222,6 +269,7 @@ export default function InstallerGate() {
         </button>
       </section>
     );
+  }
   const { view } = login;
   return (
     <>
@@ -282,6 +330,11 @@ export default function InstallerGate() {
           <MessageHistory messages={view.messages} />
         </section>
       ) : null}
+      {error && (
+        <p role="alert" className="text-sm font-bold text-red-700">
+          {error}
+        </p>
+      )}
       <button
         type="button"
         className={secondary}
@@ -290,10 +343,13 @@ export default function InstallerGate() {
           setBusy(true);
           try {
             await portal("logout", { session: login.session });
-          } catch {
-            /* Reload clears the in-memory token even when offline. */
-          } finally {
+            tabs.current?.postMessage("logout");
             window.location.reload();
+          } catch {
+            setError(
+              "Nie udało się potwierdzić wylogowania. Sprawdź połączenie i spróbuj ponownie.",
+            );
+            setBusy(false);
           }
         }}
       >

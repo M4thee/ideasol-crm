@@ -7,7 +7,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { grantsKey } from "../grants/secret";
-import type { Trial } from "./model";
+import { rememberedDays, type Trial } from "./model";
 
 type Challenge = {
   digest: string;
@@ -20,7 +20,9 @@ type Access = {
   binding: string;
   requests: number[];
   challenge?: Challenge;
+  // Old in-memory logins remain usable until their original 15-minute expiry.
   session?: Session;
+  sessions?: Session[];
 };
 export type ProtectedTrial = Trial & {
   access_state: Record<string, Access>;
@@ -28,7 +30,9 @@ export type ProtectedTrial = Trial & {
 };
 
 const minute = 60_000;
-export const sessionDuration = 15 * minute;
+const hour = 60 * minute;
+const deviceLimit = 3;
+export const sessionDuration = rememberedDays * 24 * hour;
 export function phoneBinding(trialId: string, crewId: string, phone: string) {
   return createHmac("sha256", grantsKey())
     .update("installation-live:" + trialId + ":" + crewId + ":" + phone)
@@ -84,7 +88,12 @@ export function issue(access: Access, now = Date.now()) {
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
-export function verify(access: Access, code: unknown, now = Date.now()) {
+export function verify(
+  access: Access,
+  code: unknown,
+  now = Date.now(),
+  remember = false,
+) {
   if (!hasCode(access, now) || !access.challenge) return null;
   if (
     typeof code !== "string" ||
@@ -109,29 +118,71 @@ export function verify(access: Access, code: unknown, now = Date.now()) {
     };
   }
   const session = randomBytes(32).toString("hex");
+  const expires = now + (remember ? sessionDuration : 8 * hour);
+  const active = (access.sessions ?? []).filter((s) => s.expires > now);
   return {
     access: {
       binding: access.binding,
       requests: access.requests,
-      session: { digest: digest(session), expires: now + sessionDuration },
+      sessions: [
+        ...active.slice(1 - deviceLimit),
+        { digest: digest(session), expires },
+      ],
     },
     session,
+    expires,
   };
 }
-export function validSession(
+function matches(entry: Session, value: string, now: number) {
+  if (entry.expires <= now || !/^[a-f0-9]{64}$/.test(value)) return false;
+  return timingSafeEqual(
+    Buffer.from(entry.digest, "hex"),
+    Buffer.from(digest(value), "hex"),
+  );
+}
+
+export function legacySession(access: Access, value: unknown) {
+  return (
+    !!access.session &&
+    typeof value === "string" &&
+    matches(access.session, value, Date.now())
+  );
+}
+
+export function currentSession(
   access: Access,
-  session: unknown,
+  value: string,
   now = Date.now(),
 ) {
-  if (
-    !access.session ||
-    access.session.expires <= now ||
-    typeof session !== "string" ||
-    !/^[a-f0-9]{64}$/.test(session)
-  )
-    return false;
-  return timingSafeEqual(
-    Buffer.from(access.session.digest, "hex"),
-    Buffer.from(digest(session), "hex"),
+  return access.sessions?.find((s) => matches(s, value, now));
+}
+
+// A tab must still be displaying the terms for the session it submits under.
+// This identifier cannot authorize a request without the HttpOnly cookie.
+export function sessionRef(value: string) {
+  return digest("montaz-tab:" + value).slice(0, 32);
+}
+
+function cookieName(token: string) {
+  return "__Host-montaz-" + digest(token).slice(0, 24);
+}
+
+export function readSession(request: Request, token: string) {
+  const key = cookieName(token) + "=";
+  return (
+    (request.headers.get("cookie") ?? "")
+      .split(";")
+      .map((item) => item.trim())
+      .find((item) => item.startsWith(key))
+      ?.slice(key.length) ?? ""
   );
+}
+
+export function sessionCookie(token: string, value: string, remember = false) {
+  const lifetime = !value
+    ? "; Max-Age=0"
+    : remember
+      ? `; Max-Age=${sessionDuration / 1000}`
+      : "";
+  return `${cookieName(token)}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict${lifetime}`;
 }

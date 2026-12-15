@@ -8,7 +8,11 @@ import {
   phoneBinding,
   issue,
   retryIn,
-  validSession,
+  currentSession,
+  legacySession,
+  readSession,
+  sessionCookie,
+  sessionRef,
   verify,
   type ProtectedTrial,
 } from "./access";
@@ -74,12 +78,12 @@ const denied = () =>
 
 export async function handle(
   request: Request,
-  action: (body: Payload) => Promise<unknown>,
+  action: (body: Payload, headers: Headers) => Promise<unknown>,
 ) {
-  const headers = {
+  const headers = new Headers({
     "Cache-Control": "private, no-store",
     "X-Robots-Tag": "noindex",
-  };
+  });
   try {
     let body: Payload = {};
     if (request.method !== "GET") {
@@ -93,7 +97,7 @@ export async function handle(
         throw new Failure(400, "Nieprawidłowe dane.");
       body = value;
     }
-    return Response.json(await action(body), { headers });
+    return Response.json(await action(body, headers), { headers });
   } catch (e) {
     if (e instanceof Failure || e instanceof TrialError)
       return Response.json(
@@ -714,7 +718,13 @@ async function saveAccess(
   return data as ProtectedTrial | null;
 }
 
-export async function crewTrial(body: Payload) {
+export async function crewTrial(
+  request: Request,
+  body: Payload,
+  headers: Headers,
+) {
+  if (request.headers.get("origin") !== new URL(request.url).origin)
+    throw denied();
   const link = typeof body.link === "string" ? body.link : "";
   const short = /^[A-Za-z0-9_-]{16}$/.test(link);
   const parts = link.split(".");
@@ -773,6 +783,21 @@ export async function crewTrial(body: Payload) {
       );
     const access = accessFor(trial, crew.id, phone);
     if (access.binding !== crew.phoneKey) throw unavailable();
+    const cookie = readSession(request, crew.token);
+    const activeSession = currentSession(access, cookie);
+    if (
+      activeSession &&
+      (body.action === "open" ||
+        body.action === "requestCode" ||
+        body.action === "verify")
+    ) {
+      // Another tab may already have verified this invitation.
+      return {
+        session: sessionRef(cookie),
+        remainingMs: activeSession.expires - Date.now(),
+        view: view(trial, crew),
+      };
+    }
     const mask = phone[2] + "** *** " + phone.slice(-3);
     if (body.action === "open") {
       return {
@@ -803,7 +828,8 @@ export async function crewTrial(body: Payload) {
       return { phone: mask, requested: true, retryAfter: retryIn(next) };
     }
     if (body.action === "verify") {
-      const result = verify(access, body.code);
+      const remember = body.remember === true;
+      const result = verify(access, body.code, Date.now(), remember);
       if (!result)
         throw new Failure(401, "Kod jest nieważny. Poproś o nowy kod.");
       const saved = await saveAccess(trial, crew.id, result.access);
@@ -815,18 +841,28 @@ export async function crewTrial(body: Payload) {
             ? "Nieprawidłowy kod. Spróbuj ponownie."
             : "Limit prób wyczerpany. Poproś o nowy kod.",
         );
+      headers.set(
+        "Set-Cookie",
+        sessionCookie(crew.token, result.session, remember),
+      );
       return {
-        session: result.session,
+        session: sessionRef(result.session),
+        remainingMs: result.expires - Date.now(),
         view: view(saved, saved.invitations.find((c) => c.id === crew.id)!),
       };
     }
-    if (!validSession(access, body.session))
+    const legacy = legacySession(access, body.session);
+    if (!legacy && (!activeSession || body.session !== sessionRef(cookie)))
       throw new Failure(401, "Zaloguj się ponownie kodem SMS.");
     if (body.action === "logout") {
-      if (
-        !(await saveAccess(trial, crew.id, { ...access, session: undefined }))
-      )
-        continue;
+      const next = legacy
+        ? { ...access, session: undefined }
+        : {
+            ...access,
+            sessions: access.sessions?.filter((s) => s !== activeSession),
+          };
+      if (!(await saveAccess(trial, crew.id, next))) continue;
+      if (!legacy) headers.set("Set-Cookie", sessionCookie(crew.token, ""));
       return { ok: true };
     }
     if (body.action === "view") return view(trial, crew);
