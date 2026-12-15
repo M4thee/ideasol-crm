@@ -63,6 +63,7 @@ export type CrewMessage = {
 export type Notice = "pending" | "sent" | "failed";
 export type StaffMessage = CrewMessage & {
   notice: Notice;
+  emailNotice?: Notice;
   responseBy?: string;
   sms?: Delivery;
 };
@@ -95,6 +96,7 @@ export type Invitation = Crew & {
   activated?: boolean;
   messages?: StaffMessage[];
   answerNotice?: Notice;
+  answerEmailNotice?: Notice;
 };
 export type Trial = {
   id: string;

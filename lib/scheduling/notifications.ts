@@ -5,6 +5,9 @@ import { sendTeamsDirectNotification } from "@/lib/microsoftTeams";
 import { TrialError, type Channel } from "./model";
 
 export const contact = "mateusz.rapczewski@ideasol.pl";
+const realizationMailbox = "realizacja@ideasol.pl";
+const crmOrigin = "https://crm.ideasol.pl";
+const replyLabel = "Otwórz zlecenie i odpowiedz ekipie";
 
 function escapeHtml(text: string) {
   return text
@@ -62,28 +65,56 @@ export async function sendInstallerSms(phone: string, message: string) {
     throw new Error("Brak potwierdzenia SMS.");
 }
 
+async function sendMail(
+  email: string,
+  subject: string,
+  text: string,
+  html: string,
+  replyTo?: string,
+) {
+  requireLive();
+  const options = mailbox();
+  const result = await nodemailer.createTransport(options).sendMail({
+    from: { name: "IdeaSol", address: options.auth.user },
+    to: { name: "", address: email },
+    replyTo,
+    subject,
+    text,
+    html,
+  });
+  if (!result.accepted?.length || result.rejected?.length)
+    throw new Error("Brak potwierdzenia e-maila.");
+}
+
 export async function sendInstallerMail(
   email: string,
   city: string,
   text: string,
   link: string,
 ) {
-  requireLive();
-  const options = mailbox();
   const url = escapeHtml(link);
   const html = escapeHtml(text)
     .replace(url, `<a href="${url}">${url}</a>`)
     .replaceAll("\n", "<br>");
-  const result = await nodemailer.createTransport(options).sendMail({
-    from: { name: "IdeaSol", address: options.auth.user },
-    to: { name: "", address: email },
-    replyTo: contact,
-    subject: "Zapytanie o montaż · " + city,
-    text,
-    html,
-  });
-  if (!result.accepted?.length || result.rejected?.length)
-    throw new Error("Brak potwierdzenia e-maila.");
+  await sendMail(email, "Zapytanie o montaż · " + city, text, html, contact);
+}
+
+export async function notifyRealization(
+  message: string,
+  saleId: string,
+  path?: string,
+) {
+  const url = crmOrigin + (path ?? `/sales/${saleId}`);
+  const label = path ? replyLabel : "Otwórz sprzedaż w CRM";
+  const subject = path
+    ? "Nowa wiadomość od ekipy montażowej"
+    : "Ekipa zgłosiła się do montażu";
+  await sendMail(
+    realizationMailbox,
+    subject,
+    `${message}\n\n${label}\n${url}`,
+    `<p>${escapeHtml(message).replaceAll("\n", "<br>")}</p><p><a href="${escapeHtml(url)}">${label}</a></p>`,
+  );
 }
 
 export async function notifyMateusz(message: string, path?: string) {
@@ -93,7 +124,7 @@ export async function notifyMateusz(message: string, path?: string) {
     message:
       escapeHtml(message) +
       (path
-        ? `\n\n<a href="https://crm.ideasol.pl${escapeHtml(path)}">Otwórz zlecenie i odpowiedz ekipie</a>`
+        ? `\n\n<a href="${crmOrigin}${escapeHtml(path)}">${replyLabel}</a>`
         : ""),
   });
   if (!result.messageId) throw new Error("Brak potwierdzenia Teams.");

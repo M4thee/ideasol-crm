@@ -18,6 +18,7 @@ import {
   sendInstallerMail,
   sendInstallerSms,
   notifyMateusz,
+  notifyRealization,
 } from "./notifications";
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import { saleDeviceNames } from "./prefill";
@@ -341,103 +342,54 @@ async function dispatch(
   return dashboard(saved, crews);
 }
 
-function questionText(trial: Trial, crew: Invitation, text: string) {
-  return `Wiadomość od ekipy ${crew.name} · ${trial.spec.postalCode} ${trial.spec.city}\n${text}`;
-}
-
 async function sendNotice(
   trial: ProtectedTrial,
   crew: Invitation,
+  saleId: string,
   message: string,
-  question?: { saleId: string; messageId: string },
+  messageId?: string,
 ) {
-  let notice: Notice = "sent";
-  try {
-    await notifyMateusz(
-      message,
-      question &&
-        questionPath(question.saleId, trial.id, crew.id, question.messageId),
-    );
-  } catch (error) {
-    notice = "failed";
-    // Graph errors can contain customer data. Record only the failure category.
+  const path = messageId && questionPath(saleId, trial.id, crew.id, messageId);
+  const [teams, email] = await Promise.allSettled([
+    notifyMateusz(message, path),
+    notifyRealization(message, saleId, path),
+  ]);
+  function status(channel: string, result: PromiseSettledResult<void>): Notice {
+    if (result.status === "fulfilled") return "sent";
+    // Never log addresses, credentials or message contents from provider errors.
+    const reason = result.reason;
     const code =
-      error instanceof Error ? error.message.match(/AADSTS\d+/)?.[0] : null;
+      reason instanceof Error ? reason.message.match(/AADSTS\d+/)?.[0] : null;
     console.error(
-      "[installer-teams]",
-      question ? "comment" : "interest",
+      channel,
+      messageId ? "comment" : "interest",
       code ?? "unconfirmed",
     );
+    return "failed";
   }
+  const notice = status("[installer-teams]", teams);
+  const emailNotice = status("[installer-email]", email);
   try {
-    return await recordReceipts(trial, (c) => {
+    await recordReceipts(trial, (c) => {
       if (c.token !== crew.token) return c;
-      if (question)
+      if (messageId)
         return {
           ...c,
           messages: c.messages?.map((m) =>
-            m.id === question.messageId ? { ...m, notice } : m,
+            m.id === messageId ? { ...m, notice, emailNotice } : m,
           ),
         };
       return c.answer?.at === crew.answer?.at
-        ? { ...c, answerNotice: notice }
+        ? { ...c, answerNotice: notice, answerEmailNotice: emailNotice }
         : c;
     });
   } catch {
-    // The reply is durable. Do not retry an external notification after an ambiguous result.
-    console.error("[installer-teams] receipt-not-saved");
-    return null;
+    // The reply is durable. Do not retry after an ambiguous result.
+    console.error("[installer-notifications] receipt-not-saved");
   }
 }
 
-async function retryNotice(
-  trial: ProtectedTrial,
-  saleId: string,
-  body: Payload,
-) {
-  const crew = trial.invitations.find((c) => c.id === body.crew);
-  if (!crew?.phoneKey || trial.choice || body.confirmTeams !== true)
-    throw conflict();
-  const question = crew.messages?.find((m) => m.id === body.messageId);
-  if (
-    body.messageId !== undefined
-      ? question?.notice !== "failed"
-      : crew.answerNotice !== "failed"
-  )
-    throw conflict();
-  const text = question
-    ? questionText(trial, crew, question.text)
-    : previewMessages(trial, crew).teams;
-  if (!text) throw conflict();
-  // Only an explicit retry can claim a failed notice. Never resubmit the crew decision or SMS.
-  const claimed = await update(trial, {
-    invitations: trial.invitations.map((c) => {
-      if (c.id !== crew.id) return c;
-      if (!question) return { ...c, answerNotice: "pending" };
-      return {
-        ...c,
-        messages: c.messages?.map((m) =>
-          m.id === question.id ? { ...m, notice: "pending" } : m,
-        ),
-      };
-    }),
-  });
-  if (!claimed) throw conflict();
-  const result = await sendNotice(
-    claimed,
-    crew,
-    text,
-    question && { saleId, messageId: question.id },
-  );
-  if (!result)
-    throw new Failure(
-      503,
-      "Nie udało się potwierdzić zapisu statusu Teams. Odśwież zlecenie.",
-    );
-  return result;
-}
-
-// A Teams link identifies one question. It grants no access to the organizer's dashboard.
+// An internal link identifies one question. It grants no access to the organizer's dashboard.
 async function manageQuestion(
   saleId: string,
   userId: string,
@@ -618,9 +570,6 @@ export async function manageTrial(
       409,
       "Trwa wysyłka wiadomości. Poczekaj na jej zakończenie.",
     );
-  if (body.action === "retryTeams") {
-    return dashboard(await retryNotice(trial, saleId, body), crews);
-  }
   if (body.action === "send") {
     if (trial.choice || body.confirmSend !== true) throw conflict();
     return dispatch(trial, crews, body.targets);
@@ -651,7 +600,13 @@ export async function manageTrial(
         ...crewInfo(c),
         token: old?.token ?? randomBytes(32).toString("hex"),
         answer: changed ? null : (old?.answer ?? null),
-        ...(changed ? { delivery: undefined, answerNotice: undefined } : {}),
+        ...(changed
+          ? {
+              delivery: undefined,
+              answerNotice: undefined,
+              answerEmailNotice: undefined,
+            }
+          : {}),
       };
     });
     // Keep throttles. A session that saw a different rate must not submit an old offer.
@@ -906,6 +861,7 @@ export async function crewTrial(body: Payload) {
         text,
         at: new Date(now).toISOString(),
         notice: "pending" as const,
+        emailNotice: "pending" as const,
       };
       const entry = { ...crew, messages: [...previous, note] };
       const saved = await update(trial, {
@@ -914,10 +870,8 @@ export async function crewTrial(body: Payload) {
         ),
       });
       if (!saved) continue;
-      await sendNotice(saved, entry, questionText(trial, crew, text), {
-        saleId: trial.sale_id,
-        messageId: id,
-      });
+      const message = `Wiadomość od ekipy ${crew.name} · ${trial.spec.postalCode} ${trial.spec.city}\n${text}`;
+      await sendNotice(saved, entry, trial.sale_id, message, id);
       return view(saved, entry);
     }
     if (body.action !== "reply") throw unavailable();
@@ -931,6 +885,7 @@ export async function crewTrial(body: Payload) {
       ...crew,
       answer,
       answerNotice: answer.interested ? ("pending" as const) : undefined,
+      answerEmailNotice: answer.interested ? ("pending" as const) : undefined,
     };
     const invitations = trial.invitations.map((c) =>
       c.id === crew.id ? entry : c,
@@ -938,7 +893,7 @@ export async function crewTrial(body: Payload) {
     const saved = await update(trial, { invitations });
     if (!saved) continue;
     const message = previewMessages(saved, entry).teams;
-    if (message) await sendNotice(saved, entry, message);
+    if (message) await sendNotice(saved, entry, trial.sale_id, message);
     return view(saved, entry);
   }
   throw new Failure(409, "Trwa zapisywanie zmian. Spróbuj ponownie.");

@@ -18,47 +18,38 @@ export function timestamp(at: string) {
   });
 }
 
-export function TeamsStatus({
-  status,
-  retry,
-  busy,
+export function NotificationStatus({
+  teams,
+  email,
 }: {
-  status?: Notice;
-  retry?: () => void;
-  busy?: boolean;
+  teams?: Notice;
+  email?: Notice;
 }) {
-  if (!status) return null;
+  if (!teams && !email) return null;
+  const labels = {
+    sent: "wysłano",
+    pending: "wysyłanie…",
+    failed: "brak potwierdzenia wysyłki",
+  };
   return (
-    <div className="flex flex-wrap items-center gap-2" role="status">
-      <span
-        className={
-          status === "sent"
-            ? "text-xs font-semibold text-teal-700 dark:text-teal-300"
-            : "text-xs font-semibold text-amber-800 dark:text-amber-300"
-        }
-      >
-        {status === "sent"
-          ? "Teams · wysłano prywatnie do Mateusza"
-          : status === "pending"
-            ? "Teams · oczekuje na potwierdzenie"
-            : "Teams · brak potwierdzenia wysyłki do Mateusza"}
-      </span>
-      {status === "failed" && retry && (
-        <button
-          type="button"
-          className={secondary}
-          disabled={busy}
-          onClick={() => {
-            if (
-              window.confirm(
-                "Ponowić prywatne powiadomienie do Mateusza w Teams? Ekipa nie otrzyma żadnej wiadomości.",
-              )
-            )
-              retry();
-          }}
-        >
-          Ponów w Teams
-        </button>
+    <div
+      className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold"
+      role="status"
+    >
+      {Object.entries({ Teams: teams, "E-mail do realizacji": email }).map(
+        ([label, status]) =>
+          status && (
+            <span
+              key={label}
+              className={
+                status === "sent"
+                  ? "text-teal-700 dark:text-teal-300"
+                  : "text-amber-800 dark:text-amber-300"
+              }
+            >
+              {label} · {labels[status]}
+            </span>
+          ),
       )}
     </div>
   );

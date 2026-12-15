@@ -1030,6 +1030,19 @@ test("Prywatne pytanie pozostawia decyzję otwartą i jest idempotentne także p
   );
   assert.equal(results[0].messages[0].text, comment.text.trim());
   assert.equal(results[0].messages[0].notice, undefined);
+  assert.doesNotMatch(JSON.stringify(results), /emailNotice|realizacja@|Teams/);
+  assert.equal(outbox.email.length, 3);
+  const mail = outbox.email[2];
+  assert.equal(mail.to.address, "realizacja@ideasol.pl");
+  assert.match(mail.subject, /wiadomość od ekipy/);
+  assert.match(mail.text, /Alpha/);
+  assert.ok(mail.text.includes(comment.text.trim()));
+  assert.match(mail.html, /&lt;teren&gt;/);
+  assert.doesNotMatch(mail.html, /<teren>/);
+  assert.equal(
+    (await send()).trial.invitations[0].messages[0].emailNotice,
+    "sent",
+  );
   assert.deepEqual(
     (await open(links[1], { action: "view", session: second })).messages,
     [],
@@ -1044,6 +1057,9 @@ test("Prywatne pytanie pozostawia decyzję otwartą i jest idempotentne także p
   assert.equal((await open(links[0], fail)).messages.length, 2);
   const draft = await send();
   assert.equal(draft.trial.invitations[0].messages[1].notice, "failed");
+  assert.equal(draft.trial.invitations[0].messages[1].emailNotice, "sent");
+  assert.equal(outbox.email.length, 4);
+  assert.ok(outbox.email[3].text.includes(fail.text));
   assert.equal(draft.trial.invitations[0].answer, null);
   assert.equal(outbox.teams.length, 2);
   failing.clear();
@@ -1066,6 +1082,14 @@ test("Prywatne pytanie pozostawia decyzję otwartą i jest idempotentne także p
   assert.equal(outbox.teams.length, 3);
   const latest = (await send()).trial;
   assert.equal(latest.invitations[0].answerNotice, "sent");
+  assert.equal(latest.invitations[0].answerEmailNotice, "sent");
+  assert.equal(outbox.email.length, 5);
+  const interest = outbox.email[4];
+  assert.equal(interest.to.address, "realizacja@ideasol.pl");
+  assert.match(interest.subject, /zgłosiła się/);
+  assert.match(interest.text, /FV instalatora/);
+  assert.ok(interest.text.includes("https://crm.ideasol.pl/sales/" + saleId));
+  assert.ok(links.every((link) => !interest.text.includes(link)));
   assert.equal(latest.invitations[0].messages.length, 2);
   assert.equal(
     (
@@ -1087,7 +1111,7 @@ test("Prywatne pytanie pozostawia decyzję otwartą i jest idempotentne także p
   resetData();
 });
 
-test("Link w Teams prowadzi do konkretnego pytania. Tylko właściwa ekipa dostaje odpowiedź i powiadomienie", async () => {
+test("Linki w Teams i mailu prowadzą do konkretnego pytania. Tylko właściwa ekipa dostaje odpowiedź i powiadomienie", async () => {
   resetData();
   const trial = await deliver(await send(payload));
   const links = trial.invitations.map((c) => previewMessages(trial, c).link);
@@ -1123,6 +1147,13 @@ test("Link w Teams prowadzi do konkretnego pytania. Tylko właściwa ekipa dosta
       messageId;
     assert.ok(teams.message.includes('href="' + link + '"'));
     assert.ok(!teams.message.includes(urls[i]));
+    const mail = outbox.email[2 + i];
+    assert.equal(mail.to.address, "realizacja@ideasol.pl");
+    assert.ok(mail.html.includes('href="' + link + '"'));
+    assert.ok(mail.text.includes(link));
+    assert.ok(mail.text.includes(comment.text));
+    assert.ok(!mail.text.includes("Pytanie " + (1 - i)));
+    assert.ok(urls.every((key) => !JSON.stringify(mail).includes(key)));
   }
   const ref = { action: "question", id: trial.id, crew: "Alpha", messageId };
   const staffView = await send(ref);
@@ -1245,74 +1276,78 @@ test("Link w Teams prowadzi do konkretnego pytania. Tylko właściwa ekipa dosta
   }
 });
 
-test("Ręczne ponowienie dotyczy tylko właściwego błędu Teams i nie powtarza wiadomości do ekipy", async () => {
+test("Awaria poczty nie blokuje Teams ani zapisu. Brak ręcznego ponowienia i danych wewnętrznych u ekipy", async () => {
   resetData();
   const trial = await deliver(await send(payload));
   const crew = trial.invitations[0];
   const link = previewMessages(trial, crew).link.split("#")[1];
   await open(link, { action: "requestCode" });
   const { session } = await open(link, { action: "verify", code: lastCode() });
-  const messageId = randomUUID();
-  failing.add("teams");
-  await open(link, {
+  const sms = outbox.sms.length;
+  const comment = {
     action: "comment",
-    messageId,
+    messageId: randomUUID(),
     session,
     text: "Czy jest dostęp do dachu?",
-  });
-  await open(link, {
-    action: "reply",
-    session,
-    interested: true,
-    dates: [payload.earliest],
-    rate: null,
-  });
-  failing.clear();
-  const latest = (await send()).trial;
-  const sms = outbox.sms.length,
-    email = outbox.email.length;
-  assert.equal(latest.invitations[0].messages[0].notice, "failed");
-  assert.equal(latest.invitations[0].answerNotice, "failed");
-  const retry = {
-    action: "retryTeams",
-    id: trial.id,
-    revision: latest.revision,
-    crew: crew.id,
-    messageId,
-    confirmTeams: true,
+    email: "wrong@example.invalid",
   };
-  assert.equal((await send({ ...retry, confirmTeams: false })).status, 409);
-  assert.equal((await send({ ...retry, crew: "Beta" })).status, 409);
-  assert.equal((await send(retry, "seller")).status, 403);
-  assert.equal((await send(retry, "second")).status, 409);
-  assert.equal((await send({ ...retry, messageId: randomUUID() })).status, 409);
-  assert.equal(outbox.teams.length, 2);
-  const results = await Promise.all([send(retry), send(retry)]);
-  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
-  assert.equal(outbox.teams.length, 3);
-  assert.deepEqual(outbox.teams[0], outbox.teams[2]);
-  const saved = (await send()).trial;
-  assert.equal(saved.invitations[0].messages[0].notice, "sent");
-  assert.equal(saved.invitations[0].answerNotice, "failed");
-  assert.equal(
-    (await send({ ...retry, revision: saved.revision })).status,
-    409,
-  );
-  const success = await send({
-    ...retry,
-    revision: saved.revision,
-    messageId: undefined,
-  });
-  assert.equal(success.trial.invitations[0].answerNotice, "sent");
-  assert.equal(outbox.teams.length, 4);
-  assert.deepEqual(outbox.teams[1], outbox.teams[3]);
-  assert.equal(outbox.sms.length, sms);
-  assert.equal(outbox.email.length, email);
-  assert.deepEqual(
-    success.trial.invitations[0].answer,
-    latest.invitations[0].answer,
-  );
-  resetData();
+  failing.add("email");
+  try {
+    assert.equal((await open(link, comment)).status, 200);
+    assert.equal((await open(link, comment)).messages.length, 1);
+    const reply = await open(link, {
+      action: "reply",
+      session,
+      interested: true,
+      dates: [payload.earliest],
+      rate: null,
+    });
+    assert.equal(reply.status, 200);
+    assert.doesNotMatch(
+      JSON.stringify(reply),
+      /notice|teams|realizacja@|failed/i,
+    );
+    const latest = (await send()).trial;
+    const c = latest.invitations[0];
+    assert.equal(c.messages[0].emailNotice, "failed");
+    assert.equal(c.messages[0].notice, "sent");
+    assert.equal(c.answerEmailNotice, "failed");
+    assert.equal(c.answerNotice, "sent");
+    assert.equal(outbox.teams.length, 2);
+    assert.equal(outbox.email.length, 4);
+    assert.ok(
+      outbox.email
+        .slice(2)
+        .every((m) => m.to.address === "realizacja@ideasol.pl"),
+    );
+    failing.add("teams");
+    const next = {
+      ...comment,
+      messageId: randomUUID(),
+      text: "Drugie pytanie",
+    };
+    assert.equal((await open(link, next)).status, 200);
+    const after = (await send()).trial;
+    const saved = after.invitations[0].messages[1];
+    assert.equal(saved.notice, "failed");
+    assert.equal(saved.emailNotice, "failed");
+    failing.clear();
+    assert.equal((await open(link, next)).messages.length, 2);
+    const stale = await send({
+      action: "retryTeams",
+      id: trial.id,
+      revision: after.revision,
+      crew: crew.id,
+      messageId: next.messageId,
+      confirmTeams: true,
+    });
+    assert.equal(stale.status, 404);
+    assert.equal(outbox.teams.length, 3);
+    assert.equal(outbox.email.length, 5);
+    assert.equal(outbox.sms.length, sms);
+  } finally {
+    resetData();
+  }
 });
 
 test("Powrót po zalogowaniu dopuszcza tylko wewnętrzny adres pytania o montaż", async () => {
