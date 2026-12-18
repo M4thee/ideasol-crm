@@ -4,6 +4,7 @@ export type SmsRequestProfile = {
   id: string;
   role: string;
   canAccessIncognito: boolean;
+  hasAccounting: boolean;
 };
 
 export async function requireSmsRequest(
@@ -25,20 +26,21 @@ export async function requireSmsRequest(
 
   const [{ data: profile, error: profileError }, { data: permission, error: permissionError }] =
     await Promise.all([
-      supabaseAdmin.from("profiles").select("id, role").eq("id", user.id).maybeSingle(),
+      supabaseAdmin.from("profiles").select("id, role, is_active").eq("id", user.id).maybeSingle(),
       supabaseAdmin
         .from("user_permissions")
-        .select("sms, incognito_sales")
+        .select("sms, incognito_sales, accounting_access")
         .eq("user_id", user.id)
         .maybeSingle(),
     ]);
 
-  if (profileError || permissionError || !profile || permission?.sms !== true) {
+  if (profileError || permissionError || !profile || profile.is_active === false || permission?.sms !== true) {
     return null;
   }
 
   return {
     id: profile.id,
+    hasAccounting: permission.accounting_access === "full",
     role: String(profile.role || "seller"),
     canAccessIncognito:
       profile.role === "admin" || permission?.incognito_sales === true,

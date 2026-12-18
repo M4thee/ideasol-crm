@@ -1,4 +1,5 @@
 import "server-only";
+import { accountingAccess, type Access } from "@/lib/accounting/model";
 
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -6,6 +7,7 @@ export type SaleAccountingRequestProfile = {
   id: string;
   role: string;
   hasRealizationAccess: boolean;
+  accounting: Access;
   canAccessIncognito: boolean;
 };
 
@@ -32,15 +34,15 @@ export async function requireSaleAccountingRequest(
 
   const [{ data: profile, error: profileError }, { data: permission, error: permissionError }] =
     await Promise.all([
-      supabaseAdmin.from("profiles").select("id, role").eq("id", user.id).maybeSingle(),
+      supabaseAdmin.from("profiles").select("id, role, is_active").eq("id", user.id).maybeSingle(),
       supabaseAdmin
         .from("user_permissions")
-        .select("realization, incognito_sales")
+        .select("realization, incognito_sales, accounting_access")
         .eq("user_id", user.id)
         .maybeSingle(),
     ]);
 
-  if (profileError || permissionError || !profile) return null;
+  if (profileError || permissionError || !profile || profile.is_active === false) return null;
 
   const hasRealizationAccess = permission?.realization === true;
   if (options.requireRealization && !hasRealizationAccess) return null;
@@ -49,6 +51,7 @@ export async function requireSaleAccountingRequest(
     id: profile.id,
     role: String(profile.role || "seller"),
     hasRealizationAccess,
+    accounting: accountingAccess(permission?.accounting_access),
     canAccessIncognito:
       profile.role === "admin" || permission?.incognito_sales === true,
   };

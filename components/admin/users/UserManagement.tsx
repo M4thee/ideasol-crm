@@ -1,5 +1,6 @@
 "use client";
 
+import { accountingAccess, roles as accountingRoles } from "@/lib/accounting/model";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ROLES,
@@ -639,6 +640,20 @@ export default function UserManagement(props: Props) {
                         }
                       />
                     </div>
+                  </Section>
+                  <Section title="Księgowość">
+                    <label className="block text-sm font-medium text-slate-600">
+                      Poziom dostępu
+                      <select className={input} value={draft.accounting_access || "none"}
+                        onChange={(e) => change({ accounting_access: accountingAccess(e.target.value) })}>
+                        {Object.entries(accountingRoles).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+                      </select>
+                    </label>
+                    <p className="mt-2 text-sm text-slate-600">
+                      {{none:"Moduł ukryty.",full:"Wpłaty, szkice, faktury, korekty i wysyłka.",
+                        limited:"Lista wystawionych faktur, pobranie i ponowna wysyłka duplikatu.",
+                        resend:"Tylko ponowna wysyłka duplikatu na e-mail klienta, bez listy i podglądu."}[draft.accounting_access || "none"]}
+                    </p>
                   </Section>
                   <Section title="Dotacje">
                     <div className="grid gap-3 sm:grid-cols-2">

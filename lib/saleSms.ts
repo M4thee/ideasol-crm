@@ -328,3 +328,9 @@ export function buildInstallationReminderMessage(
 
   return `Dzień dobry. Przypominamy, że w dniu jutrzejszym odbędzie się montaż do umowy nr ${context.contractNumber}. Montaż realizuje firma ${context.installerCompanyName}. W razie nagłej zmiany planów prosimy o kontakt pod nr infolinii ${IDEASOL_HOTLINE}${installerContact}. Pozdrawiamy, Zespół IdeaSol.`;
 }
+
+export function financialSms(template: SmsTemplateDefinition) {
+  const fields = ["contract_value", "deposit_amount", "outstanding_amount", "paid_total"];
+  return /^(deposit_reminder|payment_)/.test(template.type) ||
+    [...template.requiredFields, ...getSmsTemplatePlaceholders(template.messageTemplate)].some(key => fields.includes(key));
+}

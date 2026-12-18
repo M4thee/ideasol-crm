@@ -1,272 +1,129 @@
-import { NextResponse } from "next/server";
+import { trial } from "@/lib/accounting/trial";
+import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import {
-  canAccessSaleForAccounting,
-  requireSaleAccountingRequest,
-} from "@/lib/auth/requireSaleAccountingRequest";
-import { isValidDateOnly } from "@/lib/polishDateTime";
-import { supabaseAdmin } from "@/lib/supabase/admin";
+  authorize,
+  fail,
+  loadBook,
+  invoiceList,
+  json,
+  unavailable,
+  uuid,
+  deliveryEnabled,
+  type Context,
+} from "@/lib/accounting/server";
+import { draftIssues, readDraft } from "@/lib/accounting/model";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-type RouteContext = { params: Promise<{ id: string }> };
-type InvoiceType = "advance" | "final" | "correction";
-
-const INVOICE_TYPES = new Set<InvoiceType>(["advance", "final", "correction"]);
-
-async function loadAccessibleSale(request: Request, saleId: string, requireRealization = false) {
-  const profile = await requireSaleAccountingRequest(request, { requireRealization });
-  if (!profile) {
-    return {
-      response: NextResponse.json(
-        {
-          ok: false,
-          error: requireRealization
-            ? "Brak uprawnienia Realizacja."
-            : "Sesja wygasła lub użytkownik nie istnieje.",
-        },
-        { status: requireRealization ? 403 : 401 }
-      ),
-    };
-  }
-
-  const { data: sale, error: saleError } = await supabaseAdmin
-    .from("sales")
-    .select("id, seller_id, contract_value, deposit_amount, contract_number, public_id, sale_public_id, is_incognito")
-    .eq("id", saleId)
-    .maybeSingle();
-
-  if (saleError || !sale) {
-    return {
-      response: NextResponse.json(
-        { ok: false, error: "Nie znaleziono sprzedaży." },
-        { status: 404 }
-      ),
-    };
-  }
-
-  const canAccess = await canAccessSaleForAccounting({
-    userId: profile.id,
-    role: profile.role,
-    sellerId: sale.seller_id,
-    isIncognito: sale.is_incognito,
-    canAccessIncognito: profile.canAccessIncognito,
-  });
-
-  if (!canAccess) {
-    return {
-      response: NextResponse.json(
-        { ok: false, error: "Nie masz dostępu do tej sprzedaży." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { profile, sale };
-}
-
-export async function GET(request: Request, context: RouteContext) {
+export async function GET(request: Request, { params }: Context) {
   try {
-    const { id: saleId } = await context.params;
-    const access = await loadAccessibleSale(request, saleId);
-    if ("response" in access) return access.response;
-
-    const [paymentsResponse, invoicesResponse] = await Promise.all([
-      supabaseAdmin
-        .from("customer_payments")
-        .select("id, amount, paid_at, note, created_at")
-        .eq("sale_id", saleId)
-        .order("paid_at", { ascending: false })
-        .order("created_at", { ascending: false }),
-      supabaseAdmin
-        .from("sale_invoices")
-        .select(
-          "id, invoice_type, invoice_number, gross_amount, issued_at, status, ksef_status, correction_of_invoice_id, note, created_at"
-        )
-        .eq("sale_id", saleId)
-        .order("issued_at", { ascending: false })
-        .order("created_at", { ascending: false }),
-    ]);
-
-    if (paymentsResponse.error) {
-      throw new Error(`Nie udało się pobrać wpłat: ${paymentsResponse.error.message}`);
-    }
-
-    if (invoicesResponse.error) {
-      throw new Error(`Nie udało się pobrać faktur: ${invoicesResponse.error.message}`);
-    }
-
-    const payments = paymentsResponse.data || [];
-    const invoices = invoicesResponse.data || [];
-    const paidTotal = payments.reduce(
-      (sum, payment) => sum + Number(payment.amount || 0),
-      0
-    );
-    const contractValue =
-      access.sale.contract_value === null ? null : Number(access.sale.contract_value);
-
-    return NextResponse.json({
-      ok: true,
-      data: {
-        contractValue,
-        depositAmount:
-          access.sale.deposit_amount === null ? null : Number(access.sale.deposit_amount),
-        paidTotal,
-        outstandingAmount:
-          contractValue === null ? null : Math.max(contractValue - paidTotal, 0),
-        invoiceIssued: invoices.some((invoice) => invoice.status === "issued_local"),
-        canManage: access.profile.hasRealizationAccess,
-        payments,
-        invoices,
-      },
-    });
-  } catch (error) {
-    console.error("Błąd odczytu księgowości sprzedaży", error);
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Nie udało się pobrać danych księgowych.",
-      },
-      { status: 500 }
-    );
+    const s = await authorize(request, (await params).id, "open");
+    if (!s) return fail("Brak dostępu do księgowości tej sprzedaży.", 403);
+    if (s.trial) return await trial(s, "read");
+    const role = s.profile.accounting;
+    if (role === "resend")
+      return json({ role, deliveryEnabled: s.eligible && deliveryEnabled() });
+    if (role === "limited")
+      return json({
+        role,
+        invoices: await invoiceList(s),
+        deliveryEnabled: s.eligible && deliveryEnabled(),
+      });
+    return json(await loadBook(s));
+  } catch {
+    return unavailable();
   }
 }
 
-export async function POST(request: Request, context: RouteContext) {
+// No local invoice creation. Only a reviewed provider response may enter sale_invoices.
+export async function POST(request: Request, { params }: Context) {
   try {
-    const { id: saleId } = await context.params;
-    const access = await loadAccessibleSale(request, saleId, true);
-    if ("response" in access) return access.response;
-
-    const body = (await request.json()) as {
-      invoiceType?: InvoiceType;
-      invoiceNumber?: string;
-      grossAmount?: number | string;
-      issuedAt?: string;
-      correctionOfInvoiceId?: string | null;
-      note?: string;
-    };
-
-    const invoiceType = body.invoiceType;
-    const invoiceNumber = String(body.invoiceNumber || "").trim();
-    const grossAmount = Number(
-      String(body.grossAmount ?? "").replace(/\s/g, "").replace(",", ".")
-    );
-    const issuedAt = String(body.issuedAt || "").trim();
-    const correctionOfInvoiceId = String(body.correctionOfInvoiceId || "").trim() || null;
-    const note = String(body.note || "").trim();
-
-    if (!invoiceType || !INVOICE_TYPES.has(invoiceType)) {
-      return NextResponse.json(
-        { ok: false, error: "Wybierz poprawny rodzaj faktury." },
-        { status: 400 }
+    const s = await authorize(request, (await params).id, "manage");
+    if (!s) return fail("Brak pełnego dostępu do księgowości.", 403);
+    if (s.trial)
+      return await trial(s, "document", await request.json().catch(() => null));
+    if (!s.eligible)
+      return fail(
+        "Fakturowanie obejmuje nowe sprzedaże i umowy od 01.01.2027.",
+        409,
       );
-    }
-
-    if (!invoiceNumber || invoiceNumber.length > 100) {
-      return NextResponse.json(
-        { ok: false, error: "Podaj numer faktury (maksymalnie 100 znaków)." },
-        { status: 400 }
-      );
-    }
-
-    const amountIsValid =
-      Number.isFinite(grossAmount) &&
-      grossAmount !== 0 &&
-      Math.abs(grossAmount) <= 10_000_000 &&
-      (invoiceType === "correction" || grossAmount > 0);
-
-    if (!amountIsValid) {
-      return NextResponse.json(
-        { ok: false, error: "Podaj poprawną kwotę brutto faktury." },
-        { status: 400 }
-      );
-    }
-
-    if (!isValidDateOnly(issuedAt)) {
-      return NextResponse.json(
-        { ok: false, error: "Podaj poprawną datę wystawienia." },
-        { status: 400 }
-      );
-    }
-
-    if (note.length > 1000) {
-      return NextResponse.json(
-        { ok: false, error: "Notatka może mieć maksymalnie 1000 znaków." },
-        { status: 400 }
-      );
-    }
-
-    if (invoiceType === "correction") {
-      if (!correctionOfInvoiceId) {
-        return NextResponse.json(
-          { ok: false, error: "Wybierz fakturę korygowaną." },
-          { status: 400 }
-        );
-      }
-
-      const { data: correctedInvoice, error: correctedInvoiceError } = await supabaseAdmin
-        .from("sale_invoices")
+    const body = await request.json().catch(() => null);
+    if (body?.trialRevision != null)
+      return fail("Wybierz sprzedaż testową.", 409);
+    if (!body || !["save", "delete", "preview"].includes(body.action))
+      return fail("Wystawianie wymaga połączenia z wFirma.", 409);
+    if (body.id != null && (!uuid(body.id) || !Number.isInteger(body.revision)))
+      return fail("Nieprawidłowa wersja szkicu.");
+    const saleId = s.sale.id;
+    if (body.action === "delete") {
+      if (!uuid(body.id)) return fail("Wybierz szkic.");
+      const { data, error } = await db
+        .from("accounting_drafts")
+        .delete()
+        .eq("sale_id", saleId)
+        .eq("id", body.id)
+        .eq("revision", body.revision)
         .select("id")
-        .eq("id", correctionOfInvoiceId)
-        .eq("sale_id", saleId)
         .maybeSingle();
+      if (error) throw error;
+      return data
+        ? json({ ok: true })
+        : fail("Szkic zmienił się. Odśwież widok.", 409);
+    }
+    const draft = readDraft(body.draft);
+    if (!draft) return fail("Sprawdź dane szkicu.");
+    const book = await loadBook(s);
+    const errors = draftIssues(draft, book, body.id);
+    if (errors.length) return fail(errors.join(" "));
+    if (body.action === "preview") {
+      const { renderInvoicePreview } = await import("@/lib/accounting/pdf");
+      const { IDEASOL_BANK_ACCOUNT, IDEASOL_INCOGNITO_BANK_ACCOUNT } =
+        await import("@/lib/saleSms");
 
-      if (correctedInvoiceError || !correctedInvoice) {
-        return NextResponse.json(
-          { ok: false, error: "Nie znaleziono faktury korygowanej w tej sprzedaży." },
-          { status: 400 }
-        );
-      }
-    } else if (correctionOfInvoiceId) {
-      return NextResponse.json(
-        { ok: false, error: "Powiązanie z fakturą źródłową dotyczy wyłącznie korekty." },
-        { status: 400 }
+      const bytes = await renderInvoicePreview(draft, {
+        bank: s.sale.is_incognito
+          ? IDEASOL_INCOGNITO_BANK_ACCOUNT
+          : IDEASOL_BANK_ACCOUNT,
+        invoices: book.invoices,
+        payments: book.payments,
+        correctionNumber: book.invoices.find((i) => i.id === draft.sourceId)
+          ?.invoice_number,
+      });
+      return new Response(new Uint8Array(bytes), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Cache-Control": "private, no-store",
+          "Content-Disposition": 'inline; filename="szkic.pdf"',
+        },
+      });
+    }
+    const values = {
+      payload: draft,
+      invoice_type: draft.kind,
+      payment_id: draft.paymentId || null,
+      source_invoice_id: draft.sourceId || null,
+      updated_by: s.profile.id,
+      updated_at: new Date().toISOString(),
+    };
+    const table = db.from("accounting_drafts");
+    const op = body.id
+      ? table
+          .update({ ...values, revision: body.revision + 1 })
+          .eq("sale_id", saleId)
+          .eq("id", body.id)
+          .eq("revision", body.revision)
+      : table.insert({ ...values, sale_id: saleId });
+    const { data, error } = await op.select("id,revision").maybeSingle();
+    if (error?.code === "23505")
+      return fail(
+        "Szkic dla tej wpłaty lub rozliczenia już istnieje. Odśwież widok.",
+        409,
       );
-    }
-
-    const { data: invoice, error: invoiceError } = await supabaseAdmin
-      .from("sale_invoices")
-      .insert({
-        sale_id: saleId,
-        invoice_type: invoiceType,
-        invoice_number: invoiceNumber,
-        gross_amount: grossAmount,
-        issued_at: issuedAt,
-        status: "issued_local",
-        ksef_status: "not_integrated",
-        correction_of_invoice_id: correctionOfInvoiceId,
-        note: note || null,
-        created_by: access.profile.id,
-      })
-      .select(
-        "id, invoice_type, invoice_number, gross_amount, issued_at, status, ksef_status, correction_of_invoice_id, note, created_at"
-      )
-      .single();
-
-    if (invoiceError) {
-      if (invoiceError.code === "23505") {
-        return NextResponse.json(
-          { ok: false, error: "Faktura o tym numerze jest już zapisana." },
-          { status: 409 }
-        );
-      }
-      throw new Error(`Nie udało się zapisać faktury: ${invoiceError.message}`);
-    }
-
-    return NextResponse.json({ ok: true, invoice }, { status: 201 });
-  } catch (error) {
-    console.error("Błąd zapisu faktury sprzedaży", error);
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          error instanceof Error ? error.message : "Nie udało się zapisać faktury.",
-      },
-      { status: 500 }
-    );
+    if (error) throw error;
+    return data
+      ? json(data)
+      : fail("Szkic zmienił się w innym oknie. Odśwież widok.", 409);
+  } catch {
+    return unavailable();
   }
 }

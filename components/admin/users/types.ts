@@ -32,6 +32,7 @@ export type Profile = {
   ideasign_send_access: boolean;
   custom_mode_access: boolean;
   arimr_calculator_access: boolean;
+  accounting_access: import("@/lib/accounting/model").Access;
   grants_access: boolean;
   grants_view_access: boolean;
   incognito_sales_access: boolean;

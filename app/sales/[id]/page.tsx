@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import dynamic from "next/dynamic";
+import { accountingAccess } from "@/lib/accounting/model";
+const AccountingPanel = dynamic(() => import("@/components/accounting/AccountingPanel"));
 import SaleSmsPanel from "@/components/sms/SaleSmsPanel";
 import ScheduleTrial from "@/components/scheduling/ScheduleTrial";
 import { afterScheduling, canSchedule } from "@/lib/scheduling/model";
@@ -318,7 +321,7 @@ function formatEstimatedGenerationTime(seconds: number | null) {
 }
 
 
-type ActiveTab = "sale" | "documents" | "financial" | "notes" | "sms";
+type ActiveTab = "accounting" | "sale" | "documents" | "financial" | "notes" | "sms";
 
 type UserRole = "owner" | "admin" | "manager" | "seller" | "cc" | null;
 
@@ -494,9 +497,10 @@ export default function SalePage() {
   const [contractValueInput, setContractValueInput] = useState("");
   const [marginValueInput, setMarginValueInput] = useState("");
   const [soldItemsInput, setSoldItemsInput] = useState("");
-  const [activeTab, setActiveTab] = useState<ActiveTab>("sale");
+  const [activeTab, setActiveTab] = useState<ActiveTab>(searchParams.get("tab")==="accounting"?"accounting":"sale");
   const [currentUserRole, setCurrentUserRole] = useState<UserRole>(null);
   const [hasRealizationAccess, setHasRealizationAccess] = useState(false);
+  const [hasAccountingAccess, setHasAccountingAccess] = useState(false);
   const [hasSmsAccess, setHasSmsAccess] = useState(false);
 
   const [showInstallationOrderModal, setShowInstallationOrderModal] = useState(false);
@@ -632,7 +636,7 @@ export default function SalePage() {
 
       const { data: permissionData, error: permissionError } = await supabase
         .from("user_permissions")
-        .select("realization, sms")
+        .select("realization, sms, accounting_access")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -642,10 +646,14 @@ export default function SalePage() {
 
       resolvedRealizationAccess = Boolean(permissionData?.realization);
       setHasRealizationAccess(resolvedRealizationAccess);
+      setHasAccountingAccess(accountingAccess(permissionData?.accounting_access) !== "none");
+      if (accountingAccess(permissionData?.accounting_access)==="none") setActiveTab(t=>t==="accounting"?"sale":t);
       setHasSmsAccess(Boolean(permissionData?.sms));
 
     } else {
       setHasRealizationAccess(false);
+      setHasAccountingAccess(false);
+      setActiveTab(t=>t==="accounting"?"sale":t);
       setHasSmsAccess(false);
     }
 
@@ -1931,6 +1939,12 @@ export default function SalePage() {
                 Notatki
               </button>
 
+              {hasAccountingAccess && (
+                <button type="button" onClick={() => setActiveTab("accounting")}
+                  className={`px-4 py-2 rounded-xl font-semibold whitespace-nowrap ${activeTab === "accounting" ? "bg-blue-800 text-white" : "bg-blue-50 text-blue-800"}`}>
+                  Księgowość
+                </button>
+              )}
               {hasSmsAccess ? (
                 <button
                   type="button"
@@ -1946,6 +1960,7 @@ export default function SalePage() {
             </div>
 
             <div className="p-6 space-y-6">
+              {activeTab === "accounting" && hasAccountingAccess && <AccountingPanel key={sale.id} sales={[sale]} />}
               {activeTab === "sale" && (
                 <>
                   <div className="flex items-center justify-between gap-4 flex-wrap">

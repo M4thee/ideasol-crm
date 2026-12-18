@@ -5,14 +5,6 @@ import { supabase } from "@/lib/supabase";
 import type { SaleSmsTemplate, SaleSmsTemplateType } from "@/lib/saleSms";
 import ManualSmsComposer from "@/components/sms/ManualSmsComposer";
 
-type Payment = {
-  id: string;
-  amount: number;
-  paid_at: string;
-  note: string | null;
-  created_at: string;
-};
-
 type SmsHistoryItem = {
   id: string;
   message_type: string;
@@ -29,28 +21,15 @@ type SmsModuleData = {
     client: string;
   };
   contractNumber: string;
-  contractValue: number | null;
-  depositAmount: number | null;
-  paidTotal: number;
-  outstandingAmount: number | null;
   installationDate: string | null;
   installationTime: string | null;
   installer: { company_name?: string | null } | null;
-  payments: Payment[];
   templates: SaleSmsTemplate[];
   templateSentCounts: Record<SaleSmsTemplateType, number>;
   history: SmsHistoryItem[];
 };
 
 type SmsRecipientSource = "sale" | "client";
-
-function formatMoney(value: number | null) {
-  if (value === null || !Number.isFinite(value)) return "Brak danych";
-  return `${value.toLocaleString("pl-PL", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} zł`;
-}
 
 function templateCardClass(tone: SaleSmsTemplate["tone"]) {
   if (tone === "danger") return "border-red-200 bg-red-50";
@@ -83,12 +62,6 @@ export default function SaleSmsPanel({
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [sendingType, setSendingType] = useState<SaleSmsTemplateType | null>(null);
-  const [showPaymentForm, setShowPaymentForm] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState("");
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [paymentNote, setPaymentNote] = useState("");
-  const [savingPayment, setSavingPayment] = useState(false);
-
   const getAccessToken = useCallback(async () => {
     const {
       data: { session },
@@ -128,43 +101,6 @@ export default function SaleSmsPanel({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadModule();
   }, [loadModule]);
-
-  async function addPayment(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSavingPayment(true);
-    setStatus("");
-
-    try {
-      const accessToken = await getAccessToken();
-      if (!accessToken) throw new Error("Sesja wygasła. Zaloguj się ponownie.");
-
-      const response = await fetch(`/api/sales/${saleId}/payments`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          amount: paymentAmount,
-          paidAt: paymentDate,
-          note: paymentNote,
-        }),
-      });
-      const result = await response.json();
-
-      if (!response.ok) throw new Error(result.error || "Nie udało się zapisać wpłaty.");
-
-      setPaymentAmount("");
-      setPaymentNote("");
-      setShowPaymentForm(false);
-      await loadModule();
-      setStatus("Wpłata klienta została zapisana, a saldo przeliczone.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Nie udało się zapisać wpłaty.");
-    } finally {
-      setSavingPayment(false);
-    }
-  }
 
   async function sendSms(template: SaleSmsTemplate) {
     if (!window.confirm("Czy na pewno chcesz wysłać SMS?")) return;
@@ -237,76 +173,7 @@ export default function SaleSmsPanel({
             ) : null}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowPaymentForm((current) => !current)}
-          className="rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700"
-        >
-          {showPaymentForm ? "Anuluj dodawanie" : "Dodaj wpłatę klienta"}
-        </button>
       </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          ["Wartość umowy", formatMoney(data.contractValue)],
-          ["Zaliczka", formatMoney(data.depositAmount)],
-          ["Wpłacono", formatMoney(data.paidTotal)],
-          ["Pozostało", formatMoney(data.outstandingAmount)],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-400">{label}</p>
-            <p className="mt-1 text-lg font-black text-slate-950">{value}</p>
-          </div>
-        ))}
-      </div>
-
-      {showPaymentForm ? (
-        <form onSubmit={addPayment} className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
-          <h4 className="font-black text-emerald-950">Nowa wpłata klienta</h4>
-          <div className="mt-4 grid gap-4 md:grid-cols-3">
-            <label className="text-sm font-bold text-slate-700">
-              Kwota wpłaty *
-              <input
-                type="text"
-                inputMode="decimal"
-                value={paymentAmount}
-                onChange={(event) => setPaymentAmount(event.target.value)}
-                placeholder="np. 5000,00"
-                required
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-medium text-slate-950 outline-none focus:border-emerald-500"
-              />
-            </label>
-            <label className="text-sm font-bold text-slate-700">
-              Data wpłaty *
-              <input
-                type="date"
-                value={paymentDate}
-                onChange={(event) => setPaymentDate(event.target.value)}
-                required
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-medium text-slate-950 outline-none focus:border-emerald-500"
-              />
-            </label>
-            <label className="text-sm font-bold text-slate-700">
-              Notatka
-              <input
-                type="text"
-                value={paymentNote}
-                onChange={(event) => setPaymentNote(event.target.value)}
-                maxLength={500}
-                placeholder="np. przelew bankowy"
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-medium text-slate-950 outline-none focus:border-emerald-500"
-              />
-            </label>
-          </div>
-          <button
-            type="submit"
-            disabled={savingPayment}
-            className="mt-4 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
-          >
-            {savingPayment ? "Zapisywanie..." : "Zapisz wpłatę"}
-          </button>
-        </form>
-      ) : null}
 
       {status ? (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">
@@ -436,25 +303,6 @@ export default function SaleSmsPanel({
             </div>
           </section>
         ) : null}
-      </div>
-
-      <div>
-        <h4 className="font-black text-slate-950">Zarejestrowane wpłaty</h4>
-        <div className="mt-3 space-y-2">
-          {data.payments.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">Brak zapisanych wpłat.</p>
-          ) : (
-            data.payments.map((payment) => (
-              <div key={payment.id} className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <span className="font-bold text-slate-900">{formatMoney(Number(payment.amount))}</span>
-                <span className="text-sm text-slate-500">
-                  {new Date(`${payment.paid_at}T00:00:00`).toLocaleDateString("pl-PL")}
-                  {payment.note ? ` · ${payment.note}` : ""}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
       </div>
 
       <div>

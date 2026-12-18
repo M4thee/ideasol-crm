@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { canAccessSaleForSms, requireSmsRequest } from "@/lib/auth/requireSmsRequest";
 import {
   buildSaleSmsTemplates,
+  financialSms,
   type SmsTemplateDefinition,
   type SmsTemplateCategory,
   type SmsTemplateRequiredField,
@@ -24,6 +25,7 @@ type JsonRecord = Record<string, unknown>;
 type SmsRecipientSource = "sale" | "client";
 
 function numberValue(value: unknown) {
+  if (value == null || value === "") return null;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   const parsed = Number(String(value ?? "").replace(/\s/g, "").replace(",", "."));
   return Number.isFinite(parsed) ? parsed : null;
@@ -55,7 +57,7 @@ function wasDeliveredToIntendedRecipient(providerResponse: unknown) {
   );
 }
 
-async function loadSaleSmsData(saleId: string) {
+async function loadSaleSmsData(saleId: string, hasAccounting: boolean) {
   const { data: sale, error: saleError } = await supabaseAdmin
     .from("sales")
     .select(
@@ -85,12 +87,10 @@ async function loadSaleSmsData(saleId: string) {
             .eq("id", sale.client_id)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
-      supabaseAdmin
+      hasAccounting ? supabaseAdmin
         .from("customer_payments")
-        .select("id, amount, paid_at, note, created_by, created_at")
-        .eq("sale_id", saleId)
-        .order("paid_at", { ascending: false })
-        .order("created_at", { ascending: false }),
+        .select("amount")
+        .eq("sale_id", saleId) : Promise.resolve({ data: [], error: null }),
       sale.installation_installer_id
         ? supabaseAdmin
             .from("installers")
@@ -174,8 +174,9 @@ async function loadSaleSmsData(saleId: string) {
       sortOrder: template.sort_order,
     })
   );
+  const availableTemplates = templateDefinitions.filter(template => hasAccounting || !financialSms(template));
   const templateTypes = new Set(
-    templateDefinitions.map((template) => template.type)
+    availableTemplates.map((template) => template.type)
   );
   const clientTemplateHistoryResponse = sale.client_id && templateTypes.size > 0
     ? await supabaseAdmin
@@ -213,7 +214,7 @@ async function loadSaleSmsData(saleId: string) {
       installerPhone: installer?.phone || null,
       isIncognito: sale.is_incognito === true,
     },
-    templateDefinitions
+    availableTemplates
   ).map((template) => ({
     ...template,
     message: removePolishDiacritics(template.message),
@@ -248,14 +249,12 @@ async function loadSaleSmsData(saleId: string) {
       client: clientRecipientPhone,
     },
     contractNumber,
-    contractValue,
-    depositAmount: numberValue(sale.deposit_amount),
-    paidTotal,
-    outstandingAmount,
-    payments,
+    financialTypes: new Set(availableTemplates.filter(financialSms).map(t => t.type)),
     templates,
     templateSentCounts,
-    history: historyResponse.data || [],
+    history: (historyResponse.data || []).filter(item =>
+      hasAccounting || (item.message_type?.startsWith("sale_") && templateTypes.has(item.message_type.slice(5)))
+    ),
   };
 }
 
@@ -293,21 +292,16 @@ export async function GET(request: Request, context: RouteContext) {
       return NextResponse.json({ ok: false, error: authorization.error }, { status: authorization.status });
     }
 
-    const data = await loadSaleSmsData(saleId);
+    const data = await loadSaleSmsData(saleId, authorization.profile.hasAccounting);
 
     return NextResponse.json({
       ok: true,
       data: {
         recipientPhones: data.recipientPhones,
         contractNumber: data.contractNumber,
-        contractValue: data.contractValue,
-        depositAmount: data.depositAmount,
-        paidTotal: data.paidTotal,
-        outstandingAmount: data.outstandingAmount,
         installationDate: data.sale.installation_date,
         installationTime: data.sale.installation_time,
         installer: data.installer,
-        payments: data.payments,
         templates: data.templates,
         templateSentCounts: data.templateSentCounts,
         history: data.history,
@@ -351,7 +345,7 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
-    const data = await loadSaleSmsData(saleId);
+    const data = await loadSaleSmsData(saleId, authorization.profile.hasAccounting);
     const template = data.templates.find((item) => item.type === templateType);
 
     if (!template || !template.enabled) {
@@ -435,7 +429,7 @@ export async function POST(request: Request, context: RouteContext) {
           activity_type: "sms",
           contact_type: "sms",
           status: "sent",
-          description: `${template.title}: ${message}`,
+          description: data.financialTypes.has(templateType) ? "Wysłano przypomnienie o płatności." : `${template.title}: ${message}`,
         });
 
         if (activityError) {

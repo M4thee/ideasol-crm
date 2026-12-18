@@ -1,5 +1,6 @@
 "use client";
 
+import { accountingAccess, roles as accountingRoles } from "@/lib/accounting/model";
 import { isValidStorageOnlyElectricalCosts } from "@/lib/calculator/electricalCosts";
 
 import Link from "next/link";
@@ -745,7 +746,7 @@ export default function AdminUsersPage() {
 
     const { data: permissionsData, error: permissionsError } = await supabase
       .from("user_permissions")
-      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales, grants, grants_view");
+      .select("user_id, realization, sms, ideasign_prepare, ideasign_send, custom_mode, arimr_calculator, incognito_sales, grants, grants_view, accounting_access");
 
     const { data: businessAreaData, error: businessAreaError } = await supabase
       .from("user_permissions")
@@ -776,6 +777,7 @@ export default function AdminUsersPage() {
         Boolean(permission.custom_mode),
       ])
     );
+    const accountingByUserId = new Map((permissionsData || []).map(p => [p.user_id, accountingAccess(p.accounting_access)]));
     const grantsViewByUserId = new Map((permissionsData || []).map(p => [p.user_id, p.grants_view === true]));
     const grantsByUserId = new Map((permissionsData || []).map(p => [p.user_id, p.grants === true]));
     const arimrCalculatorByUserId = new Map(
@@ -824,6 +826,7 @@ export default function AdminUsersPage() {
         ideasign_send_access: ideaSignSendByUserId.get(profile.id) || false,
         custom_mode_access: customModeByUserId.get(profile.id) || false,
         arimr_calculator_access: arimrCalculatorByUserId.get(profile.id) || false,
+        accounting_access: accountingByUserId.get(profile.id) || "none",
         grants_view_access: grantsViewByUserId.get(profile.id) || false,
         grants_access: grantsByUserId.get(profile.id) || false,
         incognito_sales_access: incognitoSalesByUserId.get(profile.id) || false,
@@ -847,6 +850,7 @@ export default function AdminUsersPage() {
         ideasign_send_access: ideaSignSendAccess,
         custom_mode_access: customModeAccess,
         arimr_calculator_access: arimrCalculatorAccess,
+        accounting_access: accountingLevel,
         grants_access: grantsAccess,
         grants_view_access: grantsViewAccess,
         incognito_sales_access: incognitoSalesAccess,
@@ -888,6 +892,7 @@ export default function AdminUsersPage() {
         ideaSignSendAccess !== undefined ||
         customModeAccess !== undefined ||
         arimrCalculatorAccess !== undefined
+        || accountingLevel !== undefined
         || grantsAccess !== undefined
         || grantsViewAccess !== undefined
         || incognitoSalesAccess !== undefined
@@ -923,6 +928,7 @@ export default function AdminUsersPage() {
                 arimrCalculatorAccess ??
                 currentProfile?.arimr_calculator_access ??
                 false,
+              ...(accountingLevel !== undefined ? { accounting_access: accountingLevel } : {}),
               grants_view: grantsViewAccess ?? currentProfile?.grants_view_access ?? false,
               grants: grantsAccess ?? currentProfile?.grants_access ?? false,
               incognito_sales:
@@ -1532,6 +1538,7 @@ export default function AdminUsersPage() {
         }`
       );
     }
+    if (changes.accounting_access !== undefined && changes.accounting_access !== profile.accounting_access) changeLines.push(`Księgowość: ${accountingRoles[profile.accounting_access]} → ${accountingRoles[changes.accounting_access]}`);
     if (changes.grants_view_access !== undefined && changes.grants_view_access !== profile.grants_view_access) changeLines.push(`Dotacje — podgląd: ${profile.grants_view_access ? "Tak" : "Nie"} → ${changes.grants_view_access ? "Tak" : "Nie"}`);
     if (changes.grants_access !== undefined && changes.grants_access !== profile.grants_access) changeLines.push(`Dotacje — edycja: ${profile.grants_access ? "Tak" : "Nie"} → ${changes.grants_access ? "Tak" : "Nie"}`);
     const confirmed = window.confirm(
