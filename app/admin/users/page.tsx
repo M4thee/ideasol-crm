@@ -1860,6 +1860,12 @@ export default function AdminUsersPage() {
                 Logi CRM
               </button>
               <Link
+                href="/admin/mailing"
+                className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900"
+              >
+                Mailing
+              </Link>
+              <Link
                 href="/admin/users/infobars"
                 className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900"
               >
