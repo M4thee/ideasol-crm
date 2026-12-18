@@ -4,6 +4,11 @@ import { registerHooks } from "node:module";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  mailingSenders,
+  parseSchedule,
+  warsawMinute,
+} from "../lib/mailing/schedule.ts";
+import {
   christmas,
   renderMail,
   parseAddresses,
@@ -13,6 +18,8 @@ import {
 const sent = [];
 const jobs = new Map();
 const pending = [];
+const updates = [];
+let denied = false;
 let active = true;
 Object.assign(process.env, {
   VERCEL_ENV: "production",
@@ -42,6 +49,12 @@ globalThis.mailingTest = {
   },
   sendMail: async (m) => {
     sent.push(m);
+    if (denied)
+      throw Object.assign(new Error("SendAsDenied"), {
+        responseCode: 554,
+        response:
+          "554 5.7.60 Client does not have permissions to send as this sender",
+      });
     return { accepted: [m.to.address], rejected: [] };
   },
   auth: { getUser: async (token) => ({ data: { user: { id: token } } }) },
@@ -59,6 +72,7 @@ globalThis.mailingTest = {
         return { data: active ? { id: this.id, role: this.id } : null };
       },
       update(values) {
+        updates.push(values.status);
         this.values = values;
         return this;
       },
@@ -69,7 +83,19 @@ globalThis.mailingTest = {
     };
   },
   async rpc(name, p) {
-    if (name === "claim_admin_mailing") return { data: pending.splice(0, 1) };
+    if (name === "claim_admin_mailing") {
+      assert.equal(p.p_sender, null);
+      return { data: pending.splice(0, 1) };
+    }
+    if (name === "cancel_scheduled_mailing") {
+      const job = jobs.get(p.p_id);
+      return {
+        data:
+          !!job?.p_scheduled_at &&
+          job.p_actor === p.p_actor &&
+          jobs.delete(p.p_id),
+      };
+    }
     assert.equal(name, "enqueue_admin_mailing");
     if (jobs.has(p.p_id))
       return { data: jobs.get(p.p_id).p_fingerprint === p.p_fingerprint };
@@ -139,7 +165,7 @@ const req = (token, payload) =>
 const draft = {
   action: "send",
   id: randomUUID(),
-  sender: "sender@example.invalid",
+  sender: "wycena@ideasol.pl",
   confirmed: true,
   recipients: [
     "One@example.invalid",
@@ -198,6 +224,13 @@ test("Wymagane potwierdzenie, poprawny temat, własna grafika i liczba odbiorcó
     { confirmed: false },
     { count: 3 },
     { sender: "x@example.org" },
+    { sender: "kontakt@ideasol.pl\nBcc: x@y.pl" },
+    { sender: process.env.SMTP_USER },
+    { action: "schedule" },
+    { action: "schedule", schedule: "" },
+    { action: "schedule", schedule: "2020-01-25T13:30" },
+    { action: "schedule", schedule: "2099-01-25T13:30Z" },
+    { schedule: "2099-01-25T13:30" },
     { message: { ...christmas, subject: "OK\nBcc: injected" } },
     { message: { ...christmas, image: "https://evil.invalid/x.png" } },
     { recipients: ["a@example.org", ""] },
@@ -222,12 +255,18 @@ test("Zlecenie jest powtarzalne, jedna wiadomość na adres, bez załączników 
   assert.equal(jobs.size, 1);
   assert.equal(sent.length, 0);
   const job = jobs.get(draft.id);
+  assert.equal(job.p_scheduled_at, null);
   assert.deepEqual(job.p_recipients, [
     "one@example.invalid",
     "two@example.invalid",
   ]);
   for (const email of job.p_recipients)
-    pending.push({ mailing_id: draft.id, email, message: job.p_message });
+    pending.push({
+      mailing_id: draft.id,
+      email,
+      message: job.p_message,
+      sender: job.p_sender,
+    });
   const result = await cron.GET(req("local-mock"));
   assert.equal((await result.json()).processed, 2);
   assert.deepEqual(
@@ -235,9 +274,105 @@ test("Zlecenie jest powtarzalne, jedna wiadomość na adres, bez załączników 
     job.p_recipients,
   );
   for (const m of sent) {
+    assert.equal(m.from.address, draft.sender);
+    assert.equal(m.replyTo, draft.sender);
     for (const key of ["bcc", "cc", "attachments"])
       assert.equal(m[key], undefined);
     assert.equal(m.html, renderMail(christmas).html);
     assert.ok(!m.html.includes("@example.invalid"));
   }
+});
+
+test("Czas polski zimą i latem, odrzucenie dat minionych i niejednoznacznych", () => {
+  const now = Date.parse("2026-01-01T10:00:00Z");
+  assert.equal(
+    parseSchedule("2026-12-24T08:15", now).iso,
+    "2026-12-24T07:15:00.000Z",
+  );
+  assert.equal(
+    parseSchedule("2026-06-21T08:15", now).iso,
+    "2026-06-21T06:15:00.000Z",
+  );
+  assert.equal(
+    warsawMinute(Date.parse("2026-12-31T23:15:00Z")),
+    "2027-01-01T00:15",
+  );
+  for (const time of [
+    "2026-01-01T11:00",
+    "2026-02-29T11:30",
+    "2026-03-29T02:30",
+    "2026-10-25T02:30",
+    "2026-12-24T24:00",
+    "invalid",
+    null,
+  ]) {
+    assert.equal(parseSchedule(time, now).iso, null);
+  }
+});
+test("Wszystkie trzy skrzynki obsługują planowanie i wymagają osobnego potwierdzenia anulowania", async () => {
+  for (const sender of mailingSenders) {
+    const request = {
+      ...draft,
+      action: "schedule",
+      sender,
+      schedule: "2099-12-24T09:00",
+      id: randomUUID(),
+    };
+    const response = await admin.POST(req("admin", request));
+    assert.equal(response.status, 202);
+    assert.equal(jobs.get(request.id).p_sender, sender);
+    assert.equal(
+      jobs.get(request.id).p_scheduled_at,
+      "2099-12-24T08:00:00.000Z",
+    );
+    for (const patch of [
+      {
+        sender:
+          "kontakt@ideasol.pl" === sender
+            ? "dotacje@ideasol.pl"
+            : "kontakt@ideasol.pl",
+      },
+      { schedule: "2099-12-24T09:01" },
+    ]) {
+      assert.equal(
+        (await admin.POST(req("admin", { ...request, ...patch }))).status,
+        409,
+      );
+    }
+    const cancel = { action: "cancel", id: request.id };
+    assert.equal((await admin.POST(req("admin", cancel))).status, 400);
+    cancel.confirmed = true;
+    assert.equal((await admin.POST(req("seller", cancel))).status, 403);
+    assert.equal((await admin.POST(req("admin", cancel))).status, 200);
+    assert.equal((await admin.POST(req("admin", cancel))).status, 409);
+  }
+});
+test("Wybór nadawcy dla każdej osobnej wiadomości i zatrzymanie partii po odmowie Wyślij jako", async () => {
+  const n = sent.length;
+  for (const sender of ["kontakt@ideasol.pl", "dotacje@ideasol.pl"]) {
+    pending.push({
+      mailing_id: randomUUID(),
+      email: "mailbox@example.invalid",
+      message: christmas,
+      sender,
+    });
+  }
+  await cron.GET(req("local-mock"));
+  assert.deepEqual(
+    sent.slice(n).map((m) => [m.from.address, m.replyTo]),
+    [
+      ["kontakt@ideasol.pl", "kontakt@ideasol.pl"],
+      ["dotacje@ideasol.pl", "dotacje@ideasol.pl"],
+    ],
+  );
+  denied = true;
+  pending.push({
+    mailing_id: randomUUID(),
+    email: "recipient@example.invalid",
+    message: christmas,
+    sender: "kontakt@ideasol.pl",
+  });
+  await cron.GET(req("local-mock"));
+  assert.equal(sent.length, n + 3);
+  assert.deepEqual(updates.slice(-2), ["sender_denied", "sender_denied"]);
 });

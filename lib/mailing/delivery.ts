@@ -2,6 +2,7 @@ import "server-only";
 import nodemailer from "nodemailer";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { emailAddress, renderMail, type MailingMessage } from "./message";
+import { isMailingSender } from "./schedule";
 
 export function mailbox() {
   const user = process.env.SMTP_USER?.trim(),
@@ -32,29 +33,35 @@ export function mailbox() {
   };
 }
 
-type Delivery = { mailing_id: string; email: string; message: MailingMessage };
+type Delivery = {
+  mailing_id: string;
+  email: string;
+  sender: string;
+  message: MailingMessage;
+};
 
 export async function processMailing() {
   const options = mailbox();
   if (!options) throw new Error("Brak konfiguracji wysyłki");
-  const sender = options.auth.user;
   const transport = nodemailer.createTransport(options);
   const deadline = Date.now() + 45_000;
   let processed = 0;
   while (processed < 18 && Date.now() < deadline) {
     const { data, error } = await supabaseAdmin.rpc("claim_admin_mailing", {
-      p_sender: sender,
+      p_sender: null,
     });
     if (error) throw new Error("Nie udało się pobrać wiadomości");
     const row: Delivery | undefined = data?.[0];
     if (!row) break;
-    let status: "accepted" | "failed" | "unknown" = "unknown";
+    let status: "accepted" | "failed" | "unknown" | "sender_denied" = "unknown";
     let stop = false;
     try {
+      if (!isMailingSender(row.sender)) throw new Error("Niedozwolony nadawca");
       if (!emailAddress(row.email) || emailAddress(row.email) !== row.email)
         throw new Error("Adres");
       const result = await transport.sendMail({
-        from: { name: "IdeaSol", address: sender },
+        from: { name: "IdeaSol", address: row.sender },
+        replyTo: row.sender,
         to: { name: "", address: row.email },
         ...renderMail(row.message),
         disableFileAccess: true,
@@ -66,6 +73,8 @@ export async function processMailing() {
     } catch (e) {
       const err = e as {
         responseCode?: number;
+        response?: string;
+        message?: string;
         code?: string;
         command?: string;
       };
@@ -75,6 +84,12 @@ export async function processMailing() {
         err?.code === "ECONNECTION"
       )
         status = "failed";
+      if (
+        /\b5\.7\.60\b|SendAsDenied|does not have permissions? to send as/i.test(
+          err?.response || err?.message || "",
+        )
+      )
+        status = "sender_denied";
       // Don't run through a whole list while SMTP is down.
       stop = err?.command !== "RCPT TO";
     }
@@ -88,6 +103,15 @@ export async function processMailing() {
       .single();
     if (saved.error || !saved.data)
       throw new Error("Brak potwierdzenia zapisu");
+    if (status === "sender_denied") {
+      const remaining = await supabaseAdmin
+        .from("admin_mailing_recipients")
+        .update({ status, finished_at: new Date().toISOString() })
+        .eq("mailing_id", row.mailing_id)
+        .eq("status", "queued");
+      if (remaining.error) throw new Error("Nie udało się zatrzymać wysyłki");
+      break;
+    }
     processed++;
     if (stop || status === "unknown") break;
     await new Promise((resolve) => setTimeout(resolve, 2550));

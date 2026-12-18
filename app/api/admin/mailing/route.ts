@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { requireAdminRequest } from "@/lib/auth/requireAdminRequest";
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import { mailbox } from "@/lib/mailing/delivery";
+import { isMailingSender, parseSchedule } from "@/lib/mailing/schedule";
 import {
   christmas,
   emailAddress,
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
       if (!uuid.test(id)) return fail("Niepoprawny identyfikator.");
       const { data, error } = await db
         .from("admin_mailings")
-        .select("id,created_at,sender,message")
+        .select("id,created_at,sender,message,scheduled_at")
         .eq("id", id)
         .eq("created_by", admin)
         .maybeSingle();
@@ -62,16 +63,39 @@ export async function GET(request: Request) {
         recipients.push(...rows.data);
         if (rows.data.length < 500) break;
       }
-      return json({ ...data, recipients });
+      return json({
+        ...data,
+        recipients,
+        planned:
+          !!data.scheduled_at &&
+          Date.parse(data.scheduled_at) > Date.now() &&
+          recipients.some((r) => r.status === "queued"),
+      });
     }
-    const { data, error } = await db
-      .from("admin_mailings")
-      .select("id,created_at,subject:message->>subject")
-      .eq("created_by", admin)
-      .order("created_at", { ascending: false })
-      .limit(30);
-    if (error) throw error;
-    return json({ sender: mailbox()?.auth.user || null, history: data });
+    const list = () =>
+      db
+        .from("admin_mailings")
+        .select("id,created_at,scheduled_at,subject:message->>subject")
+        .eq("created_by", admin);
+    const [recent, upcoming] = await Promise.all([
+      list().order("created_at", { ascending: false }).limit(30),
+      list().gt("scheduled_at", new Date().toISOString()).order("scheduled_at"),
+    ]);
+    if (recent.error || upcoming.error) throw recent.error || upcoming.error;
+    const history = [
+      ...new Map(
+        [...recent.data, ...upcoming.data].map((item) => [item.id, item]),
+      ).values(),
+    ];
+    const smtp = mailbox();
+    return json({
+      sender: smtp
+        ? isMailingSender(smtp.auth.user)
+          ? smtp.auth.user
+          : "wycena@ideasol.pl"
+        : null,
+      history,
+    });
   } catch {
     return fail("Nie udało się pobrać danych mailingu.", 503);
   }
@@ -187,15 +211,36 @@ export async function POST(request: Request) {
     if (input?.action === "contacts")
       return await contacts(input.query, input.page);
     if (
-      input?.action !== "send" ||
+      !["send", "schedule", "cancel"].includes(input?.action) ||
       input.confirmed !== true ||
       typeof input.id !== "string" ||
       !uuid.test(input.id)
     )
       return fail("Potwierdź wysyłkę.");
-    const sender = mailbox()?.auth.user;
-    if (!sender || sender !== input.sender)
+    if (input.action === "cancel") {
+      const { data, error } = await db.rpc("cancel_scheduled_mailing", {
+        p_id: input.id,
+        p_actor: admin,
+      });
+      if (error) throw error;
+      if (!data)
+        return fail(
+          "Nie można już odwołać tej wysyłki. Sprawdź jej status.",
+          409,
+        );
+      return json({ cancelled: true });
+    }
+    const sender = input.sender;
+    if (!mailbox() || !isMailingSender(sender))
       return fail("Sprawdź nadawcę i ustawienia poczty CRM.", 409);
+    let scheduledAt: string | null = null;
+    if (input.action === "schedule") {
+      const parsed = parseSchedule(input.schedule);
+      if (!parsed.iso) return fail(parsed.error, 422);
+      scheduledAt = parsed.iso;
+    } else if (input.schedule != null) {
+      return fail("Potwierdź wybrany termin wysyłki.", 422);
+    }
     const { subject, body, image, alt } = input.message || {};
     if ([subject, body, image, alt].some((value) => typeof value !== "string"))
       return fail("Niepoprawna treść wiadomości.");
@@ -222,23 +267,29 @@ export async function POST(request: Request) {
         "Lista adresów nie zgadza się z potwierdzeniem. Sprawdź odbiorców.",
       );
     const fingerprint = createHash("sha256")
-      .update(JSON.stringify({ sender, message, recipients }))
+      .update(JSON.stringify({ sender, message, recipients, scheduledAt }))
       .digest("hex");
     const result = await db.rpc("enqueue_admin_mailing", {
       p_id: input.id,
       p_actor: admin,
       p_message: message,
       p_sender: sender,
+      p_scheduled_at: scheduledAt,
       p_recipients: recipients,
       p_fingerprint: fingerprint,
     });
+    if (result.error?.code === "22007")
+      return fail("Wybierz termin w przyszłości.", 422);
     if (result.error) throw result.error;
     if (!result.data)
       return fail(
-        "Ta wysyłka ma już inną treść lub listę odbiorców. Sprawdź historię.",
+        "Zapisana wysyłka ma inne ustawienia. Sprawdź historię.",
         409,
       );
-    return json({ id: input.id, count: recipients.length }, 202);
+    return json(
+      { id: input.id, count: recipients.length, scheduled_at: scheduledAt },
+      202,
+    );
   } catch {
     return fail(
       "Nie udało się potwierdzić operacji. Przed ponowieniem sprawdź historię wysyłek.",
