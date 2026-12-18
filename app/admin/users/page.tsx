@@ -340,7 +340,7 @@ export default function AdminUsersPage() {
       .maybeSingle();
 
     if (error || !data) {
-      if (error) console.warn("Nie udało się załadować ustawień incognito", error);
+      if (error) console.warn("Nie udało się załadować ustawień rabatu specjalnego", error);
       return;
     }
 
@@ -437,7 +437,7 @@ export default function AdminUsersPage() {
       target[path[path.length - 1]] = safeValue;
       return next;
     });
-    setAdminStatus("Masz niezapisane zmiany w kalkulatorze incognito");
+    setAdminStatus("Masz niezapisane zmiany w ustawieniach rabatu specjalnego");
   }
 
   async function saveIncognitoPricingSettings() {
@@ -446,7 +446,7 @@ export default function AdminUsersPage() {
       setAdminStatus("Uzupełnij okablowanie i zabezpieczenia dla samego ME: podaj kwoty netto nie mniejsze niż 0.");
       return;
     }
-    setAdminStatus("Zapisywanie ustawień incognito...");
+    setAdminStatus("Zapisywanie ustawień rabatu specjalnego...");
     const { error } = await supabase
       .from("incognito_pricing_settings")
       .update({
@@ -483,7 +483,7 @@ export default function AdminUsersPage() {
         updated_at: new Date().toISOString(),
       })
       .eq("id", 1);
-    setAdminStatus(error ? "Błąd zapisu ustawień incognito" : "Zapisano ustawienia incognito");
+    setAdminStatus(error ? "Błąd zapisu ustawień rabatu specjalnego" : "Zapisano ustawienia rabatu specjalnego");
   }
 
   async function savePricingSettings() {
@@ -1533,7 +1533,7 @@ export default function AdminUsersPage() {
       changes.incognito_sales_access !== profile.incognito_sales_access
     ) {
       changeLines.push(
-        `Sprzedaż incognito: ${profile.incognito_sales_access ? "Tak" : "Nie"} → ${
+        `Rabat specjalny: ${profile.incognito_sales_access ? "Tak" : "Nie"} → ${
           changes.incognito_sales_access ? "Tak" : "Nie"
         }`
       );
@@ -2078,7 +2078,7 @@ export default function AdminUsersPage() {
                     }}
                     className={`flex-1 rounded-xl px-5 py-2.5 text-sm font-bold transition sm:flex-none ${calculatorAdminMode === "incognito" ? "bg-violet-700 text-white shadow-sm" : "text-slate-500 hover:bg-slate-100"}`}
                   >
-                    Sprzedaż incognito
+                    Rabat specjalny
                   </button>
                   <button
                     type="button"
@@ -2113,7 +2113,7 @@ export default function AdminUsersPage() {
                 ) : calculatorAdminMode === "incognito" ? (
                   <div className="space-y-4">
                     <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900">
-                      Te ustawienia są niezależne i dostępne wyłącznie administratorowi. Użytkownik z samym uprawnieniem do sprzedaży incognito ich nie zobaczy.
+                      Tylko administrator może przeglądać i zmieniać ustawienia rabatu specjalnego.
                     </div>
                     <AdminPanel
                       adminStatus={adminStatus}
@@ -2122,7 +2122,7 @@ export default function AdminUsersPage() {
                       savePricingSettings={saveIncognitoPricingSettings}
                       resetPricingOverrides={() => {
                         setIncognitoPricingOverrides(DEFAULT_INCOGNITO_PRICING_OVERRIDES);
-                        setAdminStatus("Przywrócono wartości domyślne incognito — zapisz, aby je utrwalić");
+                        setAdminStatus("Przywrócono domyślne ustawienia rabatu specjalnego — zapisz, aby je utrwalić");
                       }}
                     />
                   </div>

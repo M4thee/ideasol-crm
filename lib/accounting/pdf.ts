@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { invoiceBanks } from "./banks";
 import {
   cents,
   decimal,
@@ -117,7 +118,6 @@ const title = {
 export async function renderInvoicePreview(
   d: InvoiceDraft,
   options: {
-    bank: string;
     invoices: Invoice[];
     payments: Payment[];
     correctionNumber?: string;
@@ -501,11 +501,16 @@ export async function renderInvoicePreview(
     true,
     105,
   );
+  // Previously issued simulations never included payment instructions.
+  const bank = invoiceBanks[d.bankId];
+  const legacyTrial = options.trialNumber && !bank;
   text(
-    "Rachunek: " + options.bank,
+    legacyTrial
+      ? "Rachunek: TEST • brak płatności"
+      : bank.name + "   " + bank.number,
     boxX + 13,
     baseline + 24,
-    8.5,
+    9,
     reg,
     ink,
     false,
@@ -529,7 +534,7 @@ export async function renderInvoicePreview(
     line(467, 801, R, 801, orange, 1);
     text(
       options.trial
-        ? "TEST  ·  Symulacja w CRM  ·  Dokument nie jest fakturą"
+        ? "TEST  ·  Dokument nie jest fakturą  ·  Nie opłacać"
         : options.example
           ? "SZKIC  ·  Dane przykładowe  ·  Dokument nie jest fakturą"
           : "SZKIC  ·  Dokument nie jest fakturą",

@@ -1135,7 +1135,7 @@ export default function OfferDetailsPage() {
 
         if (!response.ok || !result || result.pricingMode !== "incognito") {
           throw new Error(
-            result?.error || "Nie udało się przeliczyć ceny sprzedaży incognito."
+            result?.error || "Nie udało się przeliczyć ceny sprzedaży z rabatem specjalnym."
           );
         }
         if (cancelled) return;

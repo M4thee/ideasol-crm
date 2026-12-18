@@ -3,20 +3,6 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { PDFDocument } from "pdf-lib";
 import {
-  allowed,
-  accountingAccess,
-  eligibleSale,
-  cents,
-  decimal,
-  defaultNotes,
-  totals,
-  finalSettlement,
-  lineAllocation,
-  paymentStatus,
-  draftIssues,
-  readDraft,
-} from "../lib/accounting/model.ts";
-import {
   protectIssuedCopy,
   encryptedPdf,
   invoiceMessage,
@@ -37,6 +23,20 @@ registerHooks({
     return next(id, ctx);
   },
 });
+const {
+  allowed,
+  accountingAccess,
+  eligibleSale,
+  cents,
+  decimal,
+  defaultNotes,
+  totals,
+  finalSettlement,
+  lineAllocation,
+  paymentStatus,
+  draftIssues,
+  readDraft,
+} = await import("../lib/accounting/model.ts");
 const { registerWPayment } = await import("../lib/accounting/wfirma.ts");
 const { invoiceDefaults } = await import("../lib/accounting/prefill.ts");
 const { renderInvoicePreview } = await import("../lib/accounting/pdf.ts");
@@ -291,7 +291,7 @@ test("Draft PDF and encrypted copy, mail text has no password", async () => {
   );
   const pdf = await renderInvoicePreview(
     { ...defaults, kind: "final", lines: [line("62500")] },
-    { bank: "TEST", payments: [pay], invoices: [advance], example: true },
+    { payments: [pay], invoices: [advance], example: true },
   );
   assert.equal((await PDFDocument.load(pdf)).getPageCount(), 1);
   await assert.rejects(protectIssuedCopy(pdf, "123"));
@@ -304,4 +304,56 @@ test("Draft PDF and encrypted copy, mail text has no password", async () => {
   const email = invoiceMessage("advance", "TEST<1>", "Pana Jana K.");
   assert.match(email.html, /TEST&lt;1&gt;/);
   assert.doesNotMatch(email.text, /00008/);
+});
+
+test("Each invoice can override its sale's default bank and only approved banks are accepted", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { invoiceBanks } = await import("../lib/accounting/banks.ts");
+  for (const [flag, expected, other] of [
+    [false, "mbank", "bnp"],
+    [true, "bnp", "mbank"],
+  ]) {
+    const { defaults } = invoiceDefaults({ is_incognito: flag }, day);
+    assert.equal(defaults.bankId, expected);
+    const input = {
+      ...defaults,
+      kind: "final",
+      lines: [line("62500")],
+      bankId: other,
+      bank: "custom account",
+      bankNumber: "123456789",
+    };
+    for (const invalid of [
+      "custom",
+      "__proto__",
+      "toString",
+      "",
+      null,
+      undefined,
+      ["mbank"],
+    ]) {
+      assert.equal(readDraft({ ...input, bankId: invalid }), null);
+    }
+    const draft = readDraft(input);
+    assert.equal(draft.bankId, other);
+    assert.equal("bank" in draft || "bankNumber" in draft, false);
+    const bytes = await renderInvoicePreview(draft, {
+      invoices: [advance],
+      payments: [pay],
+    });
+    const pdf = await getDocument({ data: new Uint8Array(bytes) }).promise;
+    try {
+      const page = await pdf.getPage(1);
+      const text = (await page.getTextContent()).items
+        .map((item) => item.str || "")
+        .join(" ")
+        .replace(/\s+/g, " ");
+      assert.ok(text.includes(invoiceBanks[other].name));
+      assert.ok(text.includes(invoiceBanks[other].number));
+      assert.ok(!text.includes(invoiceBanks[expected].number));
+      assert.doesNotMatch(text, /incognito|rabat specjalny|custom account/i);
+    } finally {
+      await pdf.destroy();
+    }
+  }
 });

@@ -1794,7 +1794,7 @@ export default function SalePage() {
             </h1>
             {sale.is_incognito && (
               <span className="mt-2 inline-flex rounded-full bg-violet-100 px-3 py-1 text-xs font-black uppercase tracking-wide text-violet-800">
-                Incognito
+                Rabat specjalny
               </span>
             )}
           </div>

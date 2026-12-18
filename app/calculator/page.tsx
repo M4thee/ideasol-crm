@@ -1715,7 +1715,7 @@ export default function Home() {
       } else if (!isCalculatorOnline()) {
         if (incognitoPricingActive) {
           throw new Error(
-            "Kalkulator incognito wymaga połączenia z CRM, aby bezpiecznie pobrać właściwy cennik."
+            "Obliczenie rabatu specjalnego wymaga połączenia z CRM, aby bezpiecznie pobrać właściwy cennik."
           );
         }
 
@@ -1750,7 +1750,7 @@ export default function Home() {
         if ((calculationPayload.customMode || incognitoPricingActive) && !session?.access_token) {
           throw new Error(
             incognitoPricingActive
-              ? "Kalkulator incognito wymaga aktywnej sesji użytkownika."
+              ? "Obliczenie rabatu specjalnego wymaga aktywnej sesji użytkownika."
               : "Tryb niestandardowy wymaga aktywnej sesji użytkownika."
           );
         }
@@ -1779,7 +1779,7 @@ export default function Home() {
           incognitoPricingActive &&
           data.pricingMode !== "incognito"
         ) {
-          throw new Error("Serwer nie potwierdził użycia cennika incognito.");
+          throw new Error("Serwer nie potwierdził użycia cennika z rabatem specjalnym.");
         }
       }
 

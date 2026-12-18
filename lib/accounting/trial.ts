@@ -174,7 +174,6 @@ export async function trial(
     const bytes = await renderInvoicePreview(draft, {
       invoices: references,
       payments: receipts,
-      bank: "TEST • brak płatności",
       trial: true,
       trialNumber,
       correctionNumber: references.find((i) => i.id === draft.sourceId)

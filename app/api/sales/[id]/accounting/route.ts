@@ -77,13 +77,7 @@ export async function POST(request: Request, { params }: Context) {
     if (errors.length) return fail(errors.join(" "));
     if (body.action === "preview") {
       const { renderInvoicePreview } = await import("@/lib/accounting/pdf");
-      const { IDEASOL_BANK_ACCOUNT, IDEASOL_INCOGNITO_BANK_ACCOUNT } =
-        await import("@/lib/saleSms");
-
       const bytes = await renderInvoicePreview(draft, {
-        bank: s.sale.is_incognito
-          ? IDEASOL_INCOGNITO_BANK_ACCOUNT
-          : IDEASOL_BANK_ACCOUNT,
         invoices: book.invoices,
         payments: book.payments,
         correctionNumber: book.invoices.find((i) => i.id === draft.sourceId)

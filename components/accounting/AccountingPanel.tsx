@@ -154,9 +154,9 @@ function SaleBook({ sale }: { sale: string }) {
     });
   if (book && edit) {
     const { row, receipt: p } = edit;
-    const draft =
-      row?.payload ??
-      (p
+    const draft = row
+      ? { ...row.payload, bankId: row.payload.bankId ?? book.defaults.bankId }
+      : p
         ? {
             ...book.defaults,
             paymentId: p.id,
@@ -164,7 +164,7 @@ function SaleBook({ sale }: { sale: string }) {
             saleDate: p.paid_at,
             method: receiptMethod(p, book.defaults.method),
           }
-        : book.defaults);
+        : book.defaults;
     return (
       <InvoiceEditor
         sale={sale}

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { invoiceBanks, isInvoiceBank } from "@/lib/accounting/banks";
 import {
   type Book,
   type DraftRow,
@@ -75,7 +76,7 @@ export default function InvoiceEditor({
     setDraft({ ...d, ...values });
   }
   function field(
-    key: Exclude<keyof InvoiceDraft, "lines" | "kind" | "mode">,
+    key: Exclude<keyof InvoiceDraft, "lines" | "kind" | "mode" | "bankId">,
     name: string,
     type = "text",
   ) {
@@ -253,6 +254,31 @@ export default function InvoiceEditor({
           {d.kind !== "advance" && field("saleDate", "Data sprzedaży", "date")}
           {!fromReceipt && field("dueDate", "Termin płatności", "date")}
           {field("method", "Forma płatności")}
+          <div className="col-span-full grid min-w-0 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className={label}>
+              Rachunek na fakturze
+              <select
+                className={input}
+                value={d.bankId}
+                onChange={(e) => {
+                  const bankId = e.target.value;
+                  if (isInvoiceBank(bankId)) change({ bankId });
+                }}
+              >
+                {Object.entries(invoiceBanks).map(([id, bank]) => (
+                  <option key={id} value={id}>
+                    {bank.name} · …{bank.number.slice(-4)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div
+              className="min-w-0 rounded-lg bg-slate-50 px-3 py-2.5 text-sm font-semibold tabular-nums text-slate-800 lg:col-span-2"
+              aria-live="polite"
+            >
+              {invoiceBanks[d.bankId]?.number}
+            </div>
+          </div>
         </div>
         <div className="border-t border-slate-200 pt-4">
           <h3 className={heading}>Nabywca</h3>

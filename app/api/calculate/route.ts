@@ -487,7 +487,7 @@ export async function POST(request: Request) {
 
     if ((customModeRequested && !hasCustomMode) || (incognitoExplicitlyRequested && !hasIncognito)) {
       return NextResponse.json(
-        { error: incognitoExplicitlyRequested ? "Brak uprawnienia do sprzedaży incognito." : "Brak uprawnienia Custom Mode." },
+        { error: incognitoExplicitlyRequested ? "Brak uprawnienia do rabatu specjalnego." : "Brak uprawnienia Custom Mode." },
         { status: 403 }
       );
     }

@@ -215,3 +215,48 @@ test("2026 test sale is isolated from all accounting tables, including on reset"
     );
   level = "full";
 });
+
+test("The saved test invoice keeps its selected bank independently of the next draft", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { invoiceBanks } = await import("../lib/accounting/banks.ts");
+  const { defaults, today } = await read();
+  assert.equal(defaults.bankId, "mbank");
+  const draft = { ...defaults, mode: "due", dueDate: today, bankId: "bnp" };
+  const invalid = await send(api.POST, {
+    action: "save",
+    trialRevision: (await read()).trialRevision,
+    draft: { ...draft, bankId: "invalid" },
+  });
+  assert.equal(invalid.status, 400);
+  await act(api.POST, { action: "save", draft });
+  const row = (await read()).drafts[0];
+  assert.equal(row.payload.bankId, "bnp");
+  await act(api.POST, {
+    action: "simulate",
+    draft: row.payload,
+    id: row.id,
+    revision: row.revision,
+  });
+  const book = await read();
+  assert.equal(book.defaults.bankId, "mbank");
+  const res = await act(api.POST, {
+    action: "trialPdf",
+    invoiceId: book.invoices[0].id,
+  });
+  const pdf = await getDocument({
+    data: new Uint8Array(await res.arrayBuffer()),
+  }).promise;
+  try {
+    const page = await pdf.getPage(1);
+    const text = (await page.getTextContent()).items
+      .map((item) => item.str || "")
+      .join(" ")
+      .replace(/\s+/g, " ");
+    assert.ok(text.includes(invoiceBanks.bnp.number));
+    assert.ok(!text.includes(invoiceBanks.mbank.number));
+    assert.match(text, /Nie opłacać/);
+  } finally {
+    await pdf.destroy();
+  }
+  await act(api.POST, { action: "reset" });
+});

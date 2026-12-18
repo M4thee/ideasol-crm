@@ -51,7 +51,7 @@ export async function POST(request: Request) {
 
   const canUseIncognito = profile?.role === "admin" || permission?.incognito_sales === true;
   if (!profile || !canUseIncognito) {
-    return NextResponse.json({ error: "Brak uprawnienia do sprzedaży incognito." }, { status: 403 });
+    return NextResponse.json({ error: "Brak uprawnienia do rabatu specjalnego." }, { status: 403 });
   }
   if (offerError || !offer) {
     return NextResponse.json({ error: "Nie znaleziono oferty źródłowej." }, { status: 404 });
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
   const calculation = await calculationResponse.json().catch(() => null);
   if (!calculationResponse.ok || !calculation || calculation.pricingMode !== "incognito") {
     return NextResponse.json(
-      { error: calculation?.error || "Nie udało się obliczyć ceny incognito." },
+      { error: calculation?.error || "Nie udało się obliczyć ceny z rabatem specjalnym." },
       { status: 422 }
     );
   }
@@ -195,7 +195,7 @@ export async function POST(request: Request) {
         );
       }
     }
-    console.error("Nie udało się utworzyć sprzedaży incognito", insertError);
+    console.error("Nie udało się utworzyć sprzedaży z rabatem specjalnym", insertError);
     return NextResponse.json({ error: "Nie udało się utworzyć sprzedaży." }, { status: 500 });
   }
 

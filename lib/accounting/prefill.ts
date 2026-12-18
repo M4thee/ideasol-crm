@@ -161,6 +161,7 @@ export function invoiceDefaults(s: Row, today: string) {
     secondBuyer: text(c.second_client_name),
     address,
     nip: text(c.nip),
+    bankId: s.is_incognito === true ? "bnp" : "mbank",
     method: text(c.payment_method, s.payment_method, "przelew")
       .replace(/^cash$/, "gotówka")
       .replace(/^transfer$/, "przelew"),

@@ -1,3 +1,5 @@
+import { isInvoiceBank, type InvoiceBank } from "./banks";
+
 export const roles = {
   none: "Brak dostępu",
   full: "Pełny",
@@ -47,6 +49,7 @@ export type InvoiceDraft = {
   saleDate: string;
   dueDate: string;
   method: string;
+  bankId: InvoiceBank;
   amount: string;
   reason: string;
   notes: string;
@@ -209,6 +212,7 @@ export function totals(lines: Line[]) {
 }
 export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
   const errors: string[] = [];
+  if (!isInvoiceBank(d.bankId)) errors.push("Wybierz rachunek bankowy.");
   if (!d.contract.trim() || !d.buyer.trim() || !d.address.trim())
     errors.push("Uzupełnij numer umowy, nabywcę i adres.");
   if (d.nip && !/^\d{10}$/.test(d.nip.replace(/[ -]/g, "")))
@@ -331,6 +335,7 @@ export function readDraft(input: unknown): InvoiceDraft | null {
       row.kind !== "final" &&
       row.kind !== "correction") ||
     (row.mode !== "paid" && row.mode !== "due") ||
+    !isInvoiceBank(row.bankId) ||
     !Array.isArray(row.lines) ||
     row.lines.length > 50 ||
     fields.some(
@@ -365,7 +370,7 @@ export function readDraft(input: unknown): InvoiceDraft | null {
     d.reason = "";
   }
   if (row.kind === "advance" && row.mode === "paid") d.dueDate = "";
-  return { ...d, kind: row.kind, mode: row.mode, lines };
+  return { ...d, kind: row.kind, mode: row.mode, bankId: row.bankId, lines };
 }
 
 export function defaultNotes(contract: string, address: string) {

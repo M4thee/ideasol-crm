@@ -142,7 +142,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     const result = await calculationResponse.json().catch(() => null);
     if (!calculationResponse.ok || !result || result.pricingMode !== "incognito") {
       return NextResponse.json(
-        { error: result?.error || "Nie udało się przeliczyć ceny incognito." },
+        { error: result?.error || "Nie udało się przeliczyć ceny z rabatem specjalnym." },
         { status: 422 }
       );
     }

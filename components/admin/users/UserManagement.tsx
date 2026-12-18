@@ -633,7 +633,7 @@ export default function UserManagement(props: Props) {
                         }
                       />
                       <Permission
-                        label="Sprzedaż incognito"
+                        label="Rabat specjalny"
                         checked={draft.incognito_sales_access}
                         onChange={(checked) =>
                           change({ incognito_sales_access: checked })
