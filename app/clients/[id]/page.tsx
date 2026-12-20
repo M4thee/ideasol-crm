@@ -424,14 +424,14 @@ export default function ClientPage() {
 
     const { data: permissionData, error: permissionError } = await supabase
       .from("user_permissions")
-      .select("sms,grants,grants_view,accounting_access")
+      .select("sms,grants,grants_view,accounting_access,incognito_sales")
       .eq("user_id", user.id)
       .maybeSingle();
 
     if (permissionError) {
       console.error("Błąd ładowania uprawnienia SMS:", permissionError);
     }
-    setHasAccountingAccess(accountingAccess(permissionData?.accounting_access) !== "none");
+    const canViewProtectedSales = role === "admin" || permissionData?.incognito_sales === true;
     setHasSmsAccess(Boolean(permissionData?.sms));
     setHasGrantsAccess(permissionData?.grants === true || permissionData?.grants_view === true);
 
@@ -564,13 +564,14 @@ export default function ClientPage() {
     } else {
       void loadClientProfit();
     }
+    let salesQuery = supabase
+      .from("sales")
+      .select("id, public_id, contract_number, sale_date, contract_value, status")
+      .eq("client_id", clientId);
+    if (!canViewProtectedSales) salesQuery = salesQuery.eq("is_incognito", false);
     const salesResponse = isIdeaTermoClient
       ? { data: [], error: null }
-      : await supabase
-          .from("sales")
-          .select("id, public_id, contract_number, sale_date, contract_value, status")
-          .eq("client_id", clientId)
-          .order("created_at", { ascending: false });
+      : await salesQuery.order("created_at", { ascending: false });
 
     if (salesResponse.error) {
       console.error("Błąd ładowania sprzedaży klienta:", salesResponse.error);
@@ -578,6 +579,12 @@ export default function ClientPage() {
 
     const loadedSales = (salesResponse.data as Sale[]) || [];
     setSales(loadedSales);
+    const canOpenAccounting =
+      loadedSales.length > 0 && accountingAccess(permissionData?.accounting_access) !== "none";
+    setHasAccountingAccess(canOpenAccounting);
+    if (!canOpenAccounting) {
+      setActiveTab((tab) => tab === "accounting" ? "dashboard" : tab);
+    }
     setSelectedSmsSaleId((current) =>
       loadedSales.some((sale) => sale.id === current) ? current : loadedSales[0]?.id || ""
     );

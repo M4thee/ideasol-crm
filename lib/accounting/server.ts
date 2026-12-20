@@ -68,8 +68,7 @@ export async function authorize(
   const trial = sale.id === trialSaleId;
   if (
     trial &&
-    (profile.accounting !== "full" ||
-      sale.sale_public_id !== "SID000128" ||
+    (sale.sale_public_id !== "SID000128" ||
       String(sale.customer_data?.full_name || sale.customer_full_name)
         .trim()
         .toLowerCase() !== "klient testowy")

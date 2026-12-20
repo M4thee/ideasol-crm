@@ -6,6 +6,8 @@ import {
   type Book,
   type InvoiceDraft,
   type Invoice,
+  allowed,
+  sampleInvoiceNumber,
   readDraft,
   draftIssues,
   totals,
@@ -32,13 +34,91 @@ const fresh = (): State => ({
 });
 const stale = () =>
   fail("Dane testowe zmieniły się. Odśwież widok przed kolejną próbą.", 409);
+async function pdf(
+  draft: InvoiceDraft,
+  references: Invoice[],
+  receipts: Book["payments"],
+  trialNumber?: string,
+) {
+  const { renderInvoicePreview } = await import("./pdf");
+  const bytes = await renderInvoicePreview(draft, {
+    invoices: references,
+    payments: receipts,
+    trial: true,
+    trialNumber,
+    correctionNumber: references.find((i) => i.id === draft.sourceId)
+      ?.invoice_number,
+  });
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "Content-Type": "application/pdf",
+      "Content-Disposition": 'inline; filename="TEST.pdf"',
+    },
+  });
+}
+
+function sampleInvoice(): Invoice {
+  return {
+    id: "sample",
+    invoice_type: "final",
+    invoice_number: sampleInvoiceNumber,
+    issued_at: "2026-12-01",
+    gross_amount: 25000,
+    hasCopy: true,
+    sent: true,
+  };
+}
+
+function trialCopy(
+  state: State,
+  action: "download" | "resend",
+  number: string,
+) {
+  const sample = sampleInvoice();
+  if (number === sample.invoice_number) {
+    if (action === "resend") return json({ ok: true, trial: true });
+    const { defaults } = invoiceDefaults(
+      {
+        contract_number: "TEST/128",
+        customer_full_name: "Klient Testowy",
+        customer_data: {
+          contract_address: "ul. Przykładowa 1, 25-001 Kielce",
+          installation_same_as_contract: true,
+          contract_storage_gross: sample.gross_amount,
+        },
+        offer_snapshot: {
+          vatRate: 8,
+          result: { energyStorage: "TEST 10 kWh" },
+        },
+      },
+      sample.issued_at,
+    );
+    return pdf({ ...defaults, kind: "final" }, [], [], number);
+  }
+  const invoice = state.invoices.find((i) => i.invoice_number === number);
+  const copy = invoice && state.copies[invoice.id];
+  if (!copy) return fail("Nie znaleziono takiej faktury testowej.", 409);
+  if (action === "resend") return json({ ok: true, trial: true });
+  return pdf(copy.draft, copy.references, copy.receipts, number);
+}
+
 export async function trial(
   s: Scope,
-  mode: "read" | "payment" | "document",
+  mode: "read" | "payment" | "document" | "download" | "resend",
   input: unknown = null,
 ) {
-  if (!s.trial || s.eligible || s.profile.accounting !== "full")
+  const role = s.profile.accounting;
+  const action = mode === "download" || mode === "resend" ? mode : "manage";
+  if (
+    !s.trial ||
+    s.eligible ||
+    role === "none" ||
+    (mode !== "read" && !allowed(role, action))
+  )
     return fail("Brak dostępu do testu.", 403);
+  if (mode === "read" && role === "resend")
+    return json({ role, deliveryEnabled: false, trial: true });
   const user = s.profile.id,
     sale = s.sale.id;
   const { data, error } = await db
@@ -50,6 +130,26 @@ export async function trial(
   if (error) throw error;
   const revision: number = data?.revision ?? 0;
   const state: State = data?.state ?? fresh();
+  if (mode === "download" || mode === "resend") {
+    if (typeof input !== "string") return fail("Podaj numer faktury.");
+    return trialCopy(state, mode, input);
+  }
+  if (role === "limited" && mode === "read") {
+    const invoices = state.invoices.map(
+      ({ id, invoice_number, invoice_type, issued_at, gross_amount }) => ({
+        id,
+        invoice_number,
+        invoice_type,
+        issued_at,
+        gross_amount,
+        hasCopy: Boolean(state.copies[id]),
+        sent: true,
+      }),
+    );
+    if (!invoices.length) invoices.push(sampleInvoice());
+    return json({ role, invoices, deliveryEnabled: false, trial: true });
+  }
+  if (role !== "full") return fail("Brak pełnego dostępu do testu.", 403);
   const { defaults, installationAddress } = invoiceDefaults(s.sale, s.today);
   const contractValue = cents(s.sale.contract_value);
   const sum = totals(defaults.lines);
@@ -163,29 +263,6 @@ export async function trial(
       });
     }
     return store(state);
-  }
-  async function pdf(
-    draft: InvoiceDraft,
-    references: Invoice[],
-    receipts: Book["payments"],
-    trialNumber?: string,
-  ) {
-    const { renderInvoicePreview } = await import("./pdf");
-    const bytes = await renderInvoicePreview(draft, {
-      invoices: references,
-      payments: receipts,
-      trial: true,
-      trialNumber,
-      correctionNumber: references.find((i) => i.id === draft.sourceId)
-        ?.invoice_number,
-    });
-    return new Response(new Uint8Array(bytes), {
-      headers: {
-        "Cache-Control": "private, no-store",
-        "Content-Type": "application/pdf",
-        "Content-Disposition": 'inline; filename="TEST.pdf"',
-      },
-    });
   }
   if (b.action === "trialPdf") {
     const i = state.invoices.find((i) => i.id === b.invoiceId);

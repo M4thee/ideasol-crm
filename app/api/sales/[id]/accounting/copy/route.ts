@@ -8,6 +8,7 @@ import {
   deliveryEnabled,
   type Context,
 } from "@/lib/accounting/server";
+import { trial } from "@/lib/accounting/trial";
 import { encryptedPdf, invoiceMessage } from "@/lib/accounting/copy";
 import { mailbox } from "@/lib/mailing/delivery";
 import { emailAddress } from "@/lib/mailing/message";
@@ -19,8 +20,14 @@ export async function POST(request: Request, { params }: Context) {
     if (action !== "send" && action !== "download" && action !== "resend")
       return fail("Wybierz czynność.");
     const scope = await authorize(request, (await params).id, action);
-    if (!scope || !scope.eligible) return fail("Brak dostępu.", 403);
+    if (!scope) return fail("Brak dostępu.", 403);
     const number = body.number;
+    if (scope.trial) {
+      if (body.trial !== true || action === "send")
+        return fail("Brak dostępu.", 403);
+      return await trial(scope, action, number);
+    }
+    if (!scope.eligible) return fail("Brak dostępu.", 403);
     if (
       typeof number !== "string" ||
       !number.trim() ||

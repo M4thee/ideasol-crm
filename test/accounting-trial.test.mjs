@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 const saleId = "7176630c-26d9-4b18-a708-88b9cf673a49";
 const sales = {
   id: saleId,
+  client_id: randomUUID(),
   sale_public_id: "SID000128",
   contract_number: "TEST",
   customer_full_name: "Klient Testowy",
@@ -35,6 +36,11 @@ const sales = {
 };
 let user = randomUUID(),
   level = "full";
+let role = "admin",
+  active = true,
+  protectedAccess = false;
+const sellerId = randomUUID();
+const protectedId = randomUUID();
 const trials = new Map();
 globalThis.trialDb = {
   auth: { getUser: async () => ({ data: { user: { id: user } } }) },
@@ -65,10 +71,25 @@ globalThis.trialDb = {
       },
       async maybeSingle() {
         if (table === "profiles")
-          return { data: { id: user, role: "admin", is_active: true } };
+          return { data: { id: user, role, is_active: active } };
         if (table === "user_permissions")
-          return { data: { accounting_access: level } };
-        if (table === "sales") return { data: { ...sales, id: filter.id } };
+          return {
+            data: {
+              accounting_access: level,
+              incognito_sales: protectedAccess,
+            },
+          };
+        if (table === "sales")
+          return {
+            data: {
+              ...sales,
+              id: filter.id,
+              seller_id: sellerId,
+              is_incognito: filter.id === protectedId,
+            },
+          };
+        assert.equal(filter.user_id ?? payload?.user_id, user);
+        assert.equal(filter.sale_id ?? payload?.sale_id, saleId);
         if (payload) {
           assert.equal(payload.user_id ?? filter.user_id, user);
           assert.equal(payload.sale_id ?? filter.sale_id, saleId);
@@ -107,6 +128,8 @@ registerHooks({
   },
 });
 const api = await import("../app/api/sales/[id]/accounting/route.ts");
+const copy = await import("../app/api/sales/[id]/accounting/copy/route.ts");
+const { sampleInvoiceNumber } = await import("../lib/accounting/model.ts");
 const pay = await import("../app/api/sales/[id]/payments/route.ts");
 function send(route, body, id = saleId) {
   return route(
@@ -259,4 +282,152 @@ test("The saved test invoice keeps its selected bank independently of the next d
     await pdf.destroy();
   }
   await act(api.POST, { action: "reset" });
+});
+
+test("Trial permissions follow the assigned level, require access to this sale, and never send a real message", async (t) => {
+  const initialUser = user;
+  t.after(() => {
+    user = initialUser;
+    role = "admin";
+    active = true;
+    level = "full";
+  });
+  const duplicate = (action, number = sampleInvoiceNumber) =>
+    send(copy.POST, { action, number, trial: true });
+  role = "seller";
+  for (level of ["full", "limited", "resend", "none"]) {
+    assert.equal((await send(api.GET)).status, 403);
+    assert.equal((await duplicate("resend")).status, 403);
+  }
+  user = sellerId;
+  assert.equal((await send(api.GET)).status, 403);
+  level = "full";
+  active = false;
+  assert.equal((await send(api.GET)).status, 403);
+  active = true;
+  const book = await read();
+  assert.equal(book.role, "full");
+  assert.equal(book.deliveryEnabled, false);
+  assert.equal(book.syncEnabled, false);
+  await act(api.POST, {
+    action: "simulate",
+    draft: { ...book.defaults, kind: "final" },
+  });
+  const own = (await read()).invoices[0].invoice_number;
+  assert.equal((await duplicate("download", own)).status, 200);
+  assert.equal((await duplicate("send", own)).status, 403);
+  const old = structuredClone(trials);
+  level = "limited";
+  const list = await read();
+  assert.deepEqual(Object.keys(list).sort(), [
+    "deliveryEnabled",
+    "invoices",
+    "role",
+    "trial",
+  ]);
+  assert.equal(list.role, "limited");
+  assert.equal(list.invoices[0].invoice_number, own);
+  assert.equal(list.invoices[0].vat_breakdown, undefined);
+  assert.equal((await duplicate("download", own)).status, 200);
+  assert.deepEqual(await (await duplicate("resend", own)).json(), {
+    ok: true,
+    trial: true,
+  });
+  role = "owner";
+  user = randomUUID();
+  const another = await read();
+  assert.equal(another.invoices.length, 1);
+  assert.equal(another.invoices[0].invoice_number, sampleInvoiceNumber);
+  assert.equal((await duplicate("download", own)).status, 409);
+  const pdf = await duplicate("download");
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.equal(
+    (await send(copy.POST, { action: "resend", number: sampleInvoiceNumber }))
+      .status,
+    403,
+  );
+  for (level of ["limited", "resend", "none"]) {
+    for (const action of [
+      "save",
+      "reset",
+      "simulate",
+      "trialPdf",
+      "delete",
+      "preview",
+    ]) {
+      assert.equal(
+        (await send(api.POST, { action, trialRevision: 0 })).status,
+        403,
+      );
+    }
+    assert.equal(
+      (await send(pay.POST, { trialRevision: 0, requestId: randomUUID() }))
+        .status,
+      403,
+    );
+    assert.equal((await duplicate("send")).status, 403);
+  }
+  level = "resend";
+  assert.deepEqual(await read(), {
+    role: "resend",
+    trial: true,
+    deliveryEnabled: false,
+  });
+  assert.equal((await duplicate("download")).status, 403);
+  assert.equal((await duplicate("resend", own)).status, 409);
+  assert.deepEqual(await (await duplicate("resend")).json(), {
+    ok: true,
+    trial: true,
+  });
+  assert.deepEqual(trials, old);
+});
+
+test("An owner can access only the ordinary sale of a mixed client without separate permission", async (t) => {
+  role = "owner";
+  t.after(() => {
+    role = "admin";
+    level = "full";
+    protectedAccess = false;
+  });
+  const ordinaryId = randomUUID();
+  const { authorize } = await import("../lib/accounting/server.ts");
+  const check = (id) =>
+    authorize(
+      new Request("https://test.invalid", {
+        headers: { authorization: "Bearer test" },
+      }),
+      id,
+      "open",
+    );
+  for (level of ["full", "limited", "resend"]) {
+    assert.equal((await check(ordinaryId))?.sale.id, ordinaryId);
+    assert.equal(await check(protectedId), null);
+    assert.equal((await send(api.GET, null, protectedId)).status, 403);
+    assert.equal(
+      (await send(api.POST, { action: "save" }, protectedId)).status,
+      403,
+    );
+    assert.equal(
+      (await send(pay.POST, { amount: 10 }, protectedId)).status,
+      403,
+    );
+    for (const action of ["download", "send", "resend"])
+      assert.equal(
+        (
+          await send(
+            copy.POST,
+            { action, number: sampleInvoiceNumber },
+            protectedId,
+          )
+        ).status,
+        403,
+      );
+    protectedAccess = true;
+    assert.equal((await check(protectedId))?.sale.id, protectedId);
+    protectedAccess = false;
+  }
+  protectedAccess = true;
+  level = "none";
+  assert.equal((await send(api.GET, null, protectedId)).status, 403);
 });

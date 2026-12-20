@@ -1,5 +1,7 @@
 import { isInvoiceBank, type InvoiceBank } from "./banks";
 
+export const sampleInvoiceNumber = "TEST/FV/001/12/2026";
+
 export const roles = {
   none: "Brak dostępu",
   full: "Pełny",
@@ -134,8 +136,13 @@ export type Book = {
 };
 export type AccountingData =
   | Book
-  | { role: "limited"; invoices: Invoice[]; deliveryEnabled: boolean }
-  | { role: "resend"; deliveryEnabled: boolean };
+  | {
+      role: "limited";
+      invoices: Invoice[];
+      deliveryEnabled: boolean;
+      trial?: true;
+    }
+  | { role: "resend"; deliveryEnabled: boolean; trial?: true };
 export const startDate = "2027-01-01";
 export function warsawDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", {

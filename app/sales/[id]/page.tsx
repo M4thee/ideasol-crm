@@ -602,6 +602,7 @@ export default function SalePage() {
 
     let resolvedRole: UserRole = null;
     let resolvedRealizationAccess = false;
+    let canViewProtectedSales = false;
 
     if (user) {
       setCurrentUserId(user.id);
@@ -636,7 +637,7 @@ export default function SalePage() {
 
       const { data: permissionData, error: permissionError } = await supabase
         .from("user_permissions")
-        .select("realization, sms, accounting_access")
+        .select("realization, sms, accounting_access, incognito_sales")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -644,6 +645,7 @@ export default function SalePage() {
         console.error("Błąd ładowania uprawnienia Realizacja:", permissionError);
       }
 
+      canViewProtectedSales = resolvedRole === "admin" || permissionData?.incognito_sales === true;
       resolvedRealizationAccess = Boolean(permissionData?.realization);
       setHasRealizationAccess(resolvedRealizationAccess);
       setHasAccountingAccess(accountingAccess(permissionData?.accounting_access) !== "none");
@@ -688,6 +690,7 @@ export default function SalePage() {
       .select("*")
       .eq("id", saleId);
 
+    if (!canViewProtectedSales) saleQuery = saleQuery.eq("is_incognito", false);
     if (!canViewAllSales) {
       if (!allowedSellerIds || allowedSellerIds.length === 0) {
         saleQuery = saleQuery.eq("seller_id", "__no_user__");
