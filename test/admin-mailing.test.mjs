@@ -59,6 +59,25 @@ globalThis.mailingTest = {
   },
   auth: { getUser: async (token) => ({ data: { user: { id: token } } }) },
   from(table) {
+    if (table === "admin_mailings")
+      return {
+        select() {
+          return this;
+        },
+        eq() {
+          return this;
+        },
+        gt() {
+          return this;
+        },
+        order() {
+          return this;
+        },
+        limit() {
+          return this;
+        },
+        data: [],
+      };
     return {
       select() {
         return this;
@@ -219,11 +238,31 @@ test("Brak dostępu bez aktywnego konta administratora i niezależna autoryzacja
   assert.equal((await cron.GET(req("admin"))).status, 401);
   assert.equal(jobs.size, 0);
 });
+test("Diagnostyka nadawcy rozpoznaje wyłącznie firmowe adresy z listy", async () => {
+  const user = process.env.SMTP_USER;
+  try {
+    const config = async () => (await admin.GET(req("admin"))).json();
+    assert.deepEqual(await config(), {
+      sender: "wycena@ideasol.pl",
+      sendingAccount: null,
+      history: [],
+    });
+    process.env.SMTP_USER = "WYCENA@ideasol.pl";
+    assert.deepEqual(await config(), {
+      sender: "wycena@ideasol.pl",
+      sendingAccount: "wycena@ideasol.pl",
+      history: [],
+    });
+  } finally {
+    process.env.SMTP_USER = user;
+  }
+});
 test("Wymagane potwierdzenie, poprawny temat, własna grafika i liczba odbiorców", async () => {
   for (const patch of [
     { confirmed: false },
     { count: 3 },
     { sender: "x@example.org" },
+    { sender: "noreply@ideasol.pl" },
     { sender: "kontakt@ideasol.pl\nBcc: x@y.pl" },
     { sender: process.env.SMTP_USER },
     { action: "schedule" },
@@ -309,7 +348,13 @@ test("Czas polski zimą i latem, odrzucenie dat minionych i niejednoznacznych", 
     assert.equal(parseSchedule(time, now).iso, null);
   }
 });
-test("Wszystkie trzy skrzynki obsługują planowanie i wymagają osobnego potwierdzenia anulowania", async () => {
+test("Wszystkie cztery skrzynki obsługują planowanie i wymagają osobnego potwierdzenia anulowania", async () => {
+  assert.deepEqual(mailingSenders, [
+    "kontakt@ideasol.pl",
+    "wycena@ideasol.pl",
+    "dotacje@ideasol.pl",
+    "no-reply@ideasol.pl",
+  ]);
   for (const sender of mailingSenders) {
     const request = {
       ...draft,
@@ -349,7 +394,7 @@ test("Wszystkie trzy skrzynki obsługują planowanie i wymagają osobnego potwie
 });
 test("Wybór nadawcy dla każdej osobnej wiadomości i zatrzymanie partii po odmowie Wyślij jako", async () => {
   const n = sent.length;
-  for (const sender of ["kontakt@ideasol.pl", "dotacje@ideasol.pl"]) {
+  for (const sender of mailingSenders) {
     pending.push({
       mailing_id: randomUUID(),
       email: "mailbox@example.invalid",
@@ -358,15 +403,13 @@ test("Wybór nadawcy dla każdej osobnej wiadomości i zatrzymanie partii po odm
     });
   }
   await cron.GET(req("local-mock"));
-  assert.deepEqual(
-    sent
-      .slice(n)
-      .map((m) => [m.from.name, m.from.address, m.replyTo, m.sender]),
-    [
-      ["IdeaSol", "kontakt@ideasol.pl", "kontakt@ideasol.pl", undefined],
-      ["IdeaSol", "dotacje@ideasol.pl", "dotacje@ideasol.pl", undefined],
-    ],
-  );
+  assert.equal(sent.length, n + mailingSenders.length);
+  for (const [i, address] of mailingSenders.entries()) {
+    const mail = sent[n + i];
+    assert.deepEqual(mail.from, { name: "IdeaSol", address });
+    assert.equal(mail.replyTo, address);
+    assert.equal(mail.sender, undefined);
+  }
   denied = true;
   pending.push({
     mailing_id: randomUUID(),
@@ -375,6 +418,6 @@ test("Wybór nadawcy dla każdej osobnej wiadomości i zatrzymanie partii po odm
     sender: "kontakt@ideasol.pl",
   });
   await cron.GET(req("local-mock"));
-  assert.equal(sent.length, n + 3);
+  assert.equal(sent.length, n + mailingSenders.length + 1);
   assert.deepEqual(updates.slice(-2), ["sender_denied", "sender_denied"]);
 });

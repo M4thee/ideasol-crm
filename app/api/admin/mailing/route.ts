@@ -88,12 +88,11 @@ export async function GET(request: Request) {
       ).values(),
     ];
     const smtp = mailbox();
+    const account = emailAddress(smtp?.auth.user);
+    const sendingAccount = isMailingSender(account) ? account : null;
     return json({
-      sender: smtp
-        ? isMailingSender(smtp.auth.user)
-          ? smtp.auth.user
-          : "wycena@ideasol.pl"
-        : null,
+      sender: smtp ? (sendingAccount ?? "wycena@ideasol.pl") : null,
+      sendingAccount,
       history,
     });
   } catch {

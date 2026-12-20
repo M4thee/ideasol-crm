@@ -35,7 +35,11 @@ type Summary = {
   created_at: string;
   scheduled_at: string | null;
 };
-type Config = { sender: string | null; history: Summary[] };
+type Config = {
+  sender: string | null;
+  sendingAccount: string | null;
+  history: Summary[];
+};
 const labels = {
   cancelled: "Odwołano",
   sender_denied: "Brak uprawnienia nadawcy",
@@ -67,11 +71,13 @@ function date(value: string) {
 
 function History({
   items,
+  sendingAccount,
   current,
   choose,
   reuse,
 }: {
   items: Summary[];
+  sendingAccount: string | null;
   current: string;
   choose: (id: string) => void;
   reuse: (source: Pick<Report, "message" | "sender">) => void;
@@ -205,8 +211,10 @@ function History({
             )}
             {active.recipients.some((r) => r.status === "sender_denied") && (
               <p className={warning}>
-                Serwer pocztowy odmówił wysyłki jako {active.sender}. Sprawdź
-                uprawnienie „Wyślij jako” w Microsoft 365.
+                Serwer pocztowy odmówił wysyłki jako {active.sender}.{" "}
+                {sendingAccount && sendingAccount !== active.sender
+                  ? `Sprawdź w Microsoft 365, czy konto ${sendingAccount} ma uprawnienie „Wyślij jako” dla tej skrzynki.`
+                  : "Sprawdź uprawnienia nadawcy w Microsoft 365."}
               </p>
             )}
             {!active.planned && !cancelled && (
@@ -465,6 +473,7 @@ export default function MailingPage() {
       {history ? (
         <History
           items={config.history}
+          sendingAccount={config.sendingAccount}
           current={selected}
           choose={setSelected}
           reuse={reuse}

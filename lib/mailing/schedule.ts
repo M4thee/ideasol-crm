@@ -2,6 +2,7 @@ export const mailingSenders = [
   "kontakt@ideasol.pl",
   "wycena@ideasol.pl",
   "dotacje@ideasol.pl",
+  "no-reply@ideasol.pl",
 ] as const;
 export type MailingSender = (typeof mailingSenders)[number];
 
