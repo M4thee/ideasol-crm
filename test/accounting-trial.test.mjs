@@ -313,8 +313,27 @@ test("Trial permissions follow the assigned level, require access to this sale, 
     action: "simulate",
     draft: { ...book.defaults, kind: "final" },
   });
-  const own = (await read()).invoices[0].invoice_number;
-  assert.equal((await duplicate("download", own)).status, 200);
+  const issued = (await read()).invoices[0];
+  const own = issued.invoice_number;
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  async function checkMark(response, expected) {
+    assert.equal(response.status, 200);
+    const doc = await getDocument({
+      data: new Uint8Array(await response.arrayBuffer()),
+    }).promise;
+    try {
+      const page = await doc.getPage(1);
+      const text = (await page.getTextContent()).items.map((item) => item.str);
+      assert.equal(text.filter((t) => t === "DUPLIKAT").length, expected);
+    } finally {
+      await doc.destroy();
+    }
+  }
+  await checkMark(await duplicate("download", own), 1);
+  await checkMark(
+    await act(api.POST, { action: "trialPdf", invoiceId: issued.id }),
+    0,
+  );
   assert.equal((await duplicate("send", own)).status, 403);
   const old = structuredClone(trials);
   level = "limited";
@@ -342,6 +361,7 @@ test("Trial permissions follow the assigned level, require access to this sale, 
   const pdf = await duplicate("download");
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  await checkMark(pdf, 1);
   assert.equal(
     (await send(copy.POST, { action: "resend", number: sampleInvoiceNumber }))
       .status,

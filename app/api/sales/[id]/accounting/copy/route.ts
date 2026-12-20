@@ -47,11 +47,15 @@ export async function POST(request: Request, { params }: Context) {
     if (error || !invoice) return unavailableCopy();
     const { data: copy } = await db
       .from("accounting_invoice_copies")
-      .select("encrypted_pdf,recipient,contract_number,buyer_label,sent_at")
+      .select(
+        action === "send"
+          ? "pdf:encrypted_pdf,recipient,contract_number,buyer_label,sent_at"
+          : "pdf:encrypted_duplicate_pdf,recipient,contract_number,buyer_label,sent_at",
+      )
       .eq("invoice_id", invoice.id)
       .maybeSingle();
-    if (!copy) return unavailableCopy();
-    const content = Buffer.from(copy.encrypted_pdf, "base64");
+    if (!copy?.pdf) return unavailableCopy();
+    const content = Buffer.from(copy.pdf, "base64");
     if (!encryptedPdf(content)) return unavailableCopy();
     const event = {
       actor_id: scope.profile.id,
@@ -116,7 +120,12 @@ export async function POST(request: Request, { params }: Context) {
         to: { name: "", address: recipient },
         ...message,
         attachments: [
-          { filename: "faktura.pdf", content, contentType: "application/pdf" },
+          {
+            filename:
+              action === "resend" ? "faktura-DUPLIKAT.pdf" : "faktura.pdf",
+            content,
+            contentType: "application/pdf",
+          },
         ],
         disableFileAccess: true,
         disableUrlAccess: true,

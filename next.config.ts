@@ -1,16 +1,19 @@
 import type { NextConfig } from "next";
 
+const invoiceAssets = [
+  "./public/brand/ideasol-portal.png",
+  "./public/fonts/DejaVuSans.ttf",
+  "./assets/grants/pme2/Carlito-Bold.ttf",
+];
+
 const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/grant-portal/**": [
       "./public/fonts/DejaVuSans.ttf",
       "./assets/grants/pme2/Carlito-Bold.ttf",
     ],
-    "/api/sales/*/accounting": [
-      "./public/brand/ideasol-portal.png",
-      "./public/fonts/DejaVuSans.ttf",
-      "./assets/grants/pme2/Carlito-Bold.ttf",
-    ],
+    "/api/sales/*/accounting": invoiceAssets,
+    "/api/sales/*/accounting/copy": invoiceAssets,
     "/api/grants/**": [
       "./public/brand/ideasol-portal.png",
       "./public/fonts/DejaVuSans.ttf",

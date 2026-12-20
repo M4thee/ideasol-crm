@@ -6,8 +6,8 @@ export function encryptedPdf(buffer: Uint8Array) {
   const raw = Buffer.from(buffer).toString("latin1");
   return raw.startsWith("%PDF-") && /\/Encrypt\s+\d+\s+\d+\s+R/.test(raw);
 }
-// Only a PDF returned for an issued document may be archived by the provider adapter.
-export async function protectIssuedCopy(
+// Prepare both copies from the issued PDF, before password protection.
+export async function protectIssuedCopies(
   pdf: Uint8Array,
   firstBuyerPesel: string,
 ) {
@@ -18,7 +18,17 @@ export async function protectIssuedCopy(
   );
   if (!/^\d{11}$/.test(p) || sum % 10 !== 0 || /^0+$/.test(p))
     throw new Error("Sprawdź PESEL klienta 1.");
-  const protectedPdf = await encryptPDF(pdf, p.slice(-5), {
+  const password = p.slice(-5);
+  const { markInvoiceDuplicate } = await import("./pdf");
+  const duplicate = await markInvoiceDuplicate(pdf);
+  return {
+    encrypted_pdf: await encryptCopy(pdf, password),
+    encrypted_duplicate_pdf: await encryptCopy(duplicate, password),
+  };
+}
+
+async function encryptCopy(pdf: Uint8Array, password: string) {
+  const protectedPdf = await encryptPDF(pdf, password, {
     ownerPassword: randomBytes(24).toString("hex"),
     algorithm: "AES-256",
     allowPrinting: true,

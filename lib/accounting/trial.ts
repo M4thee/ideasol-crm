@@ -39,8 +39,9 @@ async function pdf(
   references: Invoice[],
   receipts: Book["payments"],
   trialNumber?: string,
+  copyAction?: "download" | "resend",
 ) {
-  const { renderInvoicePreview } = await import("./pdf");
+  const { renderInvoicePreview, markInvoiceDuplicate } = await import("./pdf");
   const bytes = await renderInvoicePreview(draft, {
     invoices: references,
     payments: receipts,
@@ -49,11 +50,15 @@ async function pdf(
     correctionNumber: references.find((i) => i.id === draft.sourceId)
       ?.invoice_number,
   });
-  return new Response(new Uint8Array(bytes), {
+  const file = copyAction ? await markInvoiceDuplicate(bytes) : bytes;
+  if (copyAction === "resend") return json({ ok: true, trial: true });
+  return new Response(new Uint8Array(file), {
     headers: {
       "Cache-Control": "private, no-store",
       "Content-Type": "application/pdf",
-      "Content-Disposition": 'inline; filename="TEST.pdf"',
+      "Content-Disposition": copyAction
+        ? 'attachment; filename="TEST-DUPLIKAT.pdf"'
+        : 'inline; filename="TEST.pdf"',
     },
   });
 }
@@ -77,7 +82,6 @@ function trialCopy(
 ) {
   const sample = sampleInvoice();
   if (number === sample.invoice_number) {
-    if (action === "resend") return json({ ok: true, trial: true });
     const { defaults } = invoiceDefaults(
       {
         contract_number: "TEST/128",
@@ -94,13 +98,12 @@ function trialCopy(
       },
       sample.issued_at,
     );
-    return pdf({ ...defaults, kind: "final" }, [], [], number);
+    return pdf({ ...defaults, kind: "final" }, [], [], number, action);
   }
   const invoice = state.invoices.find((i) => i.invoice_number === number);
   const copy = invoice && state.copies[invoice.id];
   if (!copy) return fail("Nie znaleziono takiej faktury testowej.", 409);
-  if (action === "resend") return json({ ok: true, trial: true });
-  return pdf(copy.draft, copy.references, copy.receipts, number);
+  return pdf(copy.draft, copy.references, copy.receipts, number, action);
 }
 
 export async function trial(

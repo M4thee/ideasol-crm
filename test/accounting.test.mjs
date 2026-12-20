@@ -1,12 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { PDFDocument } from "pdf-lib";
-import {
-  protectIssuedCopy,
-  encryptedPdf,
-  invoiceMessage,
-} from "../lib/accounting/copy.ts";
+import { degrees, PDFDocument } from "pdf-lib";
 import { financialSms } from "../lib/saleSms.ts";
 
 registerHooks({
@@ -23,6 +18,9 @@ registerHooks({
     return next(id, ctx);
   },
 });
+const { protectIssuedCopies, encryptedPdf, invoiceMessage } = await import(
+  "../lib/accounting/copy.ts"
+);
 const {
   allowed,
   accountingAccess,
@@ -294,13 +292,29 @@ test("Draft PDF and encrypted copy, mail text has no password", async () => {
     { payments: [pay], invoices: [advance], example: true },
   );
   assert.equal((await PDFDocument.load(pdf)).getPageCount(), 1);
-  await assert.rejects(protectIssuedCopy(pdf, "123"));
-  const bytes = Buffer.from(
-    await protectIssuedCopy(pdf, "00010100008"),
-    "base64",
-  );
-  assert(encryptedPdf(bytes));
-  await assert.rejects(PDFDocument.load(bytes), /encrypt/i);
+  await assert.rejects(protectIssuedCopies(pdf, "123"));
+  const copies = await protectIssuedCopies(pdf, "00010100008");
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  for (const [key, file] of Object.entries(copies)) {
+    const bytes = Buffer.from(file, "base64");
+    assert(encryptedPdf(bytes));
+    await assert.rejects(PDFDocument.load(bytes), /encrypt/i);
+    const doc = await getDocument({
+      data: new Uint8Array(bytes),
+      password: "00008",
+    }).promise;
+    try {
+      const page = await doc.getPage(1);
+      const text = (await page.getTextContent()).items.map((item) => item.str);
+      assert.equal(
+        text.filter((t) => t === "DUPLIKAT").length,
+        key === "encrypted_duplicate_pdf" ? 1 : 0,
+      );
+      assert.ok(text.includes("Faktura nr"));
+    } finally {
+      await doc.destroy();
+    }
+  }
   const email = invoiceMessage("advance", "TEST<1>", "Pana Jana K.");
   assert.match(email.html, /TEST&lt;1&gt;/);
   assert.match(email.text, /fakturę zaliczkową do umowy/);
@@ -308,7 +322,10 @@ test("Draft PDF and encrypted copy, mail text has no password", async () => {
   assert.equal(fv.subject, "Faktura do umowy IS/1");
   assert.match(fv.text, /przesyłamy fakturę do umowy IS\/1/);
   assert.match(fv.html, /przesyłamy fakturę do umowy/);
-  assert.match(invoiceMessage("correction", "IS/1", "Pana Jana K.").text, /fakturę korygującą do umowy/);
+  assert.match(
+    invoiceMessage("correction", "IS/1", "Pana Jana K.").text,
+    /fakturę korygującą do umowy/,
+  );
   assert.doesNotMatch(email.text, /00008/);
 });
 
@@ -363,5 +380,41 @@ test("Each invoice can override its sale's default bank and only approved banks 
     } finally {
       await pdf.destroy();
     }
+  }
+});
+
+test("Duplicate mark is at the visible top right on each page without changing the source", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { markInvoiceDuplicate } = await import("../lib/accounting/pdf.ts");
+  const original = await PDFDocument.create();
+  for (const angle of [0, 90, 180, 270]) {
+    const page = original.addPage([600, 840]);
+    page.setCropBox(10, 15, 570, 810);
+    page.setRotation(degrees(angle));
+  }
+  const bytes = await original.save();
+  const before = bytes.slice();
+  const marked = await markInvoiceDuplicate(bytes);
+  assert.deepEqual(bytes, before);
+  const pdf = await getDocument({ data: marked }).promise;
+  try {
+    assert.equal(pdf.numPages, 4);
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: 1 });
+      const labels = (await page.getTextContent()).items.filter(
+        (item) => item.str === "DUPLIKAT",
+      );
+      assert.equal(labels.length, 1);
+      const [label] = labels;
+      const [x, y] = viewport.convertToViewportPoint(
+        label.transform[4],
+        label.transform[5],
+      );
+      assert.ok(Math.abs(y - 22) < 1);
+      assert.ok(Math.abs(viewport.width - x - label.width - 32) < 1);
+    }
+  } finally {
+    await pdf.destroy();
   }
 });

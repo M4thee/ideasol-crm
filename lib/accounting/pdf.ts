@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
+import { degrees, PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { invoiceBanks } from "./banks";
 import {
@@ -547,4 +547,37 @@ export async function renderInvoicePreview(
     text(i + 1 + " / " + pages.length, R, 807, 8, reg, gray, true);
   });
   return doc.save();
+}
+
+export async function markInvoiceDuplicate(source: Uint8Array) {
+  const document = await PDFDocument.load(source, { updateMetadata: false });
+  document.registerFontkit(fontkit);
+  const font = await document.embedFont(
+    await asset("assets/grants/pme2/Carlito-Bold.ttf"),
+    { subset: true },
+  );
+  const label = "DUPLIKAT";
+  const size = 14;
+  const offset = L + font.widthOfTextAtSize(label, size);
+  const top = 22;
+  for (const page of document.getPages()) {
+    // Position relative to the visible top right, including rotated provider PDFs.
+    const { x, y, width, height } = page.getCropBox();
+    const angle = ((page.getRotation().angle % 360) + 360) % 360;
+    const [left, bottom] = [
+      [width - offset, height - top],
+      [top, height - offset],
+      [offset, top],
+      [width - top, offset],
+    ][angle / 90];
+    page.drawText(label, {
+      x: x + left,
+      y: y + bottom,
+      size,
+      font,
+      rotate: degrees(angle),
+      color: ink,
+    });
+  }
+  return document.save();
 }
