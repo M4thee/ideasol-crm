@@ -1,7 +1,12 @@
 import "server-only";
 import nodemailer from "nodemailer";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { emailAddress, renderMail, type MailingMessage } from "./message";
+import {
+  emailAddress,
+  mailingSenderName,
+  renderMail,
+  type MailingMessage,
+} from "./message";
 import { isMailingSender } from "./schedule";
 
 export function mailbox() {
@@ -60,7 +65,7 @@ export async function processMailing() {
       if (!emailAddress(row.email) || emailAddress(row.email) !== row.email)
         throw new Error("Adres");
       const result = await transport.sendMail({
-        from: { name: "IdeaSol", address: row.sender },
+        from: { name: mailingSenderName, address: row.sender },
         replyTo: row.sender,
         to: { name: "", address: row.email },
         ...renderMail(row.message),

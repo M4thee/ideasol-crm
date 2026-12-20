@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
   christmas,
+  mailingSenderName,
   maxUpload,
   messageError,
   renderMail,
@@ -51,7 +52,13 @@ export async function api<T>(
   return data;
 }
 
-export function Preview({ message }: { message: MailingMessage }) {
+export function Preview({
+  message,
+  sender,
+}: {
+  message: MailingMessage;
+  sender: string;
+}) {
   const [mobile, setMobile] = useState(false);
   const { html } = renderMail(message);
   function download() {
@@ -95,6 +102,9 @@ export function Preview({ message }: { message: MailingMessage }) {
           style={{ maxWidth: mobile ? 360 : 640 }}
         >
           <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">
+            <p className="mb-1 font-normal text-slate-600">
+              Od · {mailingSenderName} &lt;{sender}&gt;
+            </p>
             {message.subject || "Bez tematu"}
           </div>
           <iframe

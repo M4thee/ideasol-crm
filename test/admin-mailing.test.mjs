@@ -359,10 +359,12 @@ test("Wybór nadawcy dla każdej osobnej wiadomości i zatrzymanie partii po odm
   }
   await cron.GET(req("local-mock"));
   assert.deepEqual(
-    sent.slice(n).map((m) => [m.from.address, m.replyTo]),
+    sent
+      .slice(n)
+      .map((m) => [m.from.name, m.from.address, m.replyTo, m.sender]),
     [
-      ["kontakt@ideasol.pl", "kontakt@ideasol.pl"],
-      ["dotacje@ideasol.pl", "dotacje@ideasol.pl"],
+      ["IdeaSol", "kontakt@ideasol.pl", "kontakt@ideasol.pl", undefined],
+      ["IdeaSol", "dotacje@ideasol.pl", "dotacje@ideasol.pl", undefined],
     ],
   );
   denied = true;

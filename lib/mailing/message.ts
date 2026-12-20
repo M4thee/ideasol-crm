@@ -5,6 +5,7 @@ export type MailingMessage = {
   alt: string;
 };
 export const recipientLimit = 2000;
+export const mailingSenderName = "IdeaSol";
 export const maxUpload = 4_000_000;
 export const christmas: MailingMessage = {
   subject: "Święta pełne dobrej energii od IdeaSol",

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+  isMailingSender,
   mailingSenders,
   mailingZone,
   parseSchedule,
@@ -73,7 +74,7 @@ function History({
   items: Summary[];
   current: string;
   choose: (id: string) => void;
-  reuse: (m: MailingMessage) => void;
+  reuse: (source: Pick<Report, "message" | "sender">) => void;
 }) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
@@ -215,8 +216,11 @@ function History({
                   {active.recipients.length} wiadomości
                 </p>
                 <p className={subtle}>
-                  Wysyłka działa w tle. Przyjęcie przez serwer nie potwierdza
-                  dostarczenia do skrzynki odbiorcy.
+                  {active.recipients.some(
+                    (r) => r.status === "queued" || r.status === "sending",
+                  ) && "Wysyłka działa w tle. "}
+                  Przyjęcie przez serwer nie potwierdza dostarczenia do skrzynki
+                  odbiorcy.
                 </p>
               </>
             )}
@@ -251,13 +255,13 @@ function History({
                 </div>
               ))}
             </div>
-            <button className={secondary} onClick={() => reuse(active.message)}>
+            <button className={secondary} onClick={() => reuse(active)}>
               Użyj treści bez odbiorców
             </button>
           </>
         )}
       </section>
-      {active && <Preview message={active.message} />}
+      {active && <Preview message={active.message} sender={active.sender} />}
     </div>
   );
 }
@@ -349,10 +353,11 @@ export default function MailingPage() {
     setError("");
     setChecked(false);
   }
-  function reuse(m: MailingMessage) {
+  function reuse(source: Pick<Report, "message" | "sender">) {
     change();
     setSchedule(null);
-    setMessage(m);
+    setMessage(source.message);
+    if (isMailingSender(source.sender)) setSender(source.sender);
     setManual("");
     setCrm([]);
     setHistory(false);
@@ -738,7 +743,7 @@ export default function MailingPage() {
                 )}
               </div>
             </section>
-            <Preview message={message} />
+            <Preview message={message} sender={sender} />
           </div>
         </>
       )}
