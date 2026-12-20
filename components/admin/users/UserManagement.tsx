@@ -283,6 +283,8 @@ export default function UserManagement(props: Props) {
                   });
                 }}
               >
+                <option value="surname:asc">Nazwisko A–Z</option>
+                <option value="surname:desc">Nazwisko Z–A</option>
                 <option value="display_name:asc">Nazwa A–Z</option>
                 <option value="display_name:desc">Nazwa Z–A</option>
                 <option value="user_number:asc">UID rosnąco</option>

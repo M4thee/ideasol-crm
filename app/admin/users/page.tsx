@@ -20,7 +20,7 @@ import {
 import { deriveIncognitoOwnersCount } from "@/lib/incognitoSales";
 
 import UserManagement from "@/components/admin/users/UserManagement";
-import { ROLE_NAMES, STICKY_NOTE_COLORS, type Profile, type Role, type NewUser } from "@/components/admin/users/types";
+import { compareUsers, ROLE_NAMES, STICKY_NOTE_COLORS, type Profile, type Role, type NewUser, type UserSort } from "@/components/admin/users/types";
 
 type ClientTag = {
   id: string;
@@ -122,11 +122,8 @@ export default function AdminUsersPage() {
 
   const [searchTerm, setSearchTerm] = useState("");
 
-  const [sortConfig, setSortConfig] = useState<{
-    key: "user_number" | "display_name" | "role";
-    direction: "asc" | "desc";
-  }>({
-    key: "user_number",
+  const [sortConfig, setSortConfig] = useState<UserSort>({
+    key: "surname",
     direction: "asc",
   });
 
@@ -1709,29 +1706,7 @@ export default function AdminUsersPage() {
         (ROLE_NAMES[profile.role] || "").toLowerCase().includes(search)
       );
     })
-    .sort((a, b) => {
-      const direction = sortConfig.direction === "asc" ? 1 : -1;
-
-      if (sortConfig.key === "user_number") {
-        return (a.user_number - b.user_number) * direction;
-      }
-
-      if (sortConfig.key === "display_name") {
-        return ((a.display_name || "").localeCompare(
-          b.display_name || "",
-          "pl",
-          {
-            sensitivity: "base",
-          }
-        )) * direction;
-      }
-
-      if (sortConfig.key === "role") {
-        return ROLE_NAMES[a.role].localeCompare(ROLE_NAMES[b.role], "pl") * direction;
-      }
-
-      return 0;
-    });
+    .sort((a, b) => compareUsers(a, b, sortConfig));
 
   const managers = profiles.filter(
     (profile) => profile.role === "manager"

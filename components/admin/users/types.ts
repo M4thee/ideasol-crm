@@ -51,7 +51,7 @@ export type NewUser = Pick<
   manager_id: string;
 };
 export type UserSort = {
-  key: "user_number" | "display_name" | "role";
+  key: "surname" | "user_number" | "display_name" | "role";
   direction: "asc" | "desc";
 };
 
@@ -62,3 +62,33 @@ export const ROLE_NAMES: Record<Role, string> = {
   seller: "Handlowiec",
   cc: "Call Center",
 };
+
+const polishNames = new Intl.Collator("pl", { sensitivity: "base" });
+
+function surname(name: string) {
+  return name.split(/\s+/).at(-1) ?? "";
+}
+
+export function compareUsers(a: Profile, b: Profile, sort: UserSort) {
+  const status = Number(a.is_active === false) - Number(b.is_active === false);
+  if (status) return status;
+
+  const direction = sort.direction === "asc" ? 1 : -1;
+  if (sort.key === "user_number")
+    return (a.user_number - b.user_number) * direction;
+
+  const nameA = a.display_name?.trim() || a.email || "";
+  const nameB = b.display_name?.trim() || b.email || "";
+  const bySurname = polishNames.compare(surname(nameA), surname(nameB));
+  const byName = polishNames.compare(nameA, nameB);
+  const primary =
+    sort.key === "role"
+      ? polishNames.compare(ROLE_NAMES[a.role], ROLE_NAMES[b.role])
+      : sort.key === "display_name"
+        ? byName
+        : bySurname;
+  return (
+    (primary || bySurname || byName || a.user_number - b.user_number) *
+    direction
+  );
+}
