@@ -112,7 +112,7 @@ const L = 32,
   M = 298;
 const title = {
   advance: "Faktura zaliczkowa",
-  final: "Faktura końcowa",
+  final: "Faktura",
   correction: "Faktura korygująca",
 };
 export async function renderInvoicePreview(

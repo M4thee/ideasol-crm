@@ -600,9 +600,9 @@ function Overview({ book, create }: { book: Book; create: () => void }) {
       <p className="border-l-4 border-amber-400 pl-3 text-slate-600">
         {book.trialRevision !== undefined
           ? book.invoices.some((i) => i.invoice_type === "final")
-            ? "Możesz teraz zarejestrować wpłatę do końcowej i sprawdzić saldo."
+            ? "Możesz teraz zarejestrować wpłatę do faktury FV i sprawdzić saldo."
             : book.invoices.some((i) => i.invoice_type === "advance")
-              ? "Po opłaceniu zaliczki wybierz „Przygotuj fakturę” i zmień rodzaj na „Końcowa”."
+              ? "Po opłaceniu zaliczki wybierz „Przygotuj fakturę” i zmień rodzaj na „Faktura (FV)”."
               : book.payments.length
                 ? "Przy wybranej wpłacie kliknij „Przygotuj zaliczkową”, sprawdź PDF i wybierz „Wystaw testowo”."
                 : "Zacznij od „Dodaj wpłatę” lub przygotuj zaliczkę z terminem płatności."

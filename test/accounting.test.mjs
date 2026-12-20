@@ -303,6 +303,12 @@ test("Draft PDF and encrypted copy, mail text has no password", async () => {
   await assert.rejects(PDFDocument.load(bytes), /encrypt/i);
   const email = invoiceMessage("advance", "TEST<1>", "Pana Jana K.");
   assert.match(email.html, /TEST&lt;1&gt;/);
+  assert.match(email.text, /fakturę zaliczkową do umowy/);
+  const fv = invoiceMessage("final", "IS/1", "Pana Jana K.");
+  assert.equal(fv.subject, "Faktura do umowy IS/1");
+  assert.match(fv.text, /przesyłamy fakturę do umowy IS\/1/);
+  assert.match(fv.html, /przesyłamy fakturę do umowy/);
+  assert.match(invoiceMessage("correction", "IS/1", "Pana Jana K.").text, /fakturę korygującą do umowy/);
   assert.doesNotMatch(email.text, /00008/);
 });
 
@@ -348,6 +354,8 @@ test("Each invoice can override its sale's default bank and only approved banks 
         .map((item) => item.str || "")
         .join(" ")
         .replace(/\s+/g, " ");
+      assert.match(text, /Faktura nr FV\//);
+      assert.doesNotMatch(text, /końcow/i);
       assert.ok(text.includes(invoiceBanks[other].name));
       assert.ok(text.includes(invoiceBanks[other].number));
       assert.ok(!text.includes(invoiceBanks[expected].number));

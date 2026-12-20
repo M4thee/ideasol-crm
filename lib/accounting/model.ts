@@ -24,7 +24,7 @@ export function allowed(role: Access, action: Action) {
 }
 export const invoiceTypes = {
   advance: "Zaliczkowa",
-  final: "Końcowa",
+  final: "Faktura (FV)",
   correction: "Korekta",
 } as const;
 export type Kind = keyof typeof invoiceTypes;
@@ -293,7 +293,7 @@ export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
     )
       errors.push("Suma pozycji musi być zgodna z wartością umowy.");
     if (book.invoices.some((i) => i.invoice_type === "final"))
-      errors.push("Sprzedaż ma już fakturę końcową.");
+      errors.push("Dla tej sprzedaży wystawiono już fakturę FV.");
   }
   if (
     d.kind !== "advance" &&
@@ -314,7 +314,7 @@ export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
     d.kind === "final" &&
     book.drafts.some((r) => r.id !== editingId && r.payload.kind === "final")
   )
-    errors.push("Otwórz istniejący szkic faktury końcowej.");
+    errors.push("Otwórz istniejący szkic faktury FV.");
   return errors;
 }
 // Accept only explicitly supported draft fields. Numbers and issued statuses never come from the browser.

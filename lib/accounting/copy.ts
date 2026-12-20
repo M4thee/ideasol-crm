@@ -43,9 +43,9 @@ export function invoiceMessage(
   buyerLabel: string,
 ) {
   const label = {
-    advance: "zaliczkow",
-    final: "końcow",
-    correction: "korygując",
+    advance: { subject: "Faktura zaliczkowa", object: "fakturę zaliczkową" },
+    final: { subject: "Faktura", object: "fakturę" },
+    correction: { subject: "Faktura korygująca", object: "fakturę korygującą" },
   }[kind];
   if (
     !label ||
@@ -54,12 +54,12 @@ export function invoiceMessage(
     !buyerLabel.trim()
   )
     throw new Error("Sprawdź dane umowy.");
-  const lead = "w załączeniu przesyłamy fakturę " + label + "ą do umowy";
+  const lead = "w załączeniu przesyłamy " + label.object + " do umowy";
   const password =
     "hasłem, którym jest 5 ostatnich cyfr numeru PESEL " +
     (buyerLabel.startsWith("Pani ") ? "nabywczyni" : "nabywcy");
   return {
-    subject: "Faktura " + label + "a do umowy " + contract,
+    subject: label.subject + " do umowy " + contract,
     text: `Dzień dobry,\n\n${lead} ${contract}.\nDokument zabezpieczony jest ${password} – ${buyerLabel}\n\nZ pozdrowieniami,\nZespół IdeaSol`,
     html: `<p>Dzień dobry,</p><p>${lead} <strong>${escape(contract)}.</strong><br>Dokument zabezpieczony jest <strong>${password}</strong> – ${escape(buyerLabel)}</p><p>Z pozdrowieniami,<br>Zespół IdeaSol</p>`,
   };
