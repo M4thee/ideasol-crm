@@ -312,6 +312,20 @@ export default function MailingPage() {
     return (
       <main className={card}>
         <p role="status">{error || "Sprawdzam dostęp…"}</p>
+        {error && (
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              className={primary}
+              onClick={() => window.location.reload()}
+            >
+              Spróbuj ponownie
+            </button>
+            <Link href="/" target="_blank" rel="noopener" className={secondary}>
+              Przejdź do logowania
+            </Link>
+          </div>
+        )}
       </main>
     );
   const { valid, invalid } = parseAddresses(manual);

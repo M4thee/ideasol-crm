@@ -22,15 +22,39 @@ export const subtle = "text-sm text-slate-600 dark:text-slate-300";
 export const warning =
   "rounded-xl bg-amber-50 p-3 text-sm text-amber-950 [overflow-wrap:anywhere] dark:bg-amber-950 dark:text-amber-100";
 
+async function mailingSession() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Wait only for authentication here. A late refresh must not start a send.
+    const {
+      data: { session },
+    } = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                "Nie udało się potwierdzić sesji CRM. Spróbuj ponownie lub zaloguj się jeszcze raz.",
+              ),
+            ),
+          15000,
+        );
+      }),
+    ]);
+    if (!session?.access_token) throw new Error("Zaloguj się ponownie.");
+    return session;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function api<T>(
   url = "",
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session?.access_token) throw new Error("Zaloguj się ponownie.");
+  const session = await mailingSession();
   const headers = new Headers({
     Authorization: "Bearer " + session.access_token,
   });
