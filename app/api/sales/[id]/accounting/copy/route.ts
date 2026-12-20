@@ -8,6 +8,7 @@ import {
   deliveryEnabled,
   type Context,
 } from "@/lib/accounting/server";
+import { previewPage } from "@/lib/accounting/preview";
 import { trial } from "@/lib/accounting/trial";
 import { encryptedPdf, invoiceMessage } from "@/lib/accounting/copy";
 import { mailbox } from "@/lib/mailing/delivery";
@@ -17,26 +18,42 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const body = await request.json().catch(() => null);
     const action = body?.action;
-    if (action !== "send" && action !== "download" && action !== "resend")
+    if (
+      action !== "send" &&
+      action !== "download" &&
+      action !== "resend" &&
+      action !== "preview"
+    )
       return fail("Wybierz czynność.");
     const scope = await authorize(request, (await params).id, action);
     if (!scope) return fail("Brak dostępu.", 403);
     const number = body.number;
-    if (scope.trial) {
-      if (body.trial !== true || action === "send")
-        return fail("Brak dostępu.", 403);
-      return await trial(scope, action, number);
-    }
-    if (!scope.eligible) return fail("Brak dostępu.", 403);
+    const page = body.page ?? 1;
+    if (action === "preview" && (!Number.isSafeInteger(page) || page < 1))
+      return fail("Nieprawidłowy numer strony.");
+    const keys = ["action", "number"];
+    if (action === "preview") keys.push("page");
+    if (scope.trial) keys.push("trial");
     if (
       typeof number !== "string" ||
       !number.trim() ||
       number.length > 100 ||
-      Object.keys(body).some((k) => !["action", "number"].includes(k))
+      Object.keys(body).some((k) => !keys.includes(k))
     )
       return fail("Podaj tylko numer faktury.");
     const unavailableCopy = () =>
       fail("Nie można wykonać tej czynności dla wskazanej faktury.", 409);
+    if (scope.trial) {
+      if (body.trial !== true || action === "send")
+        return fail("Brak dostępu.", 403);
+      const result = await trial(scope, action, number.trim());
+      if (action !== "preview" || !result.ok) return result;
+      return await previewPage(
+        new Uint8Array(await result.arrayBuffer()),
+        page,
+      );
+    }
+    if (!scope.eligible) return fail("Brak dostępu.", 403);
     const { data: invoice, error } = await db
       .from("sale_invoices")
       .select("id,invoice_type")
@@ -57,6 +74,15 @@ export async function POST(request: Request, { params }: Context) {
     if (!copy?.pdf) return unavailableCopy();
     const content = Buffer.from(copy.pdf, "base64");
     if (!encryptedPdf(content)) return unavailableCopy();
+    if (action === "preview") {
+      const buyer = String(
+        scope.sale.customer_data?.pesel || scope.sale.customer_pesel || "",
+      ).trim();
+      if (!/^\d{11}$/.test(buyer)) return unavailableCopy();
+      return await previewPage(content, page, buyer.slice(-5)).catch(
+        unavailableCopy,
+      );
+    }
     const event = {
       actor_id: scope.profile.id,
       invoice_id: invoice.id,

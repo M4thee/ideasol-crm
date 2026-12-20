@@ -11,22 +11,20 @@ import {
   deliveryEnabled,
   type Context,
 } from "@/lib/accounting/server";
-import { draftIssues, readDraft } from "@/lib/accounting/model";
+import { draftIssues, duplicateList, readDraft } from "@/lib/accounting/model";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request, { params }: Context) {
   try {
-    const s = await authorize(request, (await params).id, "open");
+    const s = await authorize(request, (await params).id, "list");
     if (!s) return fail("Brak dostępu do księgowości tej sprzedaży.", 403);
     if (s.trial) return await trial(s, "read");
     const role = s.profile.accounting;
     if (role === "resend")
-      return json({ role, deliveryEnabled: s.eligible && deliveryEnabled() });
-    if (role === "limited")
       return json({
         role,
-        invoices: await invoiceList(s),
+        invoices: duplicateList(await invoiceList(s)),
         deliveryEnabled: s.eligible && deliveryEnabled(),
       });
     return json(await loadBook(s));

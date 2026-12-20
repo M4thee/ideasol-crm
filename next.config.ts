@@ -7,13 +7,18 @@ const invoiceAssets = [
 ];
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas"],
   outputFileTracingIncludes: {
     "/api/grant-portal/**": [
       "./public/fonts/DejaVuSans.ttf",
       "./assets/grants/pme2/Carlito-Bold.ttf",
     ],
     "/api/sales/*/accounting": invoiceAssets,
-    "/api/sales/*/accounting/copy": invoiceAssets,
+    "/api/sales/*/accounting/copy": [
+      ...invoiceAssets,
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "./node_modules/@napi-rs/canvas-linux-*/**/*.node",
+    ],
     "/api/grants/**": [
       "./public/brand/ideasol-portal.png",
       "./public/fonts/DejaVuSans.ttf",

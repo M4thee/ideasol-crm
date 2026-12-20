@@ -6,6 +6,7 @@ import {
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import {
   allowed,
+  canViewBook,
   cents,
   eligibleSale,
   warsawDay,
@@ -35,20 +36,15 @@ export const unavailable = () =>
 export async function authorize(
   request: Request,
   saleId: string,
-  action: Action | "open",
+  action: Action,
 ) {
   const profile = await requireSaleAccountingRequest(request);
-  if (
-    !profile ||
-    profile.accounting === "none" ||
-    (action !== "open" && !allowed(profile.accounting, action))
-  )
-    return null;
+  if (!profile || !allowed(profile.accounting, action)) return null;
   if (!uuid(saleId)) return null;
   const { data: sale, error } = await db
     .from("sales")
     .select(
-      "id,sale_public_id,seller_id,is_incognito,created_at,customer_data,contract_value,contract_number,customer_full_name,customer_email,contract_street,contract_building_number,contract_postal_code,contract_city,installation_same_as_contract,installation_street,installation_building_number,installation_postal_code,installation_city,deposit_amount,payment_method,offer_snapshot",
+      "id,sale_public_id,seller_id,is_incognito,created_at,customer_data,contract_value,contract_number,customer_full_name,customer_email,customer_pesel,contract_street,contract_building_number,contract_postal_code,contract_city,installation_same_as_contract,installation_street,installation_building_number,installation_postal_code,installation_city,deposit_amount,payment_method,offer_snapshot",
     )
     .eq("id", saleId)
     .maybeSingle();
@@ -97,12 +93,7 @@ export async function invoiceList(s: Scope): Promise<Invoice[]> {
   if (error) throw error;
   return (data || []).map(({ accounting_invoice_copies: stored, ...item }) => {
     const copy = Array.isArray(stored) ? stored[0] : stored;
-    const { id, invoice_type, invoice_number, issued_at, gross_amount } = item;
-    const fields =
-      s.profile.accounting === "full"
-        ? item
-        : { id, invoice_type, invoice_number, issued_at, gross_amount };
-    return { ...fields, hasCopy: Boolean(copy), sent: Boolean(copy?.sent_at) };
+    return { ...item, hasCopy: Boolean(copy), sent: Boolean(copy?.sent_at) };
   });
 }
 export function deliveryEnabled() {
@@ -112,7 +103,8 @@ export function deliveryEnabled() {
   );
 }
 export async function loadBook(s: Scope): Promise<Book> {
-  if (s.profile.accounting !== "full") throw new Error("Brak dostępu");
+  const role = s.profile.accounting;
+  if (!canViewBook(role)) throw new Error("Brak dostępu");
   if (s.trial) throw Error("Sprzedaż testowa");
   const [payments, drafts, invoices] = await Promise.all([
     db
@@ -134,7 +126,7 @@ export async function loadBook(s: Scope): Promise<Book> {
   const c = s.sale.customer_data || {};
   const { defaults, installationAddress } = invoiceDefaults(s.sale, s.today);
   return {
-    role: "full",
+    role,
     syncEnabled: s.eligible && syncEnabled(),
     eligible: s.eligible,
     today: s.today,
@@ -148,7 +140,7 @@ export async function loadBook(s: Scope): Promise<Book> {
     invoices,
     defaults,
     installationAddress,
-    deliveryEnabled: deliveryEnabled(),
+    deliveryEnabled: s.eligible && deliveryEnabled(),
     recipient: String(c.email || s.sale.customer_email || ""),
     buyerLabel: String(
       c.full_name || c.name || s.sale.customer_full_name || "",

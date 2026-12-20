@@ -14,12 +14,16 @@ export function accountingAccess(value: unknown): Access {
     ? value
     : "none";
 }
-export type Action = "manage" | "list" | "send" | "resend" | "download";
+export type CopyAction = "preview" | "send" | "resend" | "download";
+export type Action = "manage" | "list" | CopyAction;
+export function canViewBook(role: Access): role is Book["role"] {
+  return role === "full" || role === "limited";
+}
 export function allowed(role: Access, action: Action) {
+  if (role === "full") return true;
   return (
-    role === "full" ||
-    (role === "limited" && ["list", "resend", "download"].includes(action)) ||
-    (role === "resend" && action === "resend")
+    (role === "limited" || role === "resend") &&
+    (action === "list" || action === "preview" || action === "resend")
   );
 }
 export const invoiceTypes = {
@@ -120,7 +124,7 @@ export type Invoice = {
 export type Book = {
   trialRevision?: number;
   trialNote?: string;
-  role: "full";
+  role: "full" | "limited";
   syncEnabled: boolean;
   eligible: boolean;
   today: string;
@@ -134,15 +138,25 @@ export type Book = {
   recipient: string;
   buyerLabel: string;
 };
+// Only expose the fields needed to identify and resend a duplicate.
+export function duplicateList(invoices: Invoice[]) {
+  return invoices
+    .filter((invoice) => invoice.hasCopy)
+    .map(({ invoice_number, invoice_type, issued_at, sent }) => ({
+      invoice_number,
+      invoice_type,
+      issued_at,
+      sent,
+    }));
+}
 export type AccountingData =
   | Book
   | {
-      role: "limited";
-      invoices: Invoice[];
+      role: "resend";
+      invoices: ReturnType<typeof duplicateList>;
       deliveryEnabled: boolean;
       trial?: true;
-    }
-  | { role: "resend"; deliveryEnabled: boolean; trial?: true };
+    };
 export const startDate = "2027-01-01";
 export function warsawDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", {

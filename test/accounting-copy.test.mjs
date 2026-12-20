@@ -6,6 +6,7 @@ import { PDFDocument } from "pdf-lib";
 const sent = [];
 const sale = {
   id: "sale",
+  customer_data: { pesel: "00010100008" },
   customer_email: "test@example.invalid",
   contract_number: "IS/1",
 };
@@ -61,7 +62,7 @@ const mocks = {
     export const authorize=async()=>({eligible:true,sale:globalThis.copyFixture.sale,profile:{id:"user"}});
     export const deliveryEnabled=()=>true;
     export const json=Response.json;
-    export const fail=(error,status)=>Response.json({error},{status});
+    export const fail=(error,status=400)=>Response.json({error},{status});
     export const unavailable=()=>fail("Unavailable",503);
   `,
   "@/lib/accounting/trial":
@@ -93,11 +94,11 @@ registerHooks({
 });
 const { POST } = await import("../app/api/sales/[id]/accounting/copy/route.ts");
 const { protectIssuedCopies } = await import("../lib/accounting/copy.ts");
-const request = (action) =>
+const request = (action, extras = {}) =>
   POST(
     new Request("https://test.invalid", {
       method: "POST",
-      body: JSON.stringify({ number: "FV/1/01/2027", action }),
+      body: JSON.stringify({ number: "FV/1/01/2027", action, ...extras }),
     }),
     { params: Promise.resolve({ id: sale.id }) },
   );
@@ -112,6 +113,25 @@ test("First delivery uses the original, download and resend use the same marked 
   const original = Buffer.from(archive.encrypted_pdf, "base64");
   const duplicate = Buffer.from(archive.encrypted_duplicate_pdf, "base64");
   assert.notDeepEqual(original, duplicate);
+  const preview = await request("preview");
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("content-type"), "image/jpeg");
+  assert.equal(preview.headers.get("cache-control"), "private, no-store");
+  assert.equal(preview.headers.get("x-page-count"), "1");
+  assert.ok(
+    Buffer.from(await preview.arrayBuffer())
+      .toString("hex")
+      .startsWith("ffd8"),
+  );
+  assert.equal((await request("preview", { page: 0 })).status, 400);
+  assert.equal((await request("preview", { page: 2 })).status, 409);
+  assert.equal(
+    (await request("preview", { recipient: "other@example.invalid" })).status,
+    400,
+  );
+  assert.equal((await request("resend")).status, 409);
+  assert.deepEqual(deliveries, []);
+  assert.deepEqual(sent, []);
   assert.equal((await request("send")).status, 200);
   assert.deepEqual(sent[0].attachments[0].content, original);
   archive.sent_at = "2026-01-01T10:00:00Z";
@@ -122,6 +142,7 @@ test("First delivery uses the original, download and resend use the same marked 
   assert.deepEqual(sent[1].attachments[0].content, duplicate);
   assert.equal((await request("send")).status, 409);
   archive.encrypted_duplicate_pdf = null;
+  assert.equal((await request("preview")).status, 409);
   assert.equal((await request("download")).status, 409);
   assert.equal((await request("resend")).status, 409);
   assert.equal(sent.length, 2);

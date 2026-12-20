@@ -652,9 +652,10 @@ export default function UserManagement(props: Props) {
                       </select>
                     </label>
                     <p className="mt-2 text-sm text-slate-600">
-                      {{none:"Moduł ukryty.",full:"Wpłaty, szkice, faktury, korekty i wysyłka.",
-                        limited:"Lista wystawionych faktur, pobranie i ponowna wysyłka duplikatu.",
-                        resend:"Tylko ponowna wysyłka duplikatu na e-mail klienta, bez listy i podglądu."}[draft.accounting_access || "none"]}
+                      {{none:"Moduł ukryty.",full:"Pełny dostęp do rozliczeń, księgowania wpłat, przygotowania i wysyłki faktur oraz korekt.",
+                        limited:"Podgląd wszystkich rozliczeń, wpłat, szkiców i faktur oraz ponowna wysyłka duplikatów. Bez edycji.",
+                        resend:"Tylko podgląd duplikatów faktur i ponowna wysyłka na adres klienta."}[draft.accounting_access || "none"]}
+                      {draft.accounting_access && draft.accounting_access !== "none" && " Wyłącznie dla sprzedaży dostępnych dla tego użytkownika."}
                     </p>
                   </Section>
                   <Section title="Dotacje">

@@ -23,6 +23,7 @@ const { protectIssuedCopies, encryptedPdf, invoiceMessage } = await import(
 );
 const {
   allowed,
+  canViewBook,
   accountingAccess,
   eligibleSale,
   cents,
@@ -62,14 +63,18 @@ const pay = {
   amount: 40367.69,
 };
 test("Permissions for full, limited, resend and denied", () => {
-  const actions = ["list", "download", "send", "resend", "manage"];
+  const actions = ["list", "preview", "download", "send", "resend", "manage"];
   for (const [role, expected] of [
     ["full", actions],
-    ["limited", ["list", "download", "resend"]],
-    ["resend", ["resend"]],
+    ["limited", ["list", "preview", "resend"]],
+    ["resend", ["list", "preview", "resend"]],
     ["unknown", []],
     ["none", []],
   ]) {
+    assert.equal(
+      canViewBook(accountingAccess(role)),
+      role === "limited" || role === "full",
+    );
     assert.deepEqual(
       actions.filter((a) => allowed(accountingAccess(role), a)),
       expected,

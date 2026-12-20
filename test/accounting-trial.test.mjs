@@ -298,6 +298,7 @@ test("Trial permissions follow the assigned level, require access to this sale, 
   for (level of ["full", "limited", "resend", "none"]) {
     assert.equal((await send(api.GET)).status, 403);
     assert.equal((await duplicate("resend")).status, 403);
+    assert.equal((await duplicate("preview")).status, 403);
   }
   user = sellerId;
   assert.equal((await send(api.GET)).status, 403);
@@ -335,19 +336,49 @@ test("Trial permissions follow the assigned level, require access to this sale, 
     0,
   );
   assert.equal((await duplicate("send", own)).status, 403);
+  await act(pay.POST, {
+    requestId: randomUUID(),
+    amount: "20",
+    paidAt: book.today,
+    invoiceId: issued.id,
+    note: "Test wpłaty",
+  });
+  const full = await read();
   const old = structuredClone(trials);
   level = "limited";
   const list = await read();
-  assert.deepEqual(Object.keys(list).sort(), [
-    "deliveryEnabled",
-    "invoices",
-    "role",
-    "trial",
-  ]);
-  assert.equal(list.role, "limited");
+  assert.deepEqual(list, { ...full, role: "limited" });
+  assert.equal(list.payments[0].note, "Test wpłaty");
   assert.equal(list.invoices[0].invoice_number, own);
-  assert.equal(list.invoices[0].vat_breakdown, undefined);
-  assert.equal((await duplicate("download", own)).status, 200);
+  assert.ok(list.invoices[0].vat_breakdown.length);
+  const checkPreview = async (res) => {
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/jpeg");
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    assert.ok((await res.arrayBuffer()).byteLength > 1000);
+  };
+  await checkPreview(await duplicate("preview", own));
+  assert.equal((await duplicate("download", own)).status, 403);
+  assert.deepEqual(await (await duplicate("resend", own)).json(), {
+    ok: true,
+    trial: true,
+  });
+  level = "resend";
+  const partial = await read();
+  assert.deepEqual(partial, {
+    role: "resend",
+    deliveryEnabled: false,
+    trial: true,
+    invoices: [
+      {
+        invoice_number: own,
+        invoice_type: issued.invoice_type,
+        issued_at: issued.issued_at,
+        sent: true,
+      },
+    ],
+  });
+  await checkPreview(await duplicate("preview", own));
   assert.deepEqual(await (await duplicate("resend", own)).json(), {
     ok: true,
     trial: true,
@@ -357,11 +388,8 @@ test("Trial permissions follow the assigned level, require access to this sale, 
   const another = await read();
   assert.equal(another.invoices.length, 1);
   assert.equal(another.invoices[0].invoice_number, sampleInvoiceNumber);
-  assert.equal((await duplicate("download", own)).status, 409);
-  const pdf = await duplicate("download");
-  assert.equal(pdf.status, 200);
-  assert.equal(pdf.headers.get("content-type"), "application/pdf");
-  await checkMark(pdf, 1);
+  assert.equal((await duplicate("preview", own)).status, 409);
+  await checkPreview(await duplicate("preview"));
   assert.equal(
     (await send(copy.POST, { action: "resend", number: sampleInvoiceNumber }))
       .status,
@@ -387,13 +415,13 @@ test("Trial permissions follow the assigned level, require access to this sale, 
       403,
     );
     assert.equal((await duplicate("send")).status, 403);
+    assert.equal((await duplicate("download")).status, 403);
+    if (level === "none") assert.equal((await duplicate("resend")).status, 403);
+    if (level === "none")
+      assert.equal((await duplicate("preview")).status, 403);
   }
   level = "resend";
-  assert.deepEqual(await read(), {
-    role: "resend",
-    trial: true,
-    deliveryEnabled: false,
-  });
+  assert.deepEqual(await read(), another);
   assert.equal((await duplicate("download")).status, 403);
   assert.equal((await duplicate("resend", own)).status, 409);
   assert.deepEqual(await (await duplicate("resend")).json(), {
@@ -418,7 +446,7 @@ test("An owner can access only the ordinary sale of a mixed client without separ
         headers: { authorization: "Bearer test" },
       }),
       id,
-      "open",
+      "list",
     );
   for (level of ["full", "limited", "resend"]) {
     assert.equal((await check(ordinaryId))?.sale.id, ordinaryId);
@@ -432,7 +460,7 @@ test("An owner can access only the ordinary sale of a mixed client without separ
       (await send(pay.POST, { amount: 10 }, protectedId)).status,
       403,
     );
-    for (const action of ["download", "send", "resend"])
+    for (const action of ["preview", "download", "send", "resend"])
       assert.equal(
         (
           await send(
@@ -450,4 +478,174 @@ test("An owner can access only the ordinary sale of a mixed client without separ
   protectedAccess = true;
   level = "none";
   assert.equal((await send(api.GET, null, protectedId)).status, 403);
+});
+
+test("Regular sales scope full books, read-only books and duplicate metadata to the authorized seller", async (t) => {
+  const ordinaryId = randomUUID();
+  const otherId = randomUUID();
+  const initialUser = user;
+  t.after(() => {
+    user = initialUser;
+    role = "admin";
+    level = "full";
+  });
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2027-01-08T11:00:00Z"),
+  });
+  const fixture = {
+    customer_payments: [
+      { id: "p", amount: 25, paid_at: "2027-01-04", note: "private note" },
+    ],
+    accounting_drafts: [{ id: "d", revision: 1, payload: { buyer: "Test" } }],
+    sale_invoices: [
+      {
+        id: "i",
+        invoice_type: "final",
+        invoice_number: "FV/1/01/2027",
+        issued_at: "2027-01-02",
+        gross_amount: 1000,
+        vat_breakdown: [{ rate: "8" }],
+        ksef_number: "test",
+        accounting_invoice_copies: [{ sent_at: "2027-01-04" }],
+      },
+      {
+        id: "z",
+        invoice_type: "advance",
+        invoice_number: "ZAL/1/01/2027",
+        issued_at: "2027-01-01",
+        gross_amount: 200,
+        accounting_invoice_copies: [],
+      },
+    ],
+  };
+  const lookup = globalThis.trialDb.from;
+  const reads = [];
+  t.mock.method(globalThis.trialDb, "from", (table) => {
+    if (table === "sales") {
+      return {
+        select() {
+          return this;
+        },
+        eq(key, id) {
+          assert.equal(key, "id");
+          this.id = id;
+          return this;
+        },
+        maybeSingle() {
+          return {
+            data: {
+              ...sales,
+              id: this.id,
+              created_at: "2027-01-01",
+              customer_data: {
+                ...sales.customer_data,
+                contract_date: "2027-01-02",
+              },
+              seller_id: this.id === otherId ? "other" : sellerId,
+            },
+          };
+        },
+      };
+    }
+    if (Object.hasOwn(fixture, table)) {
+      reads.push(table);
+      return {
+        select() {
+          return this;
+        },
+        eq(key, value) {
+          if (key === "sale_id") this.saleId = value;
+          return this;
+        },
+        order() {
+          return this;
+        },
+        then(resolve) {
+          assert.equal(this.saleId, ordinaryId);
+          resolve({ data: fixture[table] });
+        },
+      };
+    }
+    return lookup(table);
+  });
+  user = sellerId;
+  role = "seller";
+  let full;
+  for (level of ["full", "limited", "resend", "none"]) {
+    reads.length = 0;
+    assert.equal((await send(api.GET, null, otherId)).status, 403);
+    for (const action of ["preview", "resend", "download", "send"]) {
+      assert.equal(
+        (await send(copy.POST, { action, number: "FV/1/01/2027" }, otherId))
+          .status,
+        403,
+      );
+    }
+    assert.deepEqual(reads, []);
+    const response = await send(api.GET, null, ordinaryId);
+    if (level === "none") {
+      assert.equal(response.status, 403);
+      assert.deepEqual(reads, []);
+      continue;
+    }
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.role, level);
+    if (level === "full") {
+      full = result;
+      assert.deepEqual(full.payments, fixture.customer_payments);
+      assert.deepEqual(full.drafts, fixture.accounting_drafts);
+      assert.equal(full.invoices[0].ksef_number, "test");
+      continue;
+    }
+    if (level === "limited") {
+      assert.deepEqual(result, {
+        ...full,
+        role: "limited",
+      });
+    } else {
+      assert.deepEqual(reads, ["sale_invoices"]);
+      assert.deepEqual(result, {
+        role: "resend",
+        deliveryEnabled: full.deliveryEnabled,
+        invoices: [
+          {
+            invoice_number: "FV/1/01/2027",
+            invoice_type: "final",
+            issued_at: "2027-01-02",
+            sent: true,
+          },
+        ],
+      });
+    }
+    assert.equal(
+      (await send(pay.POST, { amount: 10 }, ordinaryId)).status,
+      403,
+    );
+    assert.equal(
+      (await send(api.POST, { action: "save" }, ordinaryId)).status,
+      403,
+    );
+    assert.equal(
+      (
+        await send(
+          copy.POST,
+          { action: "send", number: "FV/1/01/2027" },
+          ordinaryId,
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await send(
+          copy.POST,
+          { action: "download", number: "FV/1/01/2027" },
+          ordinaryId,
+        )
+      ).status,
+      403,
+    );
+  }
 });

@@ -314,7 +314,8 @@ export default function ClientPage() {
   const [loading, setLoading] = useState(true);
   const [hasGrantsAccess, setHasGrantsAccess] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
-  const [hasAccountingAccess, setHasAccountingAccess] = useState(false);
+  const [accountingSales, setAccountingSales] = useState<Sale[]>([]);
+  const hasAccountingAccess = accountingSales.length > 0;
   const [hasSmsAccess, setHasSmsAccess] = useState(false);
   const [profitAccount, setProfitAccount] = useState<ClientProfitAccount | null>(null);
   const [profitLoading, setProfitLoading] = useState(true);
@@ -484,6 +485,7 @@ export default function ClientPage() {
       setClient(null);
       setEvents([]);
       setSales([]);
+      setAccountingSales([]);
       setOffers([]);
       setIdeaTermoCalculations([]);
       setNotes([]);
@@ -530,6 +532,7 @@ export default function ClientPage() {
       setClient(null);
       setEvents([]);
       setSales([]);
+      setAccountingSales([]);
       setOffers([]);
       setIdeaTermoCalculations([]);
       setNotes([]);
@@ -566,7 +569,7 @@ export default function ClientPage() {
     }
     let salesQuery = supabase
       .from("sales")
-      .select("id, public_id, contract_number, sale_date, contract_value, status")
+      .select("id, public_id, seller_id, contract_number, sale_date, contract_value, status")
       .eq("client_id", clientId);
     if (!canViewProtectedSales) salesQuery = salesQuery.eq("is_incognito", false);
     const salesResponse = isIdeaTermoClient
@@ -577,12 +580,15 @@ export default function ClientPage() {
       console.error("Błąd ładowania sprzedaży klienta:", salesResponse.error);
     }
 
-    const loadedSales = (salesResponse.data as Sale[]) || [];
+    const loadedSales = salesResponse.data || [];
     setSales(loadedSales);
-    const canOpenAccounting =
-      loadedSales.length > 0 && accountingAccess(permissionData?.accounting_access) !== "none";
-    setHasAccountingAccess(canOpenAccounting);
-    if (!canOpenAccounting) {
+    const accessibleSales = accountingAccess(permissionData?.accounting_access) === "none"
+      ? []
+      : loadedSales.filter((sale) =>
+          !allowedAssignedUserIds || (sale.seller_id && allowedAssignedUserIds.includes(sale.seller_id))
+        );
+    setAccountingSales(accessibleSales);
+    if (!accessibleSales.length) {
       setActiveTab((tab) => tab === "accounting" ? "dashboard" : tab);
     }
     setSelectedSmsSaleId((current) =>
@@ -2219,7 +2225,7 @@ export default function ClientPage() {
           </div>
 
           <div className="p-6">
-            {activeTab === "accounting" && hasAccountingAccess && !isIdeaTermoClient && <AccountingPanel key={clientId} sales={sales} />}
+            {activeTab === "accounting" && hasAccountingAccess && !isIdeaTermoClient && <AccountingPanel key={clientId} sales={accountingSales} />}
             {activeTab === "grants" && hasGrantsAccess && <ClientGrants key={clientId} clientId={clientId} onHistoryChange={loadContactHistory} />}
             {activeTab === "profit" && (
               <ClientProfitPanel

@@ -4,9 +4,12 @@ import { fail, json, uuid, type Scope } from "./server";
 import { invoiceDefaults } from "./prefill";
 import {
   type Book,
+  type CopyAction,
+  duplicateList,
   type InvoiceDraft,
   type Invoice,
   allowed,
+  canViewBook,
   sampleInvoiceNumber,
   readDraft,
   draftIssues,
@@ -20,6 +23,7 @@ import {
   validDay,
 } from "./model";
 
+type TrialCopyAction = Exclude<CopyAction, "send">;
 type State = Pick<Book, "invoices" | "payments" | "drafts"> & {
   copies: Record<
     string,
@@ -39,7 +43,7 @@ async function pdf(
   references: Invoice[],
   receipts: Book["payments"],
   trialNumber?: string,
-  copyAction?: "download" | "resend",
+  copyAction?: TrialCopyAction,
 ) {
   const { renderInvoicePreview, markInvoiceDuplicate } = await import("./pdf");
   const bytes = await renderInvoicePreview(draft, {
@@ -75,11 +79,7 @@ function sampleInvoice(): Invoice {
   };
 }
 
-function trialCopy(
-  state: State,
-  action: "download" | "resend",
-  number: string,
-) {
+function trialCopy(state: State, action: TrialCopyAction, number: string) {
   const sample = sampleInvoice();
   if (number === sample.invoice_number) {
     const { defaults } = invoiceDefaults(
@@ -108,20 +108,18 @@ function trialCopy(
 
 export async function trial(
   s: Scope,
-  mode: "read" | "payment" | "document" | "download" | "resend",
+  mode: "read" | "payment" | "document" | TrialCopyAction,
   input: unknown = null,
 ) {
   const role = s.profile.accounting;
-  const action = mode === "download" || mode === "resend" ? mode : "manage";
-  if (
-    !s.trial ||
-    s.eligible ||
-    role === "none" ||
-    (mode !== "read" && !allowed(role, action))
-  )
+  const action =
+    mode === "payment" || mode === "document"
+      ? "manage"
+      : mode === "read"
+        ? "list"
+        : mode;
+  if (!s.trial || s.eligible || role === "none" || !allowed(role, action))
     return fail("Brak dostępu do testu.", 403);
-  if (mode === "read" && role === "resend")
-    return json({ role, deliveryEnabled: false, trial: true });
   const user = s.profile.id,
     sale = s.sale.id;
   const { data, error } = await db
@@ -133,26 +131,24 @@ export async function trial(
   if (error) throw error;
   const revision: number = data?.revision ?? 0;
   const state: State = data?.state ?? fresh();
-  if (mode === "download" || mode === "resend") {
+  if (mode === "download" || mode === "resend" || mode === "preview") {
     if (typeof input !== "string") return fail("Podaj numer faktury.");
     return trialCopy(state, mode, input);
   }
-  if (role === "limited" && mode === "read") {
-    const invoices = state.invoices.map(
-      ({ id, invoice_number, invoice_type, issued_at, gross_amount }) => ({
-        id,
-        invoice_number,
-        invoice_type,
-        issued_at,
-        gross_amount,
-        hasCopy: Boolean(state.copies[id]),
-        sent: true,
-      }),
-    );
-    if (!invoices.length) invoices.push(sampleInvoice());
-    return json({ role, invoices, deliveryEnabled: false, trial: true });
+  if (!canViewBook(role)) {
+    const copies = state.invoices.map((i) => ({
+      ...i,
+      hasCopy: Boolean(state.copies[i.id]),
+      sent: true,
+    }));
+    if (!copies.length) copies.push(sampleInvoice());
+    return json({
+      role,
+      invoices: duplicateList(copies),
+      deliveryEnabled: false,
+      trial: true,
+    });
   }
-  if (role !== "full") return fail("Brak pełnego dostępu do testu.", 403);
   const { defaults, installationAddress } = invoiceDefaults(s.sale, s.today);
   const contractValue = cents(s.sale.contract_value);
   const sum = totals(defaults.lines);
@@ -178,7 +174,7 @@ export async function trial(
   const book: Book = {
     trialRevision: revision,
     trialNote,
-    role: "full",
+    role,
     eligible: true,
     deliveryEnabled: false,
     syncEnabled: false,
@@ -193,6 +189,7 @@ export async function trial(
     invoices: state.invoices,
   };
   if (mode === "read") return json(book);
+  if (role !== "full") return fail("Brak pełnego dostępu do testu.", 403);
   if (!input || typeof input !== "object") return fail("Brak danych testu.");
   const b = input as Record<string, unknown>;
   if (b.trialRevision !== revision) return stale();

@@ -1,8 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import {
   type AccountingData,
   type Book,
+  type CopyAction,
+  allowed,
   type Invoice,
   type DraftRow,
   type Payment,
@@ -68,11 +71,15 @@ function SaleBook({ sale }: { sale: string }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, refresh] = useState(0);
-  const [number, setNumber] = useState("");
-  const [preview, setPreview] = useState("");
+  const [preview, setPreview] = useState<{
+    url: string;
+    ref: string;
+    page?: number;
+    pages?: number;
+  }>();
   useEffect(
     () => () => {
-      if (preview) URL.revokeObjectURL(preview);
+      if (preview) URL.revokeObjectURL(preview.url);
     },
     [preview],
   );
@@ -113,20 +120,24 @@ function SaleBook({ sale }: { sale: string }) {
       setBusy(false);
     }
   }
-  const book = data?.role === "full" ? data : undefined;
+  const book =
+    data?.role === "full" || data?.role === "limited" ? data : undefined;
+  const readOnly = book?.role === "limited";
   const trial =
-    data?.role === "full"
-      ? data.trialRevision !== undefined
-      : data?.trial === true;
-  async function copy(action: "download" | "resend" | "send", ref: string) {
+    data?.role === "resend"
+      ? data.trial === true
+      : book?.trialRevision !== undefined;
+  async function copy(action: CopyAction, ref: string, page = 1) {
+    if (!data || !allowed(data.role, action)) return;
     if (
-      action !== "download" &&
+      (action === "send" || action === "resend") &&
       !confirm(
         trial
           ? `Zasymulować ponowną wysyłkę faktury ${ref}? Klient nie otrzyma wiadomości.`
           : "Wysłać " +
-              (action === "resend" ? "ponownie " : "") +
-              "fakturę " +
+              (action === "resend"
+                ? "ponownie duplikat faktury "
+                : "fakturę ") +
               ref +
               " na adres e-mail klienta z umowy?",
       )
@@ -136,16 +147,23 @@ function SaleBook({ sale }: { sale: string }) {
       const result = await request(sale, "accounting/copy", {
         action,
         number: ref,
+        ...(action === "preview" ? { page } : {}),
         ...(trial ? { trial: true } : {}),
       });
-      if (action === "download") {
+      if (action === "preview") {
+        setPreview({
+          url: URL.createObjectURL(await result.blob()),
+          ref,
+          page,
+          pages: Number(result.headers.get("X-Page-Count")),
+        });
+      } else if (action === "download") {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(await result.blob());
         a.download = "Duplikat-" + ref.replace(/[^a-zA-Z0-9-]/g, "-") + ".pdf";
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       } else {
-        setNumber("");
         done(
           trial
             ? "Symulacja zakończona. Nie wysłano wiadomości."
@@ -154,6 +172,41 @@ function SaleBook({ sale }: { sale: string }) {
       }
     });
   }
+  function duplicateActions(ref: string, sent: boolean, available = true) {
+    return (
+      <>
+        <button
+          type="button"
+          className={secondary}
+          disabled={busy || !available}
+          onClick={() => copy("preview", ref)}
+        >
+          Podgląd duplikatu
+        </button>
+        {sent ? (
+          <button
+            type="button"
+            className={primary}
+            disabled={busy || !available || (!trial && !data?.deliveryEnabled)}
+            onClick={() => copy("resend", ref)}
+          >
+            {trial ? "Symuluj ponowną wysyłkę" : "Wyślij duplikat ponownie"}
+          </button>
+        ) : data?.role === "resend" ? (
+          <span className="text-slate-600">Oczekuje na pierwszą wysyłkę</span>
+        ) : (
+          <button
+            type="button"
+            className={secondary}
+            disabled={busy || readOnly || !available || !data?.deliveryEnabled}
+            onClick={() => copy("send", ref)}
+          >
+            Wyślij klientowi
+          </button>
+        )}
+      </>
+    );
+  }
   const testPdf = (invoice: Invoice) =>
     run(async () => {
       const res = await request(sale, "accounting", {
@@ -161,9 +214,12 @@ function SaleBook({ sale }: { sale: string }) {
         invoiceId: invoice.id,
         trialRevision: book?.trialRevision,
       });
-      setPreview(URL.createObjectURL(await res.blob()));
+      setPreview({
+        url: URL.createObjectURL(await res.blob()),
+        ref: invoice.invoice_number,
+      });
     });
-  if (book && edit) {
+  if (book && edit && (!readOnly || edit.row)) {
     const { row, receipt: p } = edit;
     const draft = row
       ? { ...row.payload, bankId: row.payload.bankId ?? book.defaults.bankId }
@@ -188,7 +244,14 @@ function SaleBook({ sale }: { sale: string }) {
     );
   }
   return (
-    <div className="space-y-4 text-sm">
+    <div
+      className={
+        "space-y-4 text-sm " +
+        (readOnly
+          ? "[&_button:disabled]:cursor-not-allowed [&_button:disabled]:bg-slate-100 [&_button:disabled]:text-slate-500 [&_button:disabled]:opacity-100"
+          : "")
+      }
+    >
       {notice && (
         <p role="status" className="rounded-xl bg-green-50 p-3 text-green-800">
           {notice}
@@ -220,7 +283,7 @@ function SaleBook({ sale }: { sale: string }) {
           {book && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || readOnly}
               className={secondary}
               onClick={() => {
                 if (
@@ -243,74 +306,139 @@ function SaleBook({ sale }: { sale: string }) {
         </section>
       )}
       {data?.role === "resend" && (
-        <section className={card + " space-y-4"}>
-          <h3 className={heading}>Wyślij ponownie fakturę</h3>
-          <label className={label}>
-            Numer faktury
-            <input
-              className={input}
-              value={number}
-              placeholder={trial ? sampleInvoiceNumber : "np. FV/1/01/2027"}
-              onChange={(e) => setNumber(e.target.value)}
-            />
-          </label>
-          {trial && (
-            <p className="text-slate-600">
-              Do testu wpisz numer <strong>{sampleInvoiceNumber}</strong>.
+        <section className={card}>
+          <h3 className={heading}>Duplikaty faktur</h3>
+          {!data.invoices.length && (
+            <p className="mt-3 text-slate-600">
+              Brak duplikatów dla tej sprzedaży.
             </p>
           )}
-          <button
-            type="button"
-            className={primary}
-            disabled={
-              !number.trim() || busy || (!trial && !data.deliveryEnabled)
-            }
-            onClick={() => copy("resend", number.trim())}
-          >
-            {trial
-              ? "Symuluj ponowną wysyłkę"
-              : "Wyślij duplikat na e-mail klienta"}
-          </button>
-          {!trial && !data.deliveryEnabled && (
-            <p className="text-slate-600">
-              Wysyłka duplikatów jest niedostępna.
-            </p>
-          )}
+          <div className="divide-y divide-slate-200">
+            {data.invoices.map((i) => (
+              <div
+                key={i.invoice_number}
+                className="flex flex-wrap items-center gap-3 py-4 last:pb-0"
+              >
+                <div className="mr-auto">
+                  <h4 className="text-base font-bold">{i.invoice_number}</h4>
+                  <p className="text-slate-600">
+                    {invoiceTypes[i.invoice_type]} · {fmtDay(i.issued_at)}
+                  </p>
+                </div>
+                {duplicateActions(i.invoice_number, i.sent)}
+              </div>
+            ))}
+          </div>
+          {!trial &&
+            !data.deliveryEnabled &&
+            data.invoices.some((i) => i.sent) && (
+              <p className="mt-4 text-slate-600">
+                Wysyłka duplikatów jest niedostępna.
+              </p>
+            )}
         </section>
       )}
       {preview && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Dokument testowy"
-          className="fixed inset-0 z-[100] flex flex-col gap-3 bg-slate-950/85 p-4"
+        <dialog
+          ref={(node) => {
+            if (node && !node.open) node.showModal();
+          }}
+          aria-label="Podgląd faktury"
+          className="fixed inset-0 m-auto h-[96dvh] w-[96vw] max-w-5xl rounded-2xl bg-slate-100 text-slate-900 backdrop:bg-slate-950/75"
+          onCancel={() => setPreview(undefined)}
         >
-          <button
-            className={secondary + " self-end"}
-            type="button"
-            onClick={() => setPreview("")}
-          >
-            Zamknij podgląd
-          </button>
-          <iframe
-            title="Testowy PDF"
-            className="min-h-0 w-full flex-1 rounded-xl bg-white"
-            src={preview}
-          />
-        </div>
+          <div className="flex h-full flex-col">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white p-3">
+              <strong className="mr-auto">
+                {preview.page ? "Duplikat" : "Faktura"} · {preview.ref}
+              </strong>
+              {preview.page !== undefined &&
+                preview.pages &&
+                preview.pages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className={secondary}
+                      disabled={busy || preview.page <= 1}
+                      onClick={() =>
+                        copy("preview", preview.ref, preview.page! - 1)
+                      }
+                    >
+                      Poprzednia
+                    </button>
+                    <span aria-live="polite">
+                      {preview.page} / {preview.pages}
+                    </span>
+                    <button
+                      type="button"
+                      className={secondary}
+                      disabled={busy || preview.page >= preview.pages}
+                      onClick={() =>
+                        copy("preview", preview.ref, preview.page! + 1)
+                      }
+                    >
+                      Następna
+                    </button>
+                  </div>
+                )}
+              <button
+                type="button"
+                className={secondary}
+                onClick={() => setPreview(undefined)}
+              >
+                Zamknij podgląd
+              </button>
+            </div>
+            {error && (
+              <p role="alert" className="bg-red-50 p-3 text-red-800">
+                {error}
+              </p>
+            )}
+            {preview.page ? (
+              <div
+                key={preview.url}
+                className="min-h-0 flex-1 overflow-auto p-2 sm:p-5"
+                aria-busy={busy}
+              >
+                <Image
+                  unoptimized
+                  src={preview.url}
+                  width={1414}
+                  height={2000}
+                  alt={`Duplikat faktury ${preview.ref}, strona ${preview.page}`}
+                  className="mx-auto h-auto w-full max-w-[900px] shadow"
+                />
+              </div>
+            ) : (
+              <iframe
+                title="Testowy PDF"
+                className="min-h-0 w-full flex-1"
+                src={preview.url}
+              />
+            )}
+          </div>
+        </dialog>
       )}
       {book && <Overview book={book} create={() => setEdit({})} />}
-      {data && data.role !== "resend" && (
+      {book && (
         <section className={card}>
           <h3 className={heading}>
             {trial ? "Faktury testowe" : "Wystawione faktury"}
           </h3>
-          {!data.invoices.length && (
-            <p className="mt-3 text-slate-500">Brak wystawionych faktur.</p>
-          )}
+          {!book.invoices.length &&
+            (trial && readOnly ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <strong className="mr-auto">
+                  Przykład · {sampleInvoiceNumber}
+                </strong>
+                {duplicateActions(sampleInvoiceNumber, true)}
+              </div>
+            ) : (
+              <p className="mt-3 text-slate-500">Brak wystawionych faktur.</p>
+            ))}
           <div className="divide-y divide-slate-200">
-            {data.invoices.map((i) => {
-              const state = book ? paymentStatus(i, book.payments) : null;
+            {book.invoices.map((i) => {
+              const state = paymentStatus(i, book.payments);
               return (
                 <div key={i.id} className="space-y-3 py-4 last:pb-0">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -322,41 +450,40 @@ function SaleBook({ sale }: { sale: string }) {
                         {invoiceTypes[i.invoice_type]} · {fmtDay(i.issued_at)}
                       </p>
                     </div>
-                    {state && (
-                      <div>
-                        <span
-                          className={
-                            "inline-flex rounded-full px-3 py-1 text-xs font-bold " +
-                            (state.due === 0
-                              ? "bg-green-50 text-green-800"
-                              : "bg-amber-50 text-amber-800")
-                          }
-                        >
-                          {state.label}
-                          {state.last ? " · " + fmtDay(state.last) : ""}
-                        </span>
-                        {state.paid > 0 && state.due > 0 && (
-                          <p className="mt-1 text-xs text-slate-600">
-                            Pozostało {money(state.due)}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                    <div>
+                      <span
+                        className={
+                          "inline-flex rounded-full px-3 py-1 text-xs font-bold " +
+                          (state.due === 0
+                            ? "bg-green-50 text-green-800"
+                            : "bg-amber-50 text-amber-800")
+                        }
+                      >
+                        {state.label}
+                        {state.last ? " · " + fmtDay(state.last) : ""}
+                      </span>
+                      {state.paid > 0 && state.due > 0 && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          Pozostało {money(state.due)}
+                        </p>
+                      )}
+                    </div>
                     <strong className="text-base tabular-nums">
                       {money(cents(i.gross_amount)!)}
                     </strong>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {state && state.due > 0 && (
+                    {state.due > 0 && (
                       <button
                         type="button"
                         className={primary}
+                        disabled={busy || readOnly}
                         onClick={() => setPayment(i)}
                       >
                         Zarejestruj wpłatę
                       </button>
                     )}
-                    {trial && book && (
+                    {trial && !readOnly && (
                       <button
                         type="button"
                         className={secondary}
@@ -366,38 +493,21 @@ function SaleBook({ sale }: { sale: string }) {
                         Podgląd PDF
                       </button>
                     )}
+                    {duplicateActions(
+                      i.invoice_number,
+                      trial || i.sent,
+                      trial || i.hasCopy,
+                    )}
                     <button
                       type="button"
                       className={secondary}
-                      disabled={busy || (!trial && !i.hasCopy)}
+                      disabled={busy || readOnly || (!trial && !i.hasCopy)}
                       onClick={() => copy("download", i.invoice_number)}
                     >
                       Pobierz duplikat
                     </button>
-                    {(i.sent || book) && (
-                      <button
-                        type="button"
-                        className={secondary}
-                        disabled={
-                          busy ||
-                          (!trial && (!i.hasCopy || !data.deliveryEnabled))
-                        }
-                        onClick={() =>
-                          copy(
-                            trial || i.sent ? "resend" : "send",
-                            i.invoice_number,
-                          )
-                        }
-                      >
-                        {trial
-                          ? "Symuluj ponowną wysyłkę"
-                          : i.sent
-                            ? "Wyślij ponownie"
-                            : "Wyślij klientowi"}
-                      </button>
-                    )}
                   </div>
-                  {book && payment?.id === i.id && (
+                  {!readOnly && payment?.id === i.id && (
                     <PaymentEditor
                       key={i.id}
                       book={book}
@@ -431,12 +541,12 @@ function SaleBook({ sale }: { sale: string }) {
                     className={link}
                     onClick={() => setEdit({ row: r })}
                   >
-                    Edytuj szkic
+                    {readOnly ? "Podgląd szkicu" : "Edytuj szkic"}
                   </button>
                   <button
                     type="button"
                     className="text-red-700"
-                    disabled={busy}
+                    disabled={busy || readOnly}
                     onClick={() => {
                       if (confirm("Usunąć ten szkic faktury?"))
                         void run(async () => {
@@ -462,12 +572,13 @@ function SaleBook({ sale }: { sale: string }) {
               <button
                 type="button"
                 className={secondary}
+                disabled={busy || readOnly}
                 onClick={() => setPayment(null)}
               >
                 + Dodaj wpłatę
               </button>
             </div>
-            {payment === null && (
+            {!readOnly && payment === null && (
               <PaymentEditor
                 sale={sale}
                 book={book}
@@ -524,6 +635,7 @@ function SaleBook({ sale }: { sale: string }) {
                       <button
                         type="button"
                         className={secondary}
+                        disabled={busy || readOnly}
                         onClick={() => setEdit({ row: draft, receipt: p })}
                       >
                         {draft ? "Edytuj szkic" : "Przygotuj zaliczkową"}
@@ -533,7 +645,7 @@ function SaleBook({ sale }: { sale: string }) {
                     <button
                       type="button"
                       className={secondary}
-                      disabled={busy}
+                      disabled={busy || readOnly}
                       onClick={() =>
                         run(async () => {
                           const r = await request(sale, "payments", {
@@ -582,7 +694,12 @@ function Overview({ book, create }: { book: Book; create: () => void }) {
           </p>
         </div>
         {book.eligible && (
-          <button className={primary} type="button" onClick={create}>
+          <button
+            className={primary}
+            type="button"
+            disabled={book.role !== "full"}
+            onClick={create}
+          >
             + Przygotuj fakturę
           </button>
         )}
@@ -597,18 +714,20 @@ function Overview({ book, create }: { book: Book; create: () => void }) {
           </div>
         ))}
       </div>
-      <p className="border-l-4 border-amber-400 pl-3 text-slate-600">
-        {book.trialRevision !== undefined
-          ? book.invoices.some((i) => i.invoice_type === "final")
-            ? "Możesz teraz zarejestrować wpłatę do faktury FV i sprawdzić saldo."
-            : book.invoices.some((i) => i.invoice_type === "advance")
-              ? "Po opłaceniu zaliczki wybierz „Przygotuj fakturę” i zmień rodzaj na „Faktura (FV)”."
-              : book.payments.length
-                ? "Przy wybranej wpłacie kliknij „Przygotuj zaliczkową”, sprawdź PDF i wybierz „Wystaw testowo”."
-                : "Zacznij od „Dodaj wpłatę” lub przygotuj zaliczkę z terminem płatności."
-          : book.eligible
-            ? "Wystawianie faktur będzie dostępne po połączeniu z wFirma. Możesz przygotować szkic i sprawdzić PDF."
-            : "Fakturowanie obejmuje nowe sprzedaże z umową od 1 stycznia 2027 r."}
+      <p className="border-l-4 border-slate-300 pl-3 text-slate-600">
+        {book.role === "limited"
+          ? "Możesz przeglądać rozliczenia i ponownie wysyłać duplikaty faktur. Edycja jest wyłączona."
+          : book.trialRevision !== undefined
+            ? book.invoices.some((i) => i.invoice_type === "final")
+              ? "Możesz teraz zarejestrować wpłatę do faktury FV i sprawdzić saldo."
+              : book.invoices.some((i) => i.invoice_type === "advance")
+                ? "Po opłaceniu zaliczki wybierz „Przygotuj fakturę” i zmień rodzaj na „Faktura (FV)”."
+                : book.payments.length
+                  ? "Przy wybranej wpłacie kliknij „Przygotuj zaliczkową”, sprawdź PDF i wybierz „Wystaw testowo”."
+                  : "Zacznij od „Dodaj wpłatę” lub przygotuj zaliczkę z terminem płatności."
+            : book.eligible
+              ? "Wystawianie faktur będzie dostępne po połączeniu z wFirma. Możesz przygotować szkic i sprawdzić PDF."
+              : "Fakturowanie obejmuje nowe sprzedaże z umową od 1 stycznia 2027 r."}
       </p>
     </section>
   );

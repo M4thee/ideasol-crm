@@ -59,6 +59,7 @@ export default function InvoiceEditor({
     },
     [preview],
   );
+  const readOnly = book.role !== "full";
   const fromReceipt = d.kind === "advance" && d.mode === "paid";
   const available = book.payments.filter(
     (p) =>
@@ -98,6 +99,7 @@ export default function InvoiceEditor({
     });
   }
   async function submit(action: "save" | "preview" | "simulate") {
+    if (readOnly) return;
     const errors = draftIssues(d, book, row?.id);
     if (errors.length) {
       setError(errors.join(" "));
@@ -132,13 +134,14 @@ export default function InvoiceEditor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">
           {book.trialRevision !== undefined ? "Tryb testowy · " : ""}Szkic
-          faktury
+          faktury{readOnly && " · Tylko do odczytu"}
         </h2>
         <button
           type="button"
           className={link}
           onClick={() => {
             if (
+              readOnly ||
               d === initial ||
               confirm("Zamknąć szkic bez zapisywania zmian?")
             )
@@ -148,7 +151,10 @@ export default function InvoiceEditor({
           Wróć do księgowości
         </button>
       </div>
-      <fieldset disabled={busy} className="min-w-0 space-y-6">
+      <fieldset
+        disabled={busy || readOnly}
+        className="min-w-0 space-y-6 disabled:grayscale disabled:[&_input]:bg-slate-100 disabled:[&_select]:bg-slate-100 disabled:[&_textarea]:bg-slate-100"
+      >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className={label}>
             Rodzaj faktury
