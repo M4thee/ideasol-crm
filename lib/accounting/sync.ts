@@ -3,17 +3,15 @@ import { supabaseAdmin as db } from "@/lib/supabase/admin";
 import { cents, totalPaid } from "./model";
 import type { Scope } from "./server";
 import { registerWPayment } from "./wfirma";
+import { paymentCredentials } from "./wfirma-connection";
 
-export function syncEnabled() {
-  return (
-    process.env.VERCEL_ENV === "production" &&
-    process.env.WFIRMA_PAYMENTS_ENABLED === "true" &&
-    Boolean(process.env.WFIRMA_COMPANY_ID && process.env.WFIRMA_ACCESS_TOKEN)
-  );
+export async function syncEnabled() {
+  return Boolean(await paymentCredentials());
 }
 export async function syncPayment(s: Scope, paymentId: string) {
-  if (s.profile.accounting !== "full" || !s.eligible || !syncEnabled())
-    return "pending";
+  if (s.profile.accounting !== "full" || !s.eligible) return "pending";
+  const credentials = await paymentCredentials();
+  if (!credentials) return "pending";
   const sale = s.sale.id;
   const { data: payment } = await db
     .from("customer_payments")
@@ -49,8 +47,7 @@ export async function syncPayment(s: Scope, paymentId: string) {
     if (error || !others || others.some((p) => p.sync_status === "review"))
       throw Error("Sprawdź saldo");
     const providerPayment = await registerWPayment({
-      company: process.env.WFIRMA_COMPANY_ID!,
-      token: process.env.WFIRMA_ACCESS_TOKEN!,
+      ...credentials,
       providerId: invoice.wfirma_id,
       number: invoice.invoice_number,
       gross: cents(invoice.gross_amount)!,

@@ -454,7 +454,7 @@ export default function InvoiceEditor({
         <p className="text-slate-600">
           {book.trialRevision !== undefined
             ? "Próbny dokument otrzyma oznaczenie TEST. Nie wyślemy go do klienta, wFirma ani KSeF."
-            : "Wystawianie wymaga połączenia z wFirma. Szkic nie otrzymuje numeru faktury."}
+            : "Wystawianie faktur jest wyłączone. Szkic nie otrzymuje numeru faktury."}
         </p>
       </fieldset>
       {preview && (

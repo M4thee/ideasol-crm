@@ -86,7 +86,7 @@ export default function PaymentEditor({
             : sync === "synced"
               ? "Wpłata rozliczona w CRM i wFirma."
               : sync === "pending"
-                ? "Wpłata zapisana w CRM. Oczekuje na połączenie z wFirma."
+                ? "Wpłata zapisana w CRM. Oczekuje na synchronizację z wFirmą."
                 : "Wpłata zapisana w CRM. Sprawdź rozliczenie w wFirma.",
       );
     } catch (e) {

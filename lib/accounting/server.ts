@@ -127,7 +127,7 @@ export async function loadBook(s: Scope): Promise<Book> {
   const { defaults, installationAddress } = invoiceDefaults(s.sale, s.today);
   return {
     role,
-    syncEnabled: s.eligible && syncEnabled(),
+    syncEnabled: s.eligible && (await syncEnabled()),
     eligible: s.eligible,
     today: s.today,
     contractValue: cents(

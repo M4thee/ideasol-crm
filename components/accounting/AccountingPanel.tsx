@@ -726,7 +726,7 @@ function Overview({ book, create }: { book: Book; create: () => void }) {
                   ? "Przy wybranej wpłacie kliknij „Przygotuj zaliczkową”, sprawdź PDF i wybierz „Wystaw testowo”."
                   : "Zacznij od „Dodaj wpłatę” lub przygotuj zaliczkę z terminem płatności."
             : book.eligible
-              ? "Wystawianie faktur będzie dostępne po połączeniu z wFirma. Możesz przygotować szkic i sprawdzić PDF."
+              ? "Możesz przygotować szkic i sprawdzić PDF. Wystawianie faktur jest wyłączone."
               : "Fakturowanie obejmuje nowe sprzedaże z umową od 1 stycznia 2027 r."}
       </p>
     </section>

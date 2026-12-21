@@ -49,7 +49,7 @@ export async function POST(request: Request, { params }: Context) {
     if (body?.trialRevision != null)
       return fail("Wybierz sprzedaż testową.", 409);
     if (!body || !["save", "delete", "preview"].includes(body.action))
-      return fail("Wystawianie wymaga połączenia z wFirma.", 409);
+      return fail("Wystawianie faktur jest wyłączone.", 409);
     if (body.id != null && (!uuid(body.id) || !Number.isInteger(body.revision)))
       return fail("Nieprawidłowa wersja szkicu.");
     const saleId = s.sale.id;
