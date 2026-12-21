@@ -18,6 +18,11 @@ import {
 import { syncEnabled } from "./sync";
 import { invoiceDefaults } from "./prefill";
 
+// For reconciliation only. Customers pay into the settlement account.
+export const vatAccounts: Book["vatAccounts"] = {
+  mbank: "10 1140 2004 0000 3103 0120 7832",
+  bnp: "12 1600 1462 1786 0938 0000 0002",
+};
 const trialSaleId = "7176630c-26d9-4b18-a708-88b9cf673a49";
 export type Context = { params: Promise<{ id: string }> };
 export const uuid = (v: unknown): v is string =>
@@ -130,6 +135,7 @@ export async function loadBook(s: Scope): Promise<Book> {
     syncEnabled: s.eligible && (await syncEnabled()),
     eligible: s.eligible,
     today: s.today,
+    vatAccounts,
     contractValue: cents(
       s.sale.contract_value ??
         c.contract_total_gross_after_discount ??

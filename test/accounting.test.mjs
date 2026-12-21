@@ -30,6 +30,11 @@ const {
   decimal,
   defaultNotes,
   totals,
+  lineNet,
+  updateLine,
+  sumTaxRows,
+  invalidLineFields,
+  invalidDraftFields,
   finalSettlement,
   lineAllocation,
   paymentStatus,
@@ -421,5 +426,160 @@ test("Duplicate mark is at the visible top right on each page without changing t
     }
   } finally {
     await pdf.destroy();
+  }
+});
+
+test("Amounts follow the edited side across VAT changes, zero VAT and signed corrections", () => {
+  let l = updateLine(line("", ""), { net: "1 000,50" });
+  assert.equal(l.gross, "");
+  l = updateLine(l, { vat: "8" });
+  assert.equal(l.gross, "1080,54");
+  assert.equal(updateLine(l, { vat: "23" }).gross, "1230,62");
+  assert.equal(lineNet(l), "1 000,50");
+  l = updateLine(l, { gross: "123.00" });
+  assert.equal(lineNet(l), "113,89");
+  assert.equal(lineNet(updateLine(l, { vat: "23" })), "100,00");
+  assert.equal(lineNet(updateLine(l, { vat: "0" })), "123,00");
+  assert.equal(lineNet(updateLine(l, { gross: "" })), "");
+  assert.equal(updateLine(l, { net: "12," }).gross, "");
+  assert.equal(updateLine(line("", "5"), { net: "-0,10" }).gross, "-0,11");
+  const mixed = [
+    updateLine(line(""), { net: "100" }),
+    line("123", "23"),
+    line("50", "0"),
+  ];
+  assert.deepEqual(sumTaxRows(totals(mixed).rows), {
+    net: 25000,
+    vat: 3100,
+    gross: 28100,
+  });
+  const allocated = lineAllocation(mixed, 14050);
+  assert.equal(allocated[0].net, undefined);
+  assert.equal(lineNet(allocated[0]), "50,00");
+  assert.deepEqual(sumTaxRows(totals(allocated).rows), {
+    net: 12500,
+    vat: 1550,
+    gross: 14050,
+  });
+});
+
+test("Required fields depend on invoice type, VAT and payment mode, without requiring the optional fields", () => {
+  const { defaults } = invoiceDefaults({}, day);
+  const book = { payments: [], invoices: [] };
+  const fields = invalidDraftFields(
+    { ...defaults, saleDate: "", buyer: " ", mode: "paid", paymentId: "" },
+    book,
+  );
+  assert.ok(fields.buyer && fields.paymentId && fields.saleDate);
+  assert.ok(
+    !fields.dueDate && !fields.nip && !fields.reason && !fields.sourceId,
+  );
+  assert.ok(
+    invalidDraftFields({ ...defaults, mode: "due", dueDate: "" }, book).dueDate,
+  );
+  const corr = invalidDraftFields(
+    { ...defaults, kind: "correction", splitPayment: true },
+    book,
+  );
+  assert.ok(
+    corr.reason &&
+      corr.sourceId &&
+      corr.nip &&
+      !corr.paymentId &&
+      !corr.dueDate,
+  );
+  assert.deepEqual(
+    invalidLineFields(
+      { ...line("", ""), name: " ", unit: "", quantity: "0" },
+      "final",
+    ),
+    { amount: true, name: true, unit: true, quantity: true, vat: true },
+  );
+  assert.equal(invalidLineFields(line("-1"), "correction").amount, false);
+});
+
+test("Split payment, separate dates, independent net basis in draft and PDF", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { defaults } = invoiceDefaults(
+    {
+      contract_number: "IS/1",
+      contract_street: "Krótka",
+      contract_building_number: "5",
+      customer_data: { full_name: "Firma Test" },
+    },
+    day,
+  );
+  const book = {
+    contractValue: 6250000,
+    payments: [{ ...pay, invoice_id: null }],
+    invoices: [],
+    drafts: [],
+  };
+  const d = {
+    ...defaults,
+    kind: "advance",
+    mode: "paid",
+    paymentId: pay.id,
+    amount: decimal(cents(pay.amount)),
+    saleDate: "2027-01-09",
+    nip: "1234567890",
+    splitPayment: true,
+    lines: [updateLine(line("", "0"), { net: "62500" })],
+  };
+  assert.equal(readDraft({ ...d, splitPayment: "true" }), null);
+  assert.equal(
+    readDraft({ ...d, lines: [{ ...d.lines[0], gross: "1" }] }),
+    null,
+  );
+  assert.equal(readDraft(d).lines[0].net, "62500");
+  assert.equal(readDraft(d).splitPayment, true);
+  assert.equal(
+    readDraft({ ...d, splitPayment: undefined }).splitPayment,
+    false,
+  );
+  assert.deepEqual(draftIssues(readDraft(d), book), []);
+  assert.ok(
+    draftIssues({ ...d, nip: "" }, book).some((x) => x.includes("NIP")),
+  );
+  assert.ok(
+    draftIssues({ ...d, saleDate: "" }, book).some((x) =>
+      x.includes("sprzedaży"),
+    ),
+  );
+  assert.ok(draftIssues({ ...d, amount: "10" }, book).length);
+  for (const mode of ["paid", "due"]) {
+    const draft = readDraft({
+      ...d,
+      mode,
+      dueDate: "2027-01-30",
+      splitPayment: mode === "paid",
+      lines: [line("62500")],
+    });
+    const bytes = await renderInvoicePreview(draft, book);
+    const pdf = await getDocument({ data: new Uint8Array(bytes) }).promise;
+    try {
+      const page = await pdf.getPage(1);
+      const content = (await page.getTextContent()).items
+        .map((i) => i.str)
+        .join(" ")
+        .replace(/\s+/g, " ");
+      assert.ok(content.includes("Data sprzedaży: 2027-01-09"));
+      assert.ok(content.includes("Data wystawienia: " + day));
+      assert.ok(
+        content.includes(
+          mode === "paid"
+            ? "Data wpłaty zaliczki: " + pay.paid_at
+            : "Termin płatności: 2027-01-30",
+        ),
+      );
+      assert.equal(
+        content.includes("Mechanizm podzielonej płatności"),
+        mode === "paid",
+      );
+      assert.ok(content.includes("33 1140 2004 0000 3302 8689 3030"));
+      assert.doesNotMatch(content, /0120 7832|0000 0002/);
+    } finally {
+      await pdf.destroy();
+    }
   }
 });

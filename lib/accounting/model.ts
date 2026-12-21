@@ -38,6 +38,8 @@ export type Line = {
   name: string;
   quantity: string;
   unit: string;
+  // Present only when the user chose net as the basis for recalculation.
+  net?: string;
   gross: string;
   vat: string;
 };
@@ -51,6 +53,7 @@ export type InvoiceDraft = {
   secondBuyer: string;
   address: string;
   nip: string;
+  splitPayment?: boolean;
   issueDate: string;
   saleDate: string;
   dueDate: string;
@@ -129,6 +132,7 @@ export type Book = {
   eligible: boolean;
   today: string;
   contractValue: number | null;
+  vatAccounts: Record<InvoiceBank, string>;
   payments: Payment[];
   drafts: DraftRow[];
   defaults: InvoiceDraft;
@@ -215,6 +219,43 @@ export function billedAdvances(invoices: Invoice[]) {
     0,
   );
 }
+export function vatFromGross(gross: number, rate: string) {
+  return (
+    Math.sign(gross) *
+    Math.round((Math.abs(gross) * Number(rate)) / (100 + Number(rate)))
+  );
+}
+
+export function lineNet(line: Line) {
+  if (line.net !== undefined) return line.net;
+  const gross = cents(line.gross);
+  if (gross === null || !rates.some((r) => r === line.vat)) return "";
+  return decimal(gross - vatFromGross(gross, line.vat));
+}
+
+// Keep the last edited side verbatim (including an unfinished decimal).
+export function updateLine(line: Line, patch: Partial<Line>): Line {
+  const next = { ...line, ...patch };
+  if (patch.gross !== undefined) delete next.net;
+  if (next.net !== undefined) {
+    const n = cents(next.net);
+    next.gross =
+      n === null || !rates.some((r) => r === next.vat)
+        ? ""
+        : decimal(
+            n +
+              Math.sign(n) * Math.round((Math.abs(n) * Number(next.vat)) / 100),
+          );
+  }
+  return next;
+}
+
+export function sumTaxRows(rows: TaxRow[]) {
+  const net = rows.reduce((sum, r) => sum + r.net, 0);
+  const vat = rows.reduce((sum, r) => sum + r.vat, 0);
+  return { net, vat, gross: net + vat };
+}
+
 // Line amounts are totals for all units. Compute VAT once for each rate.
 export function totals(lines: Line[]) {
   const groups = new Map<string, number>();
@@ -224,51 +265,83 @@ export function totals(lines: Line[]) {
     groups.set(line.vat, (groups.get(line.vat) ?? 0) + gross);
   }
   const rows = Array.from(groups, ([rate, gross]) => {
-    const vat =
-      Math.sign(gross) *
-      Math.round((Math.abs(gross) * Number(rate)) / (100 + Number(rate)));
+    const vat = vatFromGross(gross, rate);
     return { rate, gross, net: gross - vat, vat };
   });
   return { rows, gross: rows.reduce((sum, r) => sum + r.gross, 0) };
 }
+export function invalidLineFields(l: Line, kind: Kind) {
+  const value = cents(l.gross);
+  return {
+    name: !l.name.trim(),
+    unit: !l.unit.trim(),
+    quantity: !/^\d{1,5}$/.test(l.quantity) || Number(l.quantity) === 0,
+    amount: value === null || (kind !== "correction" && value <= 0),
+    vat: !rates.some((rate) => rate === l.vat),
+  };
+}
+
+export function invalidDraftFields(d: InvoiceDraft, book: Book) {
+  const needsDueDate = d.kind === "advance" && d.mode === "due";
+  return {
+    contract: !d.contract.trim(),
+    buyer: !d.buyer.trim(),
+    address: !d.address.trim(),
+    method: !d.method.trim(),
+    nip:
+      !!(d.nip || d.splitPayment) &&
+      !/^\d{10}$/.test(d.nip.replace(/[ -]/g, "")),
+    saleDate: !validDay(d.saleDate),
+    issueDate:
+      !validDay(d.issueDate) ||
+      d.issueDate <
+        (book.trialRevision !== undefined ? "2026-01-01" : startDate),
+    dueDate:
+      (needsDueDate || (d.kind !== "advance" && !!d.dueDate)) &&
+      (!validDay(d.dueDate) || d.dueDate < d.issueDate),
+    amount: d.kind === "advance" && Number(cents(d.amount)) <= 0,
+    paymentId:
+      d.kind === "advance" &&
+      d.mode === "paid" &&
+      !book.payments.some((p) => p.id === d.paymentId && !p.invoice_id),
+    reason: d.kind === "correction" && !d.reason.trim(),
+    sourceId:
+      d.kind === "correction" &&
+      !book.invoices.some(
+        (i) => i.id === d.sourceId && i.invoice_type !== "correction",
+      ),
+    bankId: !isInvoiceBank(d.bankId),
+  };
+}
+
 export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
   const errors: string[] = [];
-  if (!isInvoiceBank(d.bankId)) errors.push("Wybierz rachunek bankowy.");
-  if (!d.contract.trim() || !d.buyer.trim() || !d.address.trim())
+  const invalid = invalidDraftFields(d, book);
+  if (invalid.bankId) errors.push("Wybierz rachunek bankowy.");
+  if (invalid.contract || invalid.buyer || invalid.address)
     errors.push("Uzupełnij numer umowy, nabywcę i adres.");
-  if (d.nip && !/^\d{10}$/.test(d.nip.replace(/[ -]/g, "")))
-    errors.push("Sprawdź NIP nabywcy.");
-  if (
-    !d.method.trim() ||
-    !validDay(d.issueDate) ||
-    d.issueDate <
-      (book.trialRevision !== undefined ? "2026-01-01" : startDate) ||
-    !validDay(d.saleDate)
-  )
-    errors.push("Uzupełnij daty i formę płatności.");
+  if (invalid.nip) errors.push("Sprawdź NIP nabywcy.");
+  if (invalid.method || invalid.issueDate)
+    errors.push("Uzupełnij datę wystawienia i formę płatności.");
+  if (invalid.saleDate) errors.push("Uzupełnij datę sprzedaży.");
   if (
     !d.lines.length ||
-    d.lines.some(
-      (l) =>
-        !l.name.trim() ||
-        !l.unit.trim() ||
-        !/^\d{1,5}$/.test(l.quantity) ||
-        Number(l.quantity) === 0 ||
-        cents(l.gross) === null ||
-        (d.kind !== "correction" && Number(cents(l.gross)) <= 0),
-    )
+    d.lines.some((l) => {
+      const bad = invalidLineFields(l, d.kind);
+      return bad.name || bad.unit || bad.quantity || bad.amount;
+    })
   )
     errors.push("Uzupełnij nazwy, ilości, jednostki i kwoty pozycji.");
   const sums = totals(d.lines);
-  if (!sums) errors.push("Sprawdź stawki VAT i kwoty brutto.");
+  if (!sums) errors.push("Sprawdź stawki VAT i kwoty pozycji.");
   if (d.kind === "advance") {
     const amount = cents(d.amount);
-    if (!amount || amount <= 0) errors.push("Podaj dodatnią kwotę zaliczki.");
+    if (invalid.amount) errors.push("Podaj dodatnią kwotę zaliczki.");
     if (d.mode === "paid") {
       const p = book.payments.find((p) => p.id === d.paymentId);
       if (!p) errors.push("Wskaż zaksięgowaną wpłatę.");
-      else if (cents(p.amount) !== amount || p.paid_at !== d.saleDate)
-        errors.push("Kwota i data wpływu muszą odpowiadać wybranej wpłacie.");
+      else if (cents(p.amount) !== amount || !validDay(p.paid_at))
+        errors.push("Sprawdź kwotę zaliczki i datę zaksięgowanej wpłaty.");
       if (p && p.paid_at > d.issueDate)
         errors.push("Wpłata nastąpiła po dacie wystawienia faktury.");
       if (p?.invoice_id) errors.push("Ta wpłata ma już wystawioną fakturę.");
@@ -279,7 +352,7 @@ export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
         )
       )
         errors.push("Ta wpłata ma już szkic faktury.");
-    } else if (!validDay(d.dueDate) || d.dueDate < d.issueDate)
+    } else if (invalid.dueDate)
       errors.push("Wybierz termin płatności od dnia wystawienia.");
     const other = book.drafts
       .filter((r) => r.id !== editingId && r.payload.kind === "advance")
@@ -293,12 +366,7 @@ export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
       );
   }
   if (d.kind === "correction") {
-    if (
-      !d.reason.trim() ||
-      !book.invoices.some(
-        (i) => i.id === d.sourceId && i.invoice_type !== "correction",
-      )
-    )
+    if (invalid.reason || invalid.sourceId)
       errors.push("Wybierz fakturę tej sprzedaży i wpisz przyczynę korekty.");
   } else {
     if (
@@ -309,11 +377,7 @@ export function draftIssues(d: InvoiceDraft, book: Book, editingId = "") {
     if (book.invoices.some((i) => i.invoice_type === "final"))
       errors.push("Dla tej sprzedaży wystawiono już fakturę FV.");
   }
-  if (
-    d.kind !== "advance" &&
-    d.dueDate &&
-    (!validDay(d.dueDate) || d.dueDate < d.issueDate)
-  )
+  if (d.kind !== "advance" && invalid.dueDate)
     errors.push("Sprawdź termin płatności.");
   if (d.kind === "final" && sums) {
     const result = finalSettlement(
@@ -357,6 +421,7 @@ export function readDraft(input: unknown): InvoiceDraft | null {
       row.kind !== "correction") ||
     (row.mode !== "paid" && row.mode !== "due") ||
     !isInvoiceBank(row.bankId) ||
+    (row.splitPayment !== undefined && typeof row.splitPayment !== "boolean") ||
     !Array.isArray(row.lines) ||
     row.lines.length > 50 ||
     fields.some(
@@ -373,13 +438,23 @@ export function readDraft(input: unknown): InvoiceDraft | null {
       )
     )
       return null;
-    lines.push({
+    if (
+      l.net !== undefined &&
+      (typeof l.net !== "string" || l.net.length > 500)
+    )
+      return null;
+    const line: Line = {
       name: l.name.trim(),
       quantity: l.quantity,
       unit: l.unit.trim(),
       gross: l.gross,
       vat: l.vat,
-    });
+    };
+    if (l.net !== undefined) {
+      const calculated = updateLine(line, { net: l.net });
+      if (cents(calculated.gross) !== cents(line.gross)) return null;
+      lines.push(calculated);
+    } else lines.push(line);
   }
   const d = Object.fromEntries(
     fields.map((k) => [k, (row[k] as string).trim()]),
@@ -391,7 +466,14 @@ export function readDraft(input: unknown): InvoiceDraft | null {
     d.reason = "";
   }
   if (row.kind === "advance" && row.mode === "paid") d.dueDate = "";
-  return { ...d, kind: row.kind, mode: row.mode, bankId: row.bankId, lines };
+  return {
+    ...d,
+    kind: row.kind,
+    mode: row.mode,
+    bankId: row.bankId,
+    splitPayment: row.splitPayment === true,
+    lines,
+  };
 }
 
 export function defaultNotes(contract: string, address: string) {
@@ -413,7 +495,7 @@ export function lineAllocation(lines: Line[], amount: number) {
     const through = Math.round((input / total.gross) * amount);
     const gross = decimal(through - allocated);
     allocated = through;
-    return { ...l, gross };
+    return updateLine(l, { gross });
   });
 }
 

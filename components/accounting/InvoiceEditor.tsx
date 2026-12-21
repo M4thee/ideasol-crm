@@ -1,15 +1,21 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoiceBanks, isInvoiceBank } from "@/lib/accounting/banks";
 import {
   type Book,
   type DraftRow,
   type InvoiceDraft,
   type Line,
+  type TaxRow,
+  lineNet,
+  updateLine,
+  sumTaxRows,
   type Kind,
   invoiceTypes,
   receiptMethod,
   draftIssues,
+  invalidDraftFields,
+  invalidLineFields,
   defaultNotes,
   emptyLine,
   rates,
@@ -59,6 +65,8 @@ export default function InvoiceEditor({
     },
     [preview],
   );
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const invalid = invalidDraftFields(d, book);
   const readOnly = book.role !== "full";
   const fromReceipt = d.kind === "advance" && d.mode === "paid";
   const available = book.payments.filter(
@@ -77,15 +85,22 @@ export default function InvoiceEditor({
     setDraft({ ...d, ...values });
   }
   function field(
-    key: Exclude<keyof InvoiceDraft, "lines" | "kind" | "mode" | "bankId">,
+    key: Exclude<keyof typeof invalid, "bankId"> | "secondBuyer",
     name: string,
     type = "text",
   ) {
+    const required =
+      key !== "secondBuyer" &&
+      (key !== "nip" || !!d.splitPayment) &&
+      (key !== "dueDate" || d.kind === "advance");
     return (
       <label className={label}>
         {name}
         <input
           type={type}
+          inputMode={key === "amount" ? "decimal" : undefined}
+          required={required}
+          aria-invalid={key !== "secondBuyer" && invalid[key]}
           className={input}
           value={d[key]}
           onChange={(e) => change({ [key]: e.target.value })}
@@ -95,7 +110,7 @@ export default function InvoiceEditor({
   }
   function lineChange(index: number, fields: Partial<Line>) {
     change({
-      lines: d.lines.map((l, i) => (i === index ? { ...l, ...fields } : l)),
+      lines: d.lines.map((l, i) => (i === index ? updateLine(l, fields) : l)),
     });
   }
   async function submit(action: "save" | "preview" | "simulate") {
@@ -103,6 +118,9 @@ export default function InvoiceEditor({
     const errors = draftIssues(d, book, row?.id);
     if (errors.length) {
       setError(errors.join(" "));
+      fields.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus();
       return;
     }
     setError("");
@@ -152,10 +170,11 @@ export default function InvoiceEditor({
         </button>
       </div>
       <fieldset
+        ref={fields}
         disabled={busy || readOnly}
-        className="min-w-0 space-y-6 disabled:grayscale disabled:[&_input]:bg-slate-100 disabled:[&_select]:bg-slate-100 disabled:[&_textarea]:bg-slate-100"
+        className="@container min-w-0 space-y-6 disabled:grayscale disabled:[&_input]:bg-slate-100 disabled:[&_select]:bg-slate-100 disabled:[&_textarea]:bg-slate-100"
       >
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid items-end gap-3 @min-[520px]:grid-cols-2 @min-[840px]:grid-cols-4">
           <label className={label}>
             Rodzaj faktury
             <select
@@ -164,7 +183,6 @@ export default function InvoiceEditor({
               onChange={(e) =>
                 change({
                   kind: e.target.value as Kind,
-                  saleDate: book.today,
                   paymentId: "",
                   sourceId: "",
                   reason: "",
@@ -184,6 +202,7 @@ export default function InvoiceEditor({
           </label>
           {field("contract", "Numer umowy")}
           {field("issueDate", "Data wystawienia", "date")}
+          {field("saleDate", "Data sprzedaży", "date")}
           {d.kind === "advance" && (
             <>
               <label className={label}>
@@ -196,7 +215,6 @@ export default function InvoiceEditor({
                       mode: e.target.value === "paid" ? "paid" : "due",
                       paymentId: "",
                       amount: book.defaults.amount,
-                      saleDate: book.today,
                     })
                   }
                 >
@@ -209,13 +227,15 @@ export default function InvoiceEditor({
                   Zaksięgowana wpłata
                   <select
                     className={input}
+                    required
+                    aria-invalid={invalid.paymentId}
                     value={d.paymentId}
                     onChange={(e) => {
                       const p = available.find((p) => p.id === e.target.value);
                       change({
                         paymentId: p?.id || "",
                         amount: p ? decimal(cents(p.amount)!) : "",
-                        saleDate: p?.paid_at || book.today,
+
                         method: p
                           ? receiptMethod(p, book.defaults.method)
                           : book.defaults.method,
@@ -241,6 +261,8 @@ export default function InvoiceEditor({
                 Korygowana faktura
                 <select
                   className={input}
+                  required
+                  aria-invalid={invalid.sourceId}
                   value={d.sourceId}
                   onChange={(e) => change({ sourceId: e.target.value })}
                 >
@@ -257,14 +279,15 @@ export default function InvoiceEditor({
               {field("reason", "Powód korekty")}
             </>
           )}
-          {d.kind !== "advance" && field("saleDate", "Data sprzedaży", "date")}
           {!fromReceipt && field("dueDate", "Termin płatności", "date")}
           {field("method", "Forma płatności")}
-          <div className="col-span-full grid min-w-0 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="col-span-full grid min-w-0 items-start gap-3 @min-[520px]:grid-cols-2 @min-[840px]:grid-cols-4">
             <label className={label}>
               Rachunek na fakturze
               <select
                 className={input}
+                required
+                aria-invalid={invalid.bankId}
                 value={d.bankId}
                 onChange={(e) => {
                   const bankId = e.target.value;
@@ -279,113 +302,182 @@ export default function InvoiceEditor({
               </select>
             </label>
             <div
-              className="min-w-0 rounded-lg bg-slate-50 px-3 py-2.5 text-sm font-semibold tabular-nums text-slate-800 lg:col-span-2"
+              className={label + " @min-[840px]:col-span-3"}
               aria-live="polite"
             >
-              {invoiceBanks[d.bankId]?.number}
+              Rachunek rozliczeniowy
+              <div className="flex min-h-11 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold tabular-nums text-slate-800">
+                {invoiceBanks[d.bankId]?.number}
+              </div>
+              {d.splitPayment && book.vatAccounts?.[d.bankId] && (
+                <div className="text-sm font-medium text-slate-600">
+                  Rachunek VAT · tylko w CRM
+                  <div className="font-semibold">
+                    {book.vatAccounts[d.bankId]}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
         <div className="border-t border-slate-200 pt-4">
           <h3 className={heading}>Nabywca</h3>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="mt-3 grid items-end gap-3 @min-[660px]:grid-cols-3">
             {field("buyer", "Klient 1 lub firma")}
             {field("secondBuyer", "Klient 2 (opcjonalnie)")}
-            <label className={label}>
+            {field("nip", "NIP firmy")}
+            <label className={label + " col-span-full"}>
               Adres nabywcy
               <textarea
                 className={input}
+                required
+                aria-invalid={invalid.address}
                 value={d.address}
                 rows={2}
                 onChange={(e) => change({ address: e.target.value })}
               />
             </label>
-            {field("nip", "NIP firmy")}
+            {(d.nip.trim() || d.splitPayment) && (
+              <label className="col-span-full flex cursor-pointer items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 shrink-0 accent-[#005eac]"
+                  checked={!!d.splitPayment}
+                  onChange={(e) => change({ splitPayment: e.target.checked })}
+                />
+                <span>
+                  <span className="block font-semibold text-slate-900">
+                    Mechanizm podzielonej płatności (Split Payment)
+                  </span>
+                  <span className="mt-1 block text-slate-600">
+                    {d.splitPayment
+                      ? "Adnotacja MPP pojawi się przy numerze rachunku na fakturze."
+                      : "Sprawdź, czy pozycje faktury wymagają oznaczenia MPP."}
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
         </div>
-        <div className="border-t border-slate-200 pt-4">
+        <div className="@container border-t border-slate-200 pt-4">
           {book.trialNote && <p className="text-amber-900">{book.trialNote}</p>}
           <h3 className={heading}>
             {d.kind === "correction"
               ? "Zmiany kwot po korekcie"
               : "Pozycje umowy"}
           </h3>
+          <p className="mt-1 text-slate-600">
+            Wpisz netto lub brutto za całą pozycję. Przy zmianie VAT zachowamy
+            ostatnią wpisaną kwotę.
+          </p>
           {d.kind === "advance" && (
             <p className="mt-1 text-slate-500">
               Zaliczka zostanie podzielona proporcjonalnie do wartości pozycji.
             </p>
           )}
-          {d.lines.map((l, i) => (
-            <div
-              key={i}
-              className="my-3 grid items-start gap-3 rounded-xl bg-slate-50 p-3 lg:grid-cols-[1fr_1.2fr_auto]"
-            >
-              <label className={label}>
-                Pozycja {i + 1}
-                <textarea
-                  className={input}
-                  rows={2}
-                  value={l.name}
-                  onChange={(e) => lineChange(i, { name: e.target.value })}
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1.2fr_1.8fr]">
-                <label className={label}>
-                  Ilość
-                  <input
-                    className={input}
-                    inputMode="numeric"
-                    value={l.quantity}
-                    onChange={(e) =>
-                      lineChange(i, { quantity: e.target.value })
-                    }
-                  />
-                </label>
-                <label className={label}>
-                  Jedn.
-                  <input
-                    className={input}
-                    value={l.unit}
-                    onChange={(e) => lineChange(i, { unit: e.target.value })}
-                  />
-                </label>
-                <label className={label}>
-                  VAT
-                  <select
-                    className={input}
-                    value={l.vat}
-                    onChange={(e) => lineChange(i, { vat: e.target.value })}
-                  >
-                    <option value="">—</option>
-                    {rates.map((v) => (
-                      <option key={v} value={v}>
-                        {v}%
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={label}>
-                  Brutto (zł)
-                  <input
-                    className={input}
-                    inputMode="decimal"
-                    value={l.gross}
-                    onChange={(e) => lineChange(i, { gross: e.target.value })}
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                className="text-red-700 lg:mt-8"
-                disabled={d.lines.length === 1}
-                onClick={() =>
-                  change({ lines: d.lines.filter((_, idx) => idx !== i) })
-                }
+          {d.lines.map((l, i) => {
+            const bad = invalidLineFields(l, d.kind);
+            return (
+              <div
+                key={i}
+                className="my-3 grid min-w-0 items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 @min-[820px]:grid-cols-[minmax(0,1fr)_minmax(490px,1.65fr)_auto]"
               >
-                Usuń
-              </button>
-            </div>
-          ))}
+                <label className={label}>
+                  Pozycja {i + 1}
+                  <textarea
+                    className={input + " min-h-11 field-sizing-content"}
+                    rows={2}
+                    required
+                    aria-invalid={bad.name}
+                    value={l.name}
+                    onChange={(e) => lineChange(i, { name: e.target.value })}
+                  />
+                </label>
+                <div className="grid min-w-0 grid-cols-6 gap-2 @min-[530px]:grid-cols-[minmax(62px,0.65fr)_minmax(65px,0.75fr)_minmax(82px,0.85fr)_minmax(0,1.35fr)_minmax(0,1.35fr)]">
+                  <label
+                    className={label + " col-span-2 @min-[530px]:col-span-1"}
+                  >
+                    Ilość
+                    <input
+                      className={input}
+                      inputMode="numeric"
+                      required
+                      aria-invalid={bad.quantity}
+                      value={l.quantity}
+                      onChange={(e) =>
+                        lineChange(i, { quantity: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label
+                    className={label + " col-span-2 @min-[530px]:col-span-1"}
+                  >
+                    Jedn.
+                    <input
+                      className={input}
+                      required
+                      aria-invalid={bad.unit}
+                      value={l.unit}
+                      onChange={(e) => lineChange(i, { unit: e.target.value })}
+                    />
+                  </label>
+                  <label
+                    className={label + " col-span-2 @min-[530px]:col-span-1"}
+                  >
+                    VAT
+                    <select
+                      className={input}
+                      required
+                      aria-invalid={bad.vat}
+                      value={l.vat}
+                      onChange={(e) => lineChange(i, { vat: e.target.value })}
+                    >
+                      <option value="">—</option>
+                      {rates.map((v) => (
+                        <option key={v} value={v}>
+                          {v}%
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {(["net", "gross"] as const).map((key) => {
+                    const value = key === "net" ? lineNet(l) : l.gross;
+
+                    return (
+                      <label
+                        className={
+                          label + " col-span-3 @min-[530px]:col-span-1"
+                        }
+                        key={key}
+                      >
+                        {key === "net" ? "Netto (zł)" : "Brutto (zł)"}
+                        <input
+                          className={input + " text-right tabular-nums"}
+                          inputMode="decimal"
+                          value={value}
+                          required
+                          aria-invalid={bad.amount}
+                          onChange={(e) =>
+                            lineChange(i, { [key]: e.target.value })
+                          }
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="justify-self-end text-red-700 disabled:opacity-40 @min-[820px]:mt-9"
+                  disabled={d.lines.length === 1}
+                  onClick={() =>
+                    change({ lines: d.lines.filter((_, idx) => idx !== i) })
+                  }
+                >
+                  Usuń
+                </button>
+              </div>
+            );
+          })}
           <button
             type="button"
             className={link}
@@ -481,66 +573,179 @@ export default function InvoiceEditor({
     </div>
   );
 }
-function Breakdown({ draft: d, book }: { draft: InvoiceDraft; book: Book }) {
-  const amount = cents(d.amount);
-  const sum = totals(
-    d.kind === "advance" && amount ? lineAllocation(d.lines, amount) : d.lines,
+function Amounts({ title, rows }: { title: string; rows: TaxRow[] }) {
+  const values = sumTaxRows(rows);
+  return (
+    <div>
+      <h4 className="font-semibold text-slate-800">{title}</h4>
+      <dl className="mt-2 grid gap-2 @min-[510px]:grid-cols-3">
+        {(["net", "vat", "gross"] as const).map((key) => (
+          <div
+            key={key}
+            className="flex flex-wrap items-baseline justify-between gap-x-2 @min-[510px]:block"
+          >
+            <dt className="text-sm text-slate-600">
+              {key === "net"
+                ? "Netto"
+                : key === "vat"
+                  ? rows.length === 1
+                    ? "VAT (" + rows[0].rate + "%)"
+                    : "VAT"
+                  : "Brutto"}
+            </dt>
+            <dd
+              className={
+                "text-lg font-bold " +
+                (key === "gross" ? "text-[#005eac]" : "text-slate-900")
+              }
+            >
+              {money(values[key])}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
-  if (
-    !sum ||
-    (d.kind === "advance" && (!amount || (d.mode === "paid" && !d.paymentId)))
-  )
-    return <p>Uzupełnij kwoty i VAT, aby zobaczyć podsumowanie.</p>;
+}
+
+function Breakdown({ draft: d, book }: { draft: InvoiceDraft; book: Book }) {
+  const sum = totals(d.lines);
+  const partial = sum
+    ? null
+    : totals(
+        d.lines.filter(
+          (l) =>
+            cents(l.gross) !== null && rates.some((rate) => rate === l.vat),
+        ),
+      );
+  const netRounding = sum
+    ? sumTaxRows(sum.rows).net -
+      d.lines.reduce((net, l) => net + (cents(lineNet(l)) ?? 0), 0)
+    : 0;
+  const isAdvance = d.kind === "advance";
+  const amount = cents(d.amount);
   const result =
-    d.kind === "final"
+    sum && d.kind === "final"
       ? finalSettlement(sum, book.invoices, book.payments, d.issueDate)
       : null;
-  if (result && "error" in result)
-    return <p className="text-red-700">{result.error}</p>;
+  const settled = result && !("error" in result) ? result : null;
+  const error = result && "error" in result ? result.error : null;
+  const advance =
+    isAdvance &&
+    sum &&
+    sum.gross > 0 &&
+    amount &&
+    amount > 0 &&
+    (d.mode === "due" || d.paymentId)
+      ? totals(lineAllocation(d.lines, amount))
+      : null;
+  const rows = isAdvance ? advance?.rows : (settled?.rows ?? sum?.rows);
+  const breakdown = rows ?? sum?.rows ?? [];
+  const difference =
+    sum && d.kind !== "correction" && book.contractValue != null
+      ? book.contractValue - sum.gross
+      : 0;
   return (
-    <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 tabular-nums">
-      <div className="flex flex-wrap justify-between gap-2">
-        <strong>
-          {d.kind === "advance"
-            ? "Zaliczka brutto"
-            : d.kind === "correction"
-              ? "Korekta brutto"
-              : "Wartość umowy"}
-        </strong>
-        <strong>{money(sum.gross)}</strong>
-      </div>
-      {result?.references.map((r) => (
-        <div key={r.number} className="flex flex-wrap justify-between gap-2">
-          <span>
-            {r.number} · {fmtDay(r.date)}
-          </span>
-          <strong>{money(-r.gross)}</strong>
-        </div>
-      ))}
-      {result && result.references.length > 0 && (
-        <div className="flex flex-wrap justify-between gap-2 border-t border-blue-200 pt-3">
-          <strong>Po odliczeniu zaliczek</strong>
-          <strong>{money(result.remaining)}</strong>
-        </div>
+    <section
+      aria-label="Podsumowanie faktury"
+      aria-live="polite"
+      className="@container space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 tabular-nums"
+    >
+      {!sum ? (
+        <>
+          {!!partial?.rows.length && (
+            <Amounts title="Suma uzupełnionych pozycji" rows={partial.rows} />
+          )}
+          <p>Uzupełnij kwoty i stawki VAT, aby zobaczyć pełne rozliczenie.</p>
+        </>
+      ) : (
+        <>
+          <Amounts
+            title={
+              isAdvance || settled?.references.length || error
+                ? "Suma pozycji umowy"
+                : d.kind === "correction"
+                  ? "Wartość korekty"
+                  : "Wartość faktury"
+            }
+            rows={sum.rows}
+          />
+          {netRounding !== 0 && (
+            <p className="text-sm text-slate-600">
+              VAT liczymy łącznie dla każdej stawki. Różnica w sumie netto po
+              zaokrągleniu wynosi {money(netRounding)}.
+            </p>
+          )}
+          {difference !== 0 && (
+            <p className="text-amber-900">
+              {difference > 0
+                ? "Do wartości umowy brakuje "
+                : "Wartość umowy przekroczona o "}
+              {money(Math.abs(difference))}.
+            </p>
+          )}
+          {error && <p className="text-red-700">{error}</p>}
+          {settled?.references.map((r) => (
+            <div
+              key={r.number}
+              className="flex flex-wrap justify-between gap-2"
+            >
+              <span>
+                {r.number} · {fmtDay(r.date)}
+              </span>
+              <strong>{money(-r.gross)}</strong>
+            </div>
+          ))}
+          {isAdvance && !advance && (
+            <p className="text-slate-600">
+              {d.mode === "paid"
+                ? "Wybierz wpłatę, aby zobaczyć wartość faktury zaliczkowej."
+                : "Podaj kwotę zaliczki, aby zobaczyć wartość faktury zaliczkowej."}
+            </p>
+          )}
+          {rows && (isAdvance || !!settled?.references.length) && (
+            <div className="border-t border-blue-200 pt-3">
+              <Amounts
+                title={
+                  isAdvance
+                    ? "Wartość faktury zaliczkowej"
+                    : "Wartość faktury po odliczeniu zaliczek"
+                }
+                rows={rows}
+              />
+            </div>
+          )}
+          {breakdown.length > 1 &&
+            breakdown.map((r) => (
+              <div
+                key={r.rate}
+                className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm text-slate-600"
+              >
+                <span>Netto {money(r.net)}</span>
+                <span>
+                  VAT {r.rate}% · {money(r.vat)}
+                </span>
+                <span>Brutto {money(r.gross)}</span>
+              </div>
+            ))}
+          {settled && settled.paid > settled.gross && (
+            <div className="flex flex-wrap justify-between gap-2">
+              <span>
+                {settled.references.length
+                  ? "Wpłaty poza zaliczkami"
+                  : "Zaksięgowane wpłaty"}
+              </span>
+              <strong>{money(settled.gross - settled.paid)}</strong>
+            </div>
+          )}
+          {settled && (
+            <div className="flex flex-wrap justify-between gap-2 border-t border-blue-200 pt-3 text-lg font-bold text-[#005eac]">
+              <span>{settled.due < 0 ? "Do zwrotu" : "Do zapłaty"}</span>
+              <span>{money(Math.abs(settled.due))}</span>
+            </div>
+          )}
+        </>
       )}
-      {(result?.rows ?? sum.rows).map((r) => (
-        <div
-          key={r.rate}
-          className="flex flex-wrap justify-between gap-2 text-slate-600"
-        >
-          <span>Netto {money(r.net)}</span>
-          <span>
-            VAT {r.rate}% · {money(r.vat)}
-          </span>
-          <span>Brutto {money(r.gross)}</span>
-        </div>
-      ))}
-      {result && (
-        <div className="flex flex-wrap justify-between gap-2 text-lg font-bold text-[#005eac]">
-          <span>{result.due < 0 ? "Do zwrotu" : "Do zapłaty"}</span>
-          <span>{money(Math.abs(result.due))}</span>
-        </div>
-      )}
-    </div>
+    </section>
   );
 }

@@ -59,15 +59,12 @@ export default function PaymentEditor({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
+  const invalidDate = !paidAt || paidAt > book.today;
+  const invalidAmount =
+    Number(cents(amount)) <= 0 || (!!invoice && Number(cents(amount)) > due);
   async function save() {
     if (busy) return;
-    if (
-      !paymentId &&
-      (!(Number(cents(amount)) > 0) ||
-        !paidAt ||
-        paidAt > book.today ||
-        (invoice && Number(cents(amount)) > due))
-    )
+    if (!paymentId && (invalidAmount || invalidDate))
       return setError("Sprawdź kwotę i datę wpłaty.");
     setBusy(true);
     try {
@@ -130,6 +127,8 @@ export default function PaymentEditor({
             <input
               className={input}
               type="date"
+              required
+              aria-invalid={invalidDate}
               max={book.today}
               value={paidAt}
               onChange={(e) => setDay(e.target.value)}
@@ -140,6 +139,8 @@ export default function PaymentEditor({
             <input
               className={input}
               inputMode="decimal"
+              required
+              aria-invalid={invalidAmount}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />

@@ -164,6 +164,8 @@ test("2026 test sale is isolated from all accounting tables, including on reset"
   assert.equal(b.trialRevision, 0);
   assert.equal(b.deliveryEnabled, false);
   assert.equal(b.syncEnabled, false);
+  assert.equal(b.vatAccounts.mbank, "10 1140 2004 0000 3103 0120 7832");
+  assert.equal(b.vatAccounts.bnp, "12 1600 1462 1786 0938 0000 0002");
   assert.equal(b.defaults.lines.length, 2);
   assert.equal(b.defaults.lines[1].gross, "800,00");
   assert.equal(b.defaults.lines[0].vat, "8");
@@ -193,9 +195,17 @@ test("2026 test sale is isolated from all accounting tables, including on reset"
     paidAt: b.today,
     requestId: randomUUID(),
   });
-  const d = { ...b.defaults, paymentId: (await read()).payments[0].id };
+  const d = {
+    ...b.defaults,
+    paymentId: (await read()).payments[0].id,
+    nip: "1234567890",
+    splitPayment: true,
+    saleDate: "2026-03-07",
+  };
   await act(api.POST, { action: "save", draft: d });
   const row = (await read()).drafts[0];
+  assert.equal(row.payload.splitPayment, true);
+  assert.equal(row.payload.saleDate, d.saleDate);
   await act(api.POST, {
     action: "simulate",
     draft: d,

@@ -1,6 +1,6 @@
 import "server-only";
 import { supabaseAdmin as db } from "@/lib/supabase/admin";
-import { fail, json, uuid, type Scope } from "./server";
+import { fail, json, uuid, vatAccounts, type Scope } from "./server";
 import { invoiceDefaults } from "./prefill";
 import {
   type Book,
@@ -180,6 +180,7 @@ export async function trial(
     syncEnabled: false,
     today: s.today,
     contractValue,
+    vatAccounts,
     defaults,
     installationAddress,
     recipient: "",

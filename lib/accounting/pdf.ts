@@ -9,6 +9,8 @@ import {
   lineAllocation,
   series,
   totals,
+  vatFromGross,
+  sumTaxRows,
   finalSettlement,
   type Invoice,
   type Payment,
@@ -211,14 +213,17 @@ export async function renderInvoicePreview(
     return rows;
   }
   const paid = d.kind === "advance" && d.mode === "paid";
+  const receiptDate = paid
+    ? options.payments.find((p) => p.id === d.paymentId)?.paid_at
+    : undefined;
+  if (paid && !receiptDate) throw new Error("Brak powiązanej wpłaty.");
   const sum = totals(d.lines);
   const gross = d.kind === "advance" ? cents(d.amount) : sum?.gross;
   if (!sum || !Number.isSafeInteger(gross) || gross == null)
     throw new Error("Niepełne kwoty");
   const lines = lineAllocation(d.lines, gross);
   const tax = totals(lines)!;
-  const net = tax.rows.reduce((n, r) => n + r.net, 0),
-    vat = gross - net;
+  const { net, vat } = sumTaxRows(tax.rows);
   const settlement =
     d.kind === "final"
       ? finalSettlement(sum, options.invoices, options.payments, d.issueDate)
@@ -237,19 +242,18 @@ export async function renderInvoicePreview(
     text(options.trialNumber ?? issueLabel, M, 47, 19, bold, ink);
     text(options.trial ? "TEST" : "SZKIC", R, 30, 10, bold, gray, true);
     text("Data wystawienia: " + d.issueDate, M, 77, 9, reg, gray);
-    text(
-      (paid
-        ? "Data wpłaty zaliczki: "
-        : d.kind === "advance"
-          ? "Termin płatności: "
-          : "Data sprzedaży: ") +
-        (d.kind === "advance" && !paid ? d.dueDate : d.saleDate),
-      M,
-      92,
-      9,
-      reg,
-      gray,
-    );
+    text("Data sprzedaży: " + d.saleDate, M, 92, 9, reg, gray);
+    if (d.kind === "advance")
+      text(
+        paid
+          ? "Data wpłaty zaliczki: " + receiptDate
+          : "Termin płatności: " + d.dueDate,
+        M,
+        107,
+        9,
+        reg,
+        gray,
+      );
   }
   header();
   function next() {
@@ -311,11 +315,7 @@ export async function renderInvoicePreview(
     const g = cents(item.gross)!;
     const a = allocated.get(item.vat) ?? { gross: 0, vat: 0 };
     const newGross = a.gross + g;
-    const newVat =
-      Math.sign(newGross) *
-      Math.round(
-        (Math.abs(newGross) * Number(item.vat)) / (100 + Number(item.vat)),
-      );
+    const newVat = vatFromGross(newGross, item.vat);
     const v = newVat - a.vat;
     allocated.set(item.vat, { gross: newGross, vat: newVat });
     text(String(i + 1) + ".", cols[0], y + 5, 8.5);
@@ -414,7 +414,7 @@ export async function renderInvoicePreview(
   const boxX = hasAdvances ? M : L,
     boxW = R - boxX;
   const spelling = wrap("Słownie: " + words(amount), boxW - 26, 8.8);
-  const boxH = 102 + spelling.length * 12;
+  const boxH = 102 + spelling.length * 12 + (d.splitPayment ? 16 : 0);
   if (y + boxH + Math.min(notes.length * 12, 60) + 40 > 785) y = next();
   let endY = y,
     paymentTop = y;
@@ -489,7 +489,7 @@ export async function renderInvoicePreview(
   );
   text(
     paid
-      ? "Wpłata: " + d.saleDate
+      ? "Wpłata: " + receiptDate
       : d.dueDate && !isSettled
         ? "Termin: " + d.dueDate
         : "",
@@ -516,6 +516,17 @@ export async function renderInvoicePreview(
     false,
     boxW - 26,
   );
+  if (d.splitPayment)
+    text(
+      "Mechanizm podzielonej płatności",
+      boxX + 13,
+      baseline + 40,
+      10,
+      bold,
+      ink,
+      false,
+      boxW - 26,
+    );
   y = Math.max(endY, y + boxH) + 18;
   if (notes.length) {
     text("Uwagi", L, y, 11.5, bold, blue);
