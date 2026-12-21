@@ -124,16 +124,18 @@ function Instructions({ method }: { method: Method }) {
         {method === "keys" ? (
           <>
             <li className="pl-1">
-              Wypełnij{" "}
+              Poproś o <strong>App Key</strong> dla aplikacji IdeaSol CRM przez{" "}
               <a
                 className={link}
                 href="https://wfirma.pl/kontakt/1#appKey"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                formularz o App Key
+                formularz wFirmy
               </a>{" "}
-              dla aplikacji IdeaSol CRM. Klucz otrzymasz e-mailem.
+              lub po zalogowaniu przez{" "}
+              <strong>Start → Asysta → Utwórz sprawę</strong>. Klucz otrzymasz
+              e-mailem.
             </li>
             <li className="pl-1">
               Wybierz{" "}
@@ -292,6 +294,11 @@ export default function WFirmaPage() {
           >
             Odśwież
           </button>
+          {!status && (
+            <Link href="/" className="ml-3 font-semibold underline">
+              Przejdź do logowania
+            </Link>
+          )}
         </div>
       )}
       {notice && (
