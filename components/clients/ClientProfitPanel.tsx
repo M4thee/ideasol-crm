@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { ProfitQuarantineFields, ProfitQuarantineControls, type ProfitQuarantineChange } from "@/components/admin/ProfitQuarantineControls";
+import { validProfitQuarantineDate, formatProfitQuarantineDate, isManualQuarantine } from "@/lib/profit/quarantine";
 
 export type ClientProfitAccount = {
   id: string;
@@ -50,6 +52,7 @@ export type ClientProfitAccount = {
     spent_at: string | null;
     cancelled_at: string | null;
     expires_at: string | null;
+    quarantine_until: string | null;
     created_at: string;
   }>;
 };
@@ -149,6 +152,7 @@ export default function ClientProfitPanel({
   const [busy, setBusy] = useState(false);
   const [points, setPoints] = useState("");
   const [reason, setReason] = useState("");
+  const [quarantineUntil, setQuarantineUntil] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -204,7 +208,12 @@ export default function ClientProfitPanel({
       setError("Opisz, za co przyznajesz punkty (minimum 5 znaków).");
       return;
     }
-    if (!window.confirm(`Dodać ${formatPoints(amount)} kWpkt do konta ${account.idea_id}?`)) return;
+    if (quarantineUntil !== null && !validProfitQuarantineDate(quarantineUntil)) {
+      setError("Wybierz poprawną datę kwarantanny nie wcześniejszą niż dzisiaj.");
+      return;
+    }
+    const note = quarantineUntil ? ` (kwarantanna do ${formatProfitQuarantineDate(quarantineUntil)} włącznie)` : "";
+    if (!window.confirm(`Dodać ${formatPoints(amount)} kWpkt do konta ${account.idea_id}${note}?`)) return;
 
     setBusy(true);
     setError("");
@@ -215,13 +224,32 @@ export default function ClientProfitPanel({
         userId: account.id,
         points: amount,
         reason: reason.trim(),
+        quarantineUntil,
       });
       setPoints("");
       setReason("");
-      setSuccess(`Dodano ${formatPoints(amount)} kWpkt.`);
+      setQuarantineUntil(null);
+      setSuccess(`Dodano ${formatPoints(amount)} kWpkt${note}.`);
       await onRefresh();
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : "Nie udało się dodać punktów.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function manageQuarantine(change: ProfitQuarantineChange) {
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await runAdminAction(change);
+      setSuccess("Zapisano zmianę kwarantanny.");
+      await onRefresh();
+      return true;
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "Nie udało się zmienić kwarantanny.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -405,8 +433,13 @@ export default function ClientProfitPanel({
                         </td>
                         <td className="px-3 py-4">
                           <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {pointStatusLabels[entry.status] || entry.status}
+                            {isManualQuarantine(entry) ? "Kwarantanna" : pointStatusLabels[entry.status] || entry.status}
                           </span>
+                          {isManualQuarantine(entry) && isAdmin ? (
+                            <ProfitQuarantineControls entry={entry} busy={busy} onSave={manageQuarantine} />
+                          ) : entry.quarantine_until ? (
+                            <p className="mt-1 text-xs text-slate-500">Kwarantanna do {formatProfitQuarantineDate(entry.quarantine_until)}</p>
+                          ) : null}
                         </td>
                         <td className={`whitespace-nowrap px-3 py-4 text-right font-black ${amount > 0 ? "text-emerald-600" : "text-red-600"}`}>
                           {formatPointChange(entry.points)}
@@ -466,6 +499,7 @@ export default function ClientProfitPanel({
               </label>
               <button disabled={busy || !account} className="h-11 rounded-xl bg-[#0e6b7b] px-5 text-sm font-black text-white disabled:opacity-50">Dodaj kWpkt</button>
             </div>
+            <ProfitQuarantineFields value={quarantineUntil} onChange={setQuarantineUntil} disabled={busy || !account} />
           </form>
         </div>
       ) : (

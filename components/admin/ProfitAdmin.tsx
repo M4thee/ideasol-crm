@@ -4,6 +4,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { ProfitQuarantineFields, ProfitQuarantineControls, type ProfitQuarantineChange } from "@/components/admin/ProfitQuarantineControls";
+import { validProfitQuarantineDate, formatProfitQuarantineDate, type ProfitQuarantineEntry } from "@/lib/profit/quarantine";
 
 type ProfitBalance = {
   available_points: number | string | null;
@@ -217,7 +219,7 @@ function statusTone(status: string) {
   return "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800";
 }
 
-async function profitRequest<T>(init?: RequestInit) {
+async function profitRequest<T>(init?: RequestInit, query = "") {
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -226,7 +228,7 @@ async function profitRequest<T>(init?: RequestInit) {
     throw new Error("Sesja CRM wygasła. Zaloguj się ponownie.");
   }
 
-  const response = await fetch("/api/admin/profit", {
+  const response = await fetch(`/api/admin/profit${query}`, {
     ...init,
     cache: "no-store",
     headers: {
@@ -255,6 +257,8 @@ export default function ProfitAdmin() {
   const [selectedUser, setSelectedUser] = useState<ProfitUser | null>(null);
   const [pointsValue, setPointsValue] = useState("");
   const [pointsReason, setPointsReason] = useState("");
+  const [quarantineUntil, setQuarantineUntil] = useState<string | null>(null);
+  const [quarantineEntries, setQuarantineEntries] = useState<ProfitQuarantineEntry[] | null>(null);
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [crmClientSearch, setCrmClientSearch] = useState("");
   const [selectedCrmClientId, setSelectedCrmClientId] = useState("");
@@ -391,6 +395,47 @@ export default function ProfitAdmin() {
     return Boolean(result);
   }
 
+  async function loadQuarantine(userId: string) {
+    try {
+      const result = await profitRequest<{ entries: ProfitQuarantineEntry[] }>(
+        undefined, `?quarantineUserId=${encodeURIComponent(userId)}`
+      );
+      setQuarantineEntries(result.entries);
+    } catch (loadError) {
+      setQuarantineEntries(null);
+      setError(loadError instanceof Error ? loadError.message : "Nie udało się pobrać kwarantanny.");
+    }
+  }
+
+  async function openAdjustment(user: ProfitUser) {
+    setSelectedUser(user);
+    setPointsValue("");
+    setPointsReason("");
+    setQuarantineUntil(null);
+    setQuarantineEntries(null);
+    setError("");
+    setSuccess("");
+    setBusy(true);
+    try {
+      await loadQuarantine(user.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function manageQuarantine(change: ProfitQuarantineChange) {
+    if (!selectedUser) return false;
+    const saved = await runAction(change, "Zapisano zmianę kwarantanny.");
+    if (!saved) return false;
+    setBusy(true);
+    try {
+      await loadQuarantine(selectedUser.id);
+    } finally {
+      setBusy(false);
+    }
+    return true;
+  }
+
   async function adjustPoints() {
     if (!selectedUser) return;
     const points = Number(pointsValue.replace(/\s/g, ""));
@@ -398,21 +443,28 @@ export default function ProfitAdmin() {
       setError("Podaj pełną liczbę kWpkt różną od zera.");
       return;
     }
+    if (quarantineUntil !== null && (points <= 0 || !validProfitQuarantineDate(quarantineUntil))) {
+      setError("Kwarantanna wymaga dodatnich punktów i poprawnej daty nie wcześniejszej niż dzisiaj.");
+      return;
+    }
     const direction = points > 0 ? "dodać" : "odjąć";
-    if (!window.confirm(`Czy ${direction} ${formatNumber(Math.abs(points))} kWpkt na koncie ${selectedUser.idea_id}?`)) return;
+    const note = quarantineUntil ? ` (kwarantanna do ${formatProfitQuarantineDate(quarantineUntil)} włącznie)` : "";
+    if (!window.confirm(`Czy ${direction} ${formatNumber(Math.abs(points))} kWpkt na koncie ${selectedUser.idea_id}${note}?`)) return;
     const saved = await runAction(
       {
         action: "adjust_points",
         userId: selectedUser.id,
         points,
         reason: pointsReason,
+        quarantineUntil,
       },
-      `Saldo ${selectedUser.idea_id} zostało skorygowane.`
+      `Zapisano korektę konta ${selectedUser.idea_id}${note}.`
     );
     if (saved) {
       setSelectedUser(null);
       setPointsValue("");
       setPointsReason("");
+      setQuarantineUntil(null);
     }
   }
 
@@ -739,7 +791,7 @@ export default function ProfitAdmin() {
                       <td className="px-3 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-black ring-1 ${statusTone(user.account_status)}`}>{user.account_status === "active" ? "Aktywne" : user.account_status === "blocked" ? "Zablokowane" : "Zamknięte"}</span></td>
                       <td className="px-3 py-4"><span className={user.rewards_locked ? "font-bold text-red-600" : "text-emerald-600"}>{user.rewards_locked ? "Zablokowane" : "Dostępne"}</span></td>
                       <td className="px-3 py-4"><div className="flex justify-end gap-2">
-                        <button disabled={busy} onClick={() => setSelectedUser(user)} className="rounded-lg bg-[#0e6b7b] px-3 py-2 text-xs font-black text-white disabled:opacity-50">Korekta kWpkt</button>
+                        <button disabled={busy} onClick={() => void openAdjustment(user)} className="rounded-lg bg-[#0e6b7b] px-3 py-2 text-xs font-black text-white disabled:opacity-50">Korekta kWpkt</button>
                         <button disabled={busy || user.account_status === "closed"} onClick={() => void updateUser(user, { accountStatus: user.account_status === "blocked" ? "active" : "blocked" })} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">{user.account_status === "blocked" ? "Odblokuj" : "Zablokuj"}</button>
                         <button disabled={busy} onClick={() => void updateUser(user, { rewardsLocked: !user.rewards_locked })} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">{user.rewards_locked ? "Odblokuj nagrody" : "Zablokuj nagrody"}</button>
                       </div></td>
@@ -832,15 +884,31 @@ export default function ProfitAdmin() {
 
         {selectedUser && (
           <div className="fixed inset-0 z-[10020] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
               <p className="text-xs font-black uppercase tracking-[0.16em] text-[#0e6b7b]">Korekta salda</p>
               <h2 className="mt-2 text-2xl font-black text-slate-950 dark:text-white">{selectedUser.first_name} {selectedUser.last_name}</h2>
-              <p className="mt-1 text-sm text-slate-500">{selectedUser.idea_id} · dostępne {formatNumber(selectedUser.balance.available_points)} kWpkt</p>
+              <p className="mt-1 text-sm text-slate-500">{selectedUser.idea_id} · dostępne {formatNumber((data?.users.find((user) => user.id === selectedUser.id) || selectedUser).balance.available_points)} kWpkt</p>
               <label className="mt-5 block text-sm font-bold">Zmiana kWpkt</label>
-              <input value={pointsValue} onChange={(event) => setPointsValue(event.target.value)} placeholder="np. 5000 lub -2000" inputMode="numeric" className="mt-2 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg font-black outline-none focus:ring-2 focus:ring-[#0e6b7b] dark:border-slate-700 dark:bg-slate-950" />
+              <input value={pointsValue} onChange={(event) => { setPointsValue(event.target.value); if (Number(event.target.value.replace(/\s/g, "")) <= 0) setQuarantineUntil(null); }} placeholder="np. 5000 lub -2000" inputMode="numeric" className="mt-2 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg font-black outline-none focus:ring-2 focus:ring-[#0e6b7b] dark:border-slate-700 dark:bg-slate-950" />
+              <ProfitQuarantineFields value={quarantineUntil} onChange={setQuarantineUntil} disabled={busy || Number(pointsValue.replace(/\s/g, "")) <= 0} />
               <label className="mt-4 block text-sm font-bold">Powód korekty</label>
               <textarea value={pointsReason} onChange={(event) => setPointsReason(event.target.value)} rows={3} placeholder="Powód zostanie zapisany w logu audytowym" className="mt-2 w-full rounded-xl border border-slate-200 p-4 text-sm outline-none focus:ring-2 focus:ring-[#0e6b7b] dark:border-slate-700 dark:bg-slate-950" />
-              <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setSelectedUser(null)} className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600">Anuluj</button><button type="button" disabled={busy} onClick={() => void adjustPoints()} className="rounded-xl bg-[#0e6b7b] px-5 py-2.5 text-sm font-black text-white disabled:opacity-50">Zapisz korektę</button></div>
+              {(error || success) && <p role="status" className={`mt-3 text-sm font-bold ${error ? "text-red-600" : "text-emerald-600"}`}>{error || success}</p>}
+              <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setSelectedUser(null)} className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600">Zamknij</button><button type="button" disabled={busy} onClick={() => void adjustPoints()} className="rounded-xl bg-[#0e6b7b] px-5 py-2.5 text-sm font-black text-white disabled:opacity-50">Zapisz korektę</button></div>
+              <section className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-700">
+                <h3 className="text-sm font-black">Punkty w kwarantannie</h3>
+                {quarantineEntries === null ? (
+                  <p className="mt-2 text-sm text-slate-500">{busy ? "Ładowanie…" : "Nie udało się pobrać listy."}</p>
+                ) : quarantineEntries.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500">Brak ręcznych punktów w kwarantannie.</p>
+                ) : quarantineEntries.map((entry) => (
+                  <div key={entry.id} className="mt-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                    <p className="text-sm font-black">{formatNumber(entry.points)} kWpkt</p>
+                    {entry.reason && <p className="mt-1 break-words text-xs text-slate-500">{entry.reason}</p>}
+                    <ProfitQuarantineControls entry={entry} busy={busy} onSave={manageQuarantine} />
+                  </div>
+                ))}
+              </section>
             </div>
           </div>
         )}

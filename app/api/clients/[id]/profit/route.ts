@@ -27,7 +27,7 @@ async function loadFullPointsHistory(
     const { data, error } = await profit
       .from("points_ledger")
       .select(
-        "id,entry_type,status,points,description,reason,earned_at,available_at,reserved_at,spent_at,cancelled_at,expires_at,created_at"
+        "id,entry_type,status,points,description,reason,earned_at,available_at,reserved_at,spent_at,cancelled_at,expires_at,created_at,quarantine_until"
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false })

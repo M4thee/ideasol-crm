@@ -5,6 +5,7 @@ import {
   ProfitConfigurationError,
 } from "@/lib/profit/admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { validProfitQuarantineDate } from "@/lib/profit/quarantine";
 import {
   syncAllActiveProfitSellers,
   syncProfitSellerByCrmUserId,
@@ -20,6 +21,9 @@ type ProfitActionInput = {
   rewardsLocked?: boolean;
   points?: number;
   reason?: string;
+  quarantineUntil?: string | null;
+  quarantineAction?: "reschedule" | "release" | "cancel";
+  entryId?: string;
   rewardId?: string;
   categoryId?: string;
   categorySlug?: string;
@@ -107,8 +111,32 @@ export async function GET(request: Request) {
   }
 
   try {
-    await syncAllActiveProfitSellers();
     const profit = getProfitAdminClient();
+    const quarantineUserId = new URL(request.url).searchParams.get("quarantineUserId");
+    if (quarantineUserId !== null) {
+      if (!isUuid(quarantineUserId)) {
+        return NextResponse.json({ ok: false, error: "Nieprawidłowy użytkownik." }, { status: 400 });
+      }
+      const entries: Array<Record<string, unknown>> = [];
+      const pageSize = 1000;
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await profit.from("points_ledger")
+          .select("id,entry_type,status,points,reason,quarantine_until")
+          .eq("user_id", quarantineUserId)
+          .eq("status", "pending")
+          .in("entry_type", ["manual_bonus", "manual_correction"])
+          .gt("points", 0)
+          .not("quarantine_until", "is", null)
+          .order("quarantine_until", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        entries.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+      return NextResponse.json({ ok: true, entries });
+    }
+    await syncAllActiveProfitSellers();
     const [
       usersResult,
       sellersResult,
@@ -502,11 +530,18 @@ export async function PATCH(request: Request) {
         );
       }
 
+      const quarantineUntil = input.quarantineUntil ?? null;
+      if (quarantineUntil !== null && (points <= 0 || !validProfitQuarantineDate(quarantineUntil))) {
+        return NextResponse.json({
+          ok: false, error: "Kwarantanna wymaga dodatnich punktów i poprawnej daty nie wcześniejszej niż dzisiaj.",
+        }, { status: 400 });
+      }
       const { error } = await profit.rpc("admin_adjust_points", {
         p_user_id: input.userId,
         p_points: points,
         p_reason: reason,
         p_actor: admin.id,
+        p_quarantine_until: quarantineUntil,
       });
 
       if (error?.message.includes("INSUFFICIENT_AVAILABLE_POINTS")) {
@@ -515,8 +550,41 @@ export async function PATCH(request: Request) {
           { status: 400 }
         );
       }
+      if (error?.message.includes("INVALID_QUARANTINE_DATE") || error?.message.includes("ACCOUNT_CLOSED")) {
+        return NextResponse.json({ ok: false, error: "Nie można ustawić tej kwarantanny (nieprawidłowa data lub zamknięte konto)." }, { status: 400 });
+      }
       if (error) throw error;
 
+      return NextResponse.json({ ok: true });
+    }
+
+    if (input.action === "manage_quarantine") {
+      const action = input.quarantineAction;
+      const reason = cleanText(input.reason);
+      if (!isUuid(input.entryId) || !action || !["reschedule", "release", "cancel"].includes(action)) {
+        return NextResponse.json({ ok: false, error: "Nieprawidłowa operacja kwarantanny." }, { status: 400 });
+      }
+      if (reason.length < 5 || reason.length > 500) {
+        return NextResponse.json({ ok: false, error: "Podaj powód (5–500 znaków)." }, { status: 400 });
+      }
+      const date = action === "reschedule" ? input.quarantineUntil : null;
+      if (action === "reschedule" && !validProfitQuarantineDate(date)) {
+        return NextResponse.json({ ok: false, error: "Wybierz poprawną datę nie wcześniejszą niż dzisiaj." }, { status: 400 });
+      }
+      const { error } = await profit.rpc("admin_manage_points_quarantine", {
+        p_entry_id: input.entryId,
+        p_action: action,
+        p_quarantine_until: date,
+        p_reason: reason,
+        p_actor: admin.id,
+      });
+      if (error?.message.includes("QUARANTINE_NOT_") || error?.message.includes("POINTS_ENTRY_NOT_FOUND")) {
+        return NextResponse.json({ ok: false, error: "Operacja niedostępna. Punkty mogły zostać już odblokowane lub konto nie jest aktywowane. Odśwież dane." }, { status: 409 });
+      }
+      if (error?.message.includes("INVALID_QUARANTINE_DATE")) {
+        return NextResponse.json({ ok: false, error: "Wybierz poprawną datę kwarantanny." }, { status: 400 });
+      }
+      if (error) throw error;
       return NextResponse.json({ ok: true });
     }
 
