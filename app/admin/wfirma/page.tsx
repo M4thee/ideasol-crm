@@ -20,7 +20,7 @@ const muted = "text-sm leading-6 text-slate-600 dark:text-slate-300";
 const link =
   "font-semibold text-blue-700 underline underline-offset-4 dark:text-blue-300";
 const input =
-  "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-2 focus:outline-blue-600 dark:border-slate-600 dark:bg-slate-950";
+  "mt-1.5 block h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base font-normal focus:outline-2 focus:outline-blue-600 dark:border-slate-600 dark:bg-slate-950";
 const fields = {
   keys: [
     ["appKey", "App Key"],
@@ -28,8 +28,8 @@ const fields = {
     ["secretKey", "Secret Key"],
   ],
   oauth: [
-    ["clientId", "ID klienta aplikacji"],
-    ["clientSecret", "Hasło klienta aplikacji"],
+    ["clientId", "Identyfikator aplikacji (client_id)"],
+    ["clientSecret", "Sekret aplikacji (client_secret)"],
   ],
 };
 function date(iso: string | null) {
@@ -105,92 +105,94 @@ async function initialize() {
   return { data: await api(), error, notice: "" };
 }
 
-function Instructions({ method }: { method: Method }) {
+function SetupValue({ label, value }: { label: string; value: string }) {
+  const [message, setMessage] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage("Skopiowano");
+    } catch {
+      setMessage("Zaznacz wartość i skopiuj ją ręcznie.");
+    }
+  }
   return (
-    <section className={card}>
+    <div>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+        <span className="text-sm font-semibold">{label}</span>
+        <button
+          type="button"
+          className="rounded px-1 py-1 text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300"
+          aria-label={"Kopiuj " + label}
+          onClick={copy}
+        >
+          Kopiuj
+        </button>
+      </div>
+      <code className="block select-all rounded-xl bg-slate-100 px-3 py-2.5 text-sm [overflow-wrap:anywhere] dark:bg-slate-800">
+        {value}
+      </code>
+      <span
+        role="status"
+        className="block text-xs text-blue-800 empty:hidden dark:text-blue-200"
+      >
+        {message}
+      </span>
+    </div>
+  );
+}
+
+function Instructions({ method }: { method: Method }) {
+  if (method === "keys")
+    return (
+      <section className={card}>
+        <h2 className="text-xl font-bold">Wcześniej utworzone klucze</h2>
+        <p className={"mt-3 " + muted}>
+          wFirma wyłączyła tworzenie nowych kluczy API. Możesz użyć swoich
+          dotychczasowych kluczy lub zmienić sposób połączenia na OAuth 2.0.
+        </p>
+      </section>
+    );
+  return (
+    <section className={card + " space-y-4"}>
       <h2 className="text-xl font-bold tracking-tight">
-        Co przygotować w wFirmie?
+        1. Dodaj aplikację w wFirmie
       </h2>
-      <ol
-        className={
-          "mt-5 list-decimal space-y-4 pl-5 marker:font-bold marker:text-blue-600 " +
-          muted
-        }
-      >
-        <li className="pl-1">
-          W <strong>Ustawieniach → Moja firma</strong> znajdź ID firmy IdeaSol.
-          To osobny numer, różny od NIP.
-        </li>
-        {method === "keys" ? (
-          <>
-            <li className="pl-1">
-              Poproś o <strong>App Key</strong> dla aplikacji IdeaSol CRM przez{" "}
-              <a
-                className={link}
-                href="https://wfirma.pl/kontakt/1#appKey"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                formularz wFirmy
-              </a>{" "}
-              lub po zalogowaniu przez{" "}
-              <strong>Start → Asysta → Utwórz sprawę</strong>. Klucz otrzymasz
-              e-mailem.
-            </li>
-            <li className="pl-1">
-              Wybierz{" "}
-              <strong>
-                Ustawienia → Bezpieczeństwo → Aplikacje → Klucze API → Dodaj
-              </strong>
-              . Skopiuj Access Key i Secret Key do formularza w CRM.
-            </li>
-            <li className="pl-1">
-              Kliknij <strong>Połącz z wFirmą</strong>. CRM sprawdzi dane spółki
-              przed zapisaniem kluczy.
-            </li>
-          </>
-        ) : (
-          <>
-            <li className="pl-1">
-              Na koncie zweryfikowanej firmy wybierz{" "}
-              <strong>
-                Ustawienia → Bezpieczeństwo → Aplikacje → Aplikacje OAuth 2.0 →
-                Dodaj
-              </strong>
-              .
-            </li>
-            <li className="pl-1">
-              Ustaw nazwę <strong>IdeaSol CRM</strong> i zakres{" "}
-              <strong>{wFirmaScope}</strong>. Wklej adres zwrotny
-              <code className="my-2 block select-all rounded-lg bg-slate-100 p-2 text-xs [overflow-wrap:anywhere] dark:bg-slate-800">
-                {wFirmaCallback}
-              </code>
-              Jeżeli formularz wymaga IP, potrzebny jest stały adres wychodzący
-              serwera CRM. Przy braku potwierdzonego adresu wybierz klucze API.
-            </li>
-            <li className="pl-1">
-              Po zatwierdzeniu przez wFirmę otwórz aplikację i przepisz jej ID
-              klienta oraz hasło klienta. Po przekierowaniu potwierdź dostęp do
-              odczytu firmy.
-            </li>
-          </>
-        )}
-      </ol>
-      <p
-        className={
-          "mt-6 border-t border-slate-200 pt-4 dark:border-slate-700 " + muted
-        }
-      >
-        Dane dostępowe wprowadź wyłącznie w tym panelu. Hasło do Twojego konta
-        wFirmy nie jest potrzebne.
+      <p className={muted}>
+        Wybierz <strong>Ustawienia → Bezpieczeństwo → Aplikacje</strong>. W
+        sekcji <strong>Aplikacje użytkownika</strong> dodaj aplikację OAuth 2.0.
+        Jeżeli sekcja jest zablokowana, najpierw zweryfikuj firmę w wFirmie.
       </p>
+      <div className="space-y-2">
+        <SetupValue label="Nazwa aplikacji" value="IdeaSol CRM" />
+        <SetupValue label="Zakres (scope)" value={wFirmaScope} />
+        <SetupValue
+          label="Adres zwrotny (redirect_uri)"
+          value={wFirmaCallback}
+        />
+      </div>
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+        <strong>Adres IP klienta</strong>
+        <p>
+          Jeśli wFirma wymaga adresu IP, przed zapisaniem aplikacji potwierdź
+          stały adres wychodzący serwera CRM. Adres komputera i adres domeny CRM
+          nie są do tego przeznaczone.
+        </p>
+      </div>
+      <a
+        className={link + " inline-block text-sm"}
+        href="https://doc.wfirma.pl/"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Dokumentacja wFirmy
+      </a>
     </section>
   );
 }
 
 export default function WFirmaPage() {
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
-  const [method, setMethod] = useState<Method>("keys");
+  const [method, setMethod] = useState<Method>("oauth");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -205,7 +207,7 @@ export default function WFirmaPage() {
           setStatus(r.data);
           setError(r.error);
           setNotice(r.notice);
-          setMethod(r.data.method || "keys");
+          setMethod("oauth");
         }
       })
       .catch((e) => {
@@ -251,6 +253,7 @@ export default function WFirmaPage() {
       }
       const updated = await api(body);
       setStatus(updated);
+      setMethod("oauth");
       setEditing(false);
       if (!updated.problem)
         setNotice(
@@ -397,32 +400,51 @@ export default function WFirmaPage() {
           )}
           {showForm && (
             <div className="grid items-start gap-5 lg:grid-cols-2">
+              <Instructions method={method} />
               <section className={card}>
                 <h2 className="text-xl font-bold tracking-tight">
-                  {editing ? "Zmień dane połączenia" : "Połącz konto"}
+                  {method === "keys"
+                    ? "Zmień dane połączenia"
+                    : "2. Połącz CRM przez OAuth 2.0"}
                 </h2>
-                <div className="my-5 flex rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
-                  {(["keys", "oauth"] as const).map((m) => (
-                    <button
-                      type="button"
-                      key={m}
-                      disabled={busy}
-                      aria-pressed={m === method}
-                      className={
-                        "flex-1 rounded-lg px-2 py-2 text-sm font-semibold " +
-                        (m === method
-                          ? "bg-white text-blue-800 shadow-sm dark:bg-slate-700 dark:text-blue-200"
-                          : "text-slate-600 dark:text-slate-300")
-                      }
-                      onClick={() => {
-                        setMethod(m);
-                        setError("");
-                      }}
-                    >
-                      {m === "keys" ? "Klucze API" : "OAuth 2.0"}
-                    </button>
-                  ))}
-                </div>
+                {status.method === "keys" && (
+                  <div className="my-5 flex rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
+                    {(["oauth", "keys"] as const).map((m) => (
+                      <button
+                        type="button"
+                        key={m}
+                        disabled={busy}
+                        aria-pressed={m === method}
+                        className={
+                          "flex-1 rounded-lg px-2 py-2 text-sm font-semibold " +
+                          (m === method
+                            ? "bg-white text-blue-800 shadow-sm dark:bg-slate-700 dark:text-blue-200"
+                            : "text-slate-600 dark:text-slate-300")
+                        }
+                        onClick={() => {
+                          setMethod(m);
+                          setError("");
+                        }}
+                      >
+                        {m === "keys" ? "Dotychczasowe klucze" : "OAuth 2.0"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {method === "oauth" && (
+                  <div className={"my-5 space-y-3 " + muted}>
+                    <p>
+                      Po zatwierdzeniu aplikacji przez wFirmę kliknij jej nazwę
+                      i skopiuj <strong>client_id</strong> oraz{" "}
+                      <strong>client_secret</strong>. ID firmy znajdziesz w{" "}
+                      <strong>Ustawienia → Moja firma</strong>.
+                    </p>
+                    <p>
+                      Po kliknięciu „Przejdź do wFirmy” zatwierdź odczyt danych
+                      firmy. Po powrocie CRM sprawdzi ID i NIP IdeaSol.
+                    </p>
+                  </div>
+                )}
                 <form
                   key={method}
                   autoComplete="off"
@@ -471,7 +493,7 @@ export default function WFirmaPage() {
                         type="button"
                         className={secondary + " w-full"}
                         onClick={() => {
-                          setMethod(status.method || "keys");
+                          setMethod("oauth");
                           setEditing(false);
                           setError("");
                         }}
@@ -481,8 +503,11 @@ export default function WFirmaPage() {
                     )}
                   </fieldset>
                 </form>
+                <p className={"mt-4 " + muted}>
+                  Dane dostępowe wpisz tylko tutaj. Hasło do konta wFirmy
+                  pozostaje w wFirmie.
+                </p>
               </section>
-              <Instructions method={method} />
             </div>
           )}
         </>
