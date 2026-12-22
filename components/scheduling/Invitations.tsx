@@ -95,24 +95,21 @@ export default function Invitations({
   crews,
   busy,
   act,
+  now,
+  sending,
+  started,
 }: {
   trial: Trial;
   crews: Recipient[];
   busy: boolean;
   act: (payload: Record<string, unknown>) => void;
+  now: number;
+  sending: boolean;
+  started: boolean;
 }) {
-  const [now, setNow] = useState(Date.now);
   const [review, setReview] = useState<ReturnType<
     typeof invitationTargets
   > | null>(null);
-  const sending = trial.invitations.some((c) =>
-    Object.values(c.delivery ?? {}).some((d) => inFlight(d, now)),
-  );
-  useEffect(() => {
-    if (!sending) return;
-    const timer = setInterval(() => setNow(Date.now()), 10000);
-    return () => clearInterval(timer);
-  }, [sending]);
   const targets = invitationTargets(trial, crews, now);
   const stale = trial.spec.earliest < today();
   const unavailable = trial.invitations.filter(
@@ -124,6 +121,16 @@ export default function Invitations({
   return (
     <section className={card + " space-y-3"} aria-label="Wysyłka zaproszeń">
       <p className={eyebrow}>Zaproszenia dla ekip</p>
+      {!started && !review && trial.invitations.some((c) => !c.answer) && (
+        <p
+          role="status"
+          className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          {trial.invitations.some((c) => c.activated)
+            ? "Zapisano zmiany. Nie wysłano jeszcze nowych warunków."
+            : "Zapytanie zapisane. Nie wysłano jeszcze zaproszeń."}
+        </p>
+      )}
       {unavailable.length > 0 && (
         <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
           Brak telefonu lub ekipa nieaktywna ·{" "}
@@ -140,9 +147,16 @@ export default function Invitations({
         </p>
       ) : !review ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-slate-600">
-            Liczba ekip do powiadomienia · <strong>{count}</strong>
-          </p>
+          <div className="min-w-0 flex-1 basis-60 text-sm">
+            <p className="font-semibold wrap-anywhere">
+              {count === 1
+                ? targets[0].name
+                : "Liczba ekip do powiadomienia · " + count}
+            </p>
+            <p className="text-slate-600">
+              Sprawdź dane i potwierdź wysyłkę w następnym kroku.
+            </p>
+          </div>
           <button
             type="button"
             className={primary}

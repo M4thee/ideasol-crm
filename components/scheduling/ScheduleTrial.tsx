@@ -197,12 +197,14 @@ function TrialDialog({
         </button>
       </header>
       <div className="space-y-4 p-4 sm:p-6">
-        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-          <span className={badge}>Umów montaż</span>
-          {trial?.choice
-            ? "Wybór ekipy nie zmienia terminu na karcie sprzedaży."
-            : "Zapisanie zapytania nie wysyła wiadomości. Wysyłkę potwierdzisz osobno."}
-        </div>
+        {(!trial || editing || trial.choice) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            <span className={badge}>Umów montaż</span>
+            {trial?.choice
+              ? "Wybór ekipy nie zmienia terminu na karcie sprzedaży."
+              : "Zapisanie zapytania nie wysyła wiadomości. Wysyłkę potwierdzisz osobno."}
+          </div>
+        )}
         {error && (
           <div
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-800"

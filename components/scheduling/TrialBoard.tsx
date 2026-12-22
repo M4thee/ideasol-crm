@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Invitations, {
   Receipt,
   NotificationStatus,
@@ -6,6 +6,7 @@ import Invitations, {
 } from "./Invitations";
 import {
   dayLabel,
+  invitationProgress,
   paymentLabel,
   previewMessages,
   questionPath,
@@ -41,23 +42,46 @@ export default function TrialBoard({
   const open = !choice && !archived;
   const selected = invitations.find((c) => c.id === choice?.crew);
   const total = invitations.filter((c) => c.answer).length;
-  const receipts = invitations.flatMap((c) => Object.values(c.delivery ?? {}));
-  const sent = receipts.filter((d) => d.state === "sent").length;
+  const [now, setNow] = useState(Date.now);
+  const progress = invitations.map((c) =>
+    invitationProgress(
+      c,
+      crews.find((crew) => crew.id === c.id),
+      now,
+    ),
+  );
+  const sending = progress.some((p) => p.sending);
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, [sending]);
+  const started = progress.some((p) => p.started);
+  const expected = progress.reduce((sum, p) => sum + p.total, 0);
+  const sent = progress.reduce((sum, p) => sum + p.sent, 0);
   return (
     <div className="space-y-4">
-      {open && receipts.length > 0 && (
+      {open && started && (
         <p
           role="status"
           className={
             "rounded-xl p-3 text-sm font-semibold " +
-            (sent === receipts.length
+            (sent === expected
               ? "bg-green-50 text-green-800"
               : "bg-amber-50 text-amber-900")
           }
         >
-          Potwierdzone wysyłki SMS i e-maili · {sent} z {receipts.length}
-          {sent < receipts.length && ". Sprawdź statusy przy ekipach."}
+          Potwierdzone wysyłki SMS i e-maili · {sent} z {expected}
+          {sent < expected && ". Sprawdź statusy przy ekipach."}
+          {sent > 0 && (
+            <span className="mt-1 block font-normal">
+              Licznik pokazuje wiadomości przyjęte do wysyłki przez operatorów.
+            </span>
+          )}
         </p>
+      )}
+      {open && !reset && (
+        <Invitations {...{ trial, crews, busy, act, now, sending, started }} />
       )}
       {!archived &&
         (reset ? (
@@ -124,9 +148,6 @@ export default function TrialBoard({
         </section>
       ) : null}
       <JobDetails spec={spec} />
-      {open && !reset && (
-        <Invitations trial={trial} crews={crews} busy={busy} act={act} />
-      )}
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-lg font-bold">
           Odpowiedzi ekip · {total} z {invitations.length}
@@ -140,7 +161,7 @@ export default function TrialBoard({
           Odśwież
         </button>
       </div>
-      {invitations.map((c) => {
+      {invitations.map((c, index) => {
         const a = c.answer;
         const preview = previewMessages(trial, c);
         const recipient = crews.find((crew) => crew.id === c.id);
@@ -170,7 +191,7 @@ export default function TrialBoard({
                       : a
                         ? "Odmowa"
                         : open
-                          ? "Brak odpowiedzi"
+                          ? progress[index].status
                           : "Zamknięte"}
               </span>
             </div>

@@ -207,6 +207,7 @@ const staff = await import("../app/api/sales/[id]/scheduling-trial/route.ts");
 const portal = await import("../app/api/montaz/route.ts");
 const {
   previewMessages,
+  invitationProgress,
   invitationTargets,
   parseAnswer,
   parseSpec,
@@ -1078,6 +1079,57 @@ test("Rozliczenie zgodnie z FV pomija kwotę ze sprzedaży również przy negocj
   );
 });
 
+test("Zapisanie zapytania to jeszcze nie oczekiwanie na odpowiedź ekipy", async () => {
+  resetData();
+  const draft = await send({ ...payload, crews: ["Alpha"] });
+  const recipient = draft.crews.find((c) => c.id === "Alpha");
+  const invitation = draft.trial.invitations[0];
+  const now = Date.now();
+  const progress = (delivery, time = now) =>
+    invitationProgress({ ...invitation, delivery }, recipient, time);
+  assert.deepEqual(invitationProgress(invitation, recipient, now), {
+    status: "Nie wysłano zaproszenia",
+    total: 2,
+    sent: 0,
+    started: false,
+    sending: false,
+  });
+  assert.deepEqual(confirm(draft).targets[0].channels, ["sms", "email"]);
+  assert.deepEqual(outbox, { sms: [], email: [], teams: [] });
+  const sms = { state: "sending", at: new Date(now).toISOString() };
+  assert.equal(progress({ sms }).status, "Trwa wysyłka");
+  assert.equal(
+    progress({ sms }, now + 180001).status,
+    "Brak potwierdzenia wysyłki",
+  );
+  assert.equal(
+    progress({ sms: { ...sms, state: "unknown" } }).status,
+    "Brak potwierdzenia wysyłki",
+  );
+  const sent = { ...sms, state: "sent" };
+  assert.equal(progress({ sms: sent }).status, "Wysłano częściowo");
+  const delivered = await deliver(draft);
+  assert.equal(
+    invitationProgress(delivered.invitations[0], recipient, now).status,
+    "Brak odpowiedzi",
+  );
+  const edited = await send({
+    ...payload,
+    action: "edit",
+    crews: ["Alpha"],
+    city: "Radom",
+    id: delivered.id,
+    revision: delivered.revision,
+  });
+  assert.equal(
+    invitationProgress(edited.trial.invitations[0], recipient, now).status,
+    "Nie wysłano zmian",
+  );
+  assert.equal(outbox.sms.length, 1);
+  assert.equal(outbox.email.length, 1);
+  resetData();
+});
+
 test("Zapis, edycja i podgląd są ciche, potwierdzenie wiąże odbiorców i nie dubluje zaproszeń", async () => {
   resetData();
   const draft = await send(payload);
@@ -1135,6 +1187,15 @@ test("Błąd e-maila nie powtarza SMS-a, brak adresu nie wysyła poczty, błędn
     const trial = await deliver(await send(payload));
     assert.equal(trial.invitations[0].delivery.email.state, "unknown");
     assert.equal(trial.invitations[1].delivery.email, undefined);
+    const [both, smsOnly] = trial.invitations;
+    assert.equal(
+      invitationProgress(both, both, Date.now()).status,
+      "Wysłano częściowo",
+    );
+    assert.equal(
+      invitationProgress(smsOnly, smsOnly, Date.now()).status,
+      "Brak odpowiedzi",
+    );
     assert.equal(outbox.email.length, 1);
     failing.clear();
     await deliver(await send());

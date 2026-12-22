@@ -150,6 +150,31 @@ export function inFlight(delivery: Delivery | undefined, now: number) {
   );
 }
 
+// An edit clears the receipts for the current terms but can leave the old link active.
+export function invitationProgress(
+  invitation: Invitation,
+  recipient: Crew | undefined,
+  now: number,
+) {
+  const { sms, email } = invitation.delivery ?? {};
+  const channels = recipient?.hasEmail || email ? [sms, email] : [sms];
+  const sent = channels.filter((d) => d?.state === "sent").length;
+  const sending = channels.some((d) => inFlight(d, now));
+  const started = Boolean(sms || email);
+  const status = !started
+    ? invitation.activated
+      ? "Nie wysłano zmian"
+      : "Nie wysłano zaproszenia"
+    : sending
+      ? "Trwa wysyłka"
+      : !sent
+        ? "Brak potwierdzenia wysyłki"
+        : sent < channels.length
+          ? "Wysłano częściowo"
+          : "Brak odpowiedzi";
+  return { sent, total: channels.length, started, sending, status };
+}
+
 // Only include channels that still need an invitation for these terms.
 export function invitationTargets(
   trial: Trial,
