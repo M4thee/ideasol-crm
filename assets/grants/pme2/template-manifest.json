@@ -1,6 +1,6 @@
 {
   "dnsh": {
-    "source": "/Users/mateusz/Downloads/WZOR_oswiadczenie-wnioskodawcy-o-zgodnosci-inwestycji-z-zasada-DNSH_-PME_2_07_07_2026-2.docx",
+    "source": "https://przydomowemagazyny.gov.pl/wp-content/uploads/2026/09/WZOR_oswiadczenie-wnioskodawcy-o-zgodnosci-inwestycji-z-zasada-DNSH_-PME_2_07_07_2026.docx",
     "sha256": "1aec5f7771d5a2520c1fe59f2878347490ad558b5be956236785c08c1d403319",
     "pages": 2,
     "slots": [
@@ -149,7 +149,7 @@
     ]
   },
   "pelnomocnictwo": {
-    "source": "/Users/mateusz/Downloads/WZOR_Pelnomocnictwo-do-zlozenia-wniosku-o-dofinansowanie_PME_Czesc_2_FM-pop.docx",
+    "source": "https://przydomowemagazyny.gov.pl/wp-content/uploads/2026/11/WZOR_Pelnomocnictwo-do-zlozenia-wniosku-o-dofinansowanie_PME_Czesc_2_FM-pop.docx",
     "sha256": "bb9c2520557380c8b32049c3872243db517c764e4d338dbcaeaa75eb7bf9cef3",
     "pages": 2,
     "slots": [
@@ -226,8 +226,8 @@
     ]
   },
   "protokol": {
-    "source": "/Users/mateusz/Downloads/WZOR_protokol-odbioru-pracy_magazyn-energii_magazyn-ciepla_-PME_2_22_10_2026.docx",
-    "sha256": "4eb8540a006f795639fa73893eac5816dfc96f5bb00338c0f9b26d6c1552a68c",
+    "source": "https://przydomowemagazyny.gov.pl/wp-content/uploads/2026/12/WZOR_protokol-odbioru-pracy_magazyn-energii_magazyn-ciepla_-PME_2_15_12_2026.docx",
+    "sha256": "230e64a04ae430825a7c48ab754e23571b8a5280e413668ed36ee3f10c179d98",
     "pages": 7,
     "slots": [
       {
@@ -802,8 +802,8 @@
       "[Content_Types].xml": "9fbd35894a93cce09163802efad70816d7b9655dda293de28b5838e79cd102ca",
       "_rels/.rels": "c30fe099dbcfed4ecc4ae544ccf82f432c8d3bb665e2a301df283738b196d803",
       "word/_rels/document.xml.rels": "5eac17bfccd4d98b5aee6ed25be3cc509b26c4e9b25965f7daabbd37d75a47aa",
-      "word/footnotes.xml": "07fbcf0b1967ab7b54364d4cd5ac331ed6aba16ab5f5ebc432e75719669849c3",
-      "word/endnotes.xml": "41ea3742da017a79f8834a230232e19a4c1100b821d802dc0af0b85c14d24175",
+      "word/footnotes.xml": "c80ca195a1b313ea0ac97af0069d73cb12def293d64ec9c74c7fc78b17d0e0ed",
+      "word/endnotes.xml": "1c7ff8c71b0b8e1e897fa8389129b2a87013d99f26d6c21e6c2109b46f54f8e9",
       "word/footer1.xml": "885b1954214fd14671daf5b7ef2908b5e4edd20f4605411fe0d5594eaca5cb00",
       "word/header1.xml": "4922bbc65dd1f74f3811990b7ecf237dc6780b862986cb1f965becd9ebecb2eb",
       "word/header2.xml": "c171dc9e33dedbbaab8fa4ab221fa171425fee8585a2ebecc7c43a85e0c83b20",
@@ -811,21 +811,21 @@
       "word/_rels/header2.xml.rels": "94bca6aec3177c3b64686e1248ecfb39e9750dc067c2274af33e6b442d1f6617",
       "word/theme/theme1.xml": "d7ca2d5f5b6f9626c62e413c3a78b92ef3000482320ed0446eff686713939494",
       "word/media/image1.png": "d63f991c20e71b8c11f20dcad95192cddc18c835685dce784b5db016e7474a8c",
-      "word/settings.xml": "eba8bfb8095c92425e04bb8e343cfcb6a6089563a501b06f4f30681d3cb6307f",
-      "customXml/item1.xml": "0f8a886656352f08d00694d7968e588ced960098855abbdc3664029af08baf02",
-      "customXml/itemProps1.xml": "b8a2d5e79e544735c92894a4c0e83ef0b9b73996a1f530797931a348f2811dd8",
-      "customXml/item2.xml": "5efcaf9ad70d9c29f406ee438f8f428b021a881d2c5afff0e53b00b1f67ae51e",
-      "customXml/itemProps2.xml": "342b1320e6acd10774c0dff62b044b611d244a332925d8ae6f24b37e39d0007c",
-      "customXml/item3.xml": "6484d95a7eb59c4beac874cc1fae10b7f7f4cfb7caeb09dfc375ad3ac4ad6ba0",
-      "customXml/itemProps3.xml": "6be8c0c508b93f7d2816d4607227dd8ad0d7255fb96c136efbc9dbfcd376e380",
-      "customXml/item4.xml": "490ebf8b70a39545a73dfdbb1b1301810750e5df4b05d4f36d5ae3b1a5dc9a7b",
-      "customXml/itemProps4.xml": "d61edf34ee7138e4918dcecd808c6a8f370d85770a6b053501c3e3ee19a5a662",
+      "word/settings.xml": "279dbbfea7120a0f425fe9832c302fcc0432456c9a513800ef3393f63e4c9c4c",
+      "customXml/item1.xml": "5efcaf9ad70d9c29f406ee438f8f428b021a881d2c5afff0e53b00b1f67ae51e",
+      "customXml/itemProps1.xml": "342b1320e6acd10774c0dff62b044b611d244a332925d8ae6f24b37e39d0007c",
+      "customXml/item2.xml": "0f8a886656352f08d00694d7968e588ced960098855abbdc3664029af08baf02",
+      "customXml/itemProps2.xml": "b8a2d5e79e544735c92894a4c0e83ef0b9b73996a1f530797931a348f2811dd8",
+      "customXml/item3.xml": "490ebf8b70a39545a73dfdbb1b1301810750e5df4b05d4f36d5ae3b1a5dc9a7b",
+      "customXml/itemProps3.xml": "d61edf34ee7138e4918dcecd808c6a8f370d85770a6b053501c3e3ee19a5a662",
+      "customXml/item4.xml": "6484d95a7eb59c4beac874cc1fae10b7f7f4cfb7caeb09dfc375ad3ac4ad6ba0",
+      "customXml/itemProps4.xml": "6be8c0c508b93f7d2816d4607227dd8ad0d7255fb96c136efbc9dbfcd376e380",
       "word/numbering.xml": "795e4dd2ae2f1684ec066e36ad5e148a9b193dde9f2c48acca1eb48bcd2fa531",
       "word/styles.xml": "a48695fb94add3d43279198e44c3ee2fa9654ff8d4687831446bfdab3792445b",
       "word/webSettings.xml": "4699d453287bc4592e3b0f2fe319465725f2da4c269ed87d0c105f9537240596",
-      "word/fontTable.xml": "4be5bbfe83424cf42f89c71122a113bf0039a6e671f5d8f7a0afeba04131dadf",
-      "docProps/core.xml": "6a6fcf4f2540f34b36a8cb3ab86b39b5c89cdf072dcc7a75ff1e665902d58cb8",
-      "docProps/app.xml": "3cf39d76a81962443c3061a13275d0b1d38f3351b4f551610a26632f8d8b81df",
+      "word/fontTable.xml": "e68ebd1f4555bb36b62f9889c2e143fd034c2de7a58964abbc49007d8b5c7302",
+      "docProps/core.xml": "fc2603f5b3fff72a7a1193ee49cc0c2120f1882333fb99361b55d0002f5a9f95",
+      "docProps/app.xml": "1c051e71a5ccf2cd8b2b0337d4b9b17d66b80a3bc9546f9028f0f1f241a296d7",
       "docProps/custom.xml": "8e067b98adccd23f2735bf02c261ae21fba1c7aec9ff32bbe11216611b5d5648",
       "customXml/_rels/item1.xml.rels": "80482f86e196171d66001e0e74d1900408a3aaf2463e54005d251b5f2db9a0b0",
       "customXml/_rels/item2.xml.rels": "2a6aee4c8a9714223a3568077411a0c82d11b484b1c9ab93a19d50b99c57baa5",
