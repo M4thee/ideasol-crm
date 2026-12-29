@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { accountingAccess } from "@/lib/accounting/model";
 const AccountingPanel = dynamic(() => import("@/components/accounting/AccountingPanel"));
 import SaleSmsPanel from "@/components/sms/SaleSmsPanel";
+import InstallationSchedule, { type SavedSchedule, type ScheduleAction } from "@/components/scheduling/InstallationSchedule";
 import ScheduleTrial from "@/components/scheduling/ScheduleTrial";
 import { afterScheduling, canSchedule } from "@/lib/scheduling/model";
 import { installationJob } from "@/lib/scheduling/prefill";
@@ -106,11 +107,26 @@ type Installer = {
 };
 
 type InstallationOrder = {
+  updated_at: string;
+  schedule: SavedSchedule;
   installer_id: string;
   installation_date: string | null;
   installation_time: string | null;
   supply_sources?: Partial<InstallationSupplySources> | null;
 };
+
+function readInstallationOrder(saleId: string) {
+  return supabase
+    .from("installation_orders")
+    .select(`
+      installer_id, installation_date, installation_time, supply_sources, updated_at,
+      schedule:sales!inner(installation_date, installation_time, installation_at,
+        installation_installer_id, installation_sms_reminder_cancelled_at,
+        installation_sms_reminder_sent_at, installation_sms_reminder_error)
+    `)
+    .eq("sale_id", saleId)
+    .maybeSingle<InstallationOrder>();
+}
 
 type InstallationSupplySource = "ideasol" | "installer";
 
@@ -506,6 +522,9 @@ export default function SalePage() {
   const [showInstallationOrderModal, setShowInstallationOrderModal] = useState(false);
   const [installers, setInstallers] = useState<Installer[]>([]);
   const [selectedInstallerId, setSelectedInstallerId] = useState("");
+  const [savedOrder, setSavedOrder] = useState<InstallationOrder | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState("");
   const [installationDate, setInstallationDate] = useState("");
   const [installationTime, setInstallationTime] = useState("");
   const [installationSupplySources, setInstallationSupplySources] =
@@ -1367,6 +1386,12 @@ export default function SalePage() {
     if (!sale || !canGenerateInstallationOrder) return;
 
     setShowInstallationOrderModal(true);
+    setSavedOrder(null);
+    setSelectedInstallerId("");
+    setInstallers([]);
+    setInstallationDate("");
+    setInstallationTime("");
+    setScheduleMessage("");
     setLoadingInstallationOrder(true);
     setInstallationOrderStatus("");
     setInstallationGenerationProgress(null);
@@ -1377,11 +1402,7 @@ export default function SalePage() {
         .select("id, company_name, address, nip, contact_name, phone, email, active")
         .order("active", { ascending: false })
         .order("company_name", { ascending: true }),
-      supabase
-        .from("installation_orders")
-        .select("installer_id, installation_date, installation_time, supply_sources")
-        .eq("sale_id", sale.id)
-        .maybeSingle(),
+      readInstallationOrder(sale.id),
     ]);
 
     if (installersResponse.error) {
@@ -1392,10 +1413,13 @@ export default function SalePage() {
     }
 
     if (orderResponse.error) {
-      console.error("Błąd pobierania zlecenia montażu", orderResponse.error);
+      setInstallationOrderStatus("Nie udało się odczytać zlecenia. Otwórz je ponownie.");
+      setLoadingInstallationOrder(false);
+      return;
     }
 
-    const existingOrder = (orderResponse.data as InstallationOrder | null) || null;
+    const existingOrder = orderResponse.data;
+    setSavedOrder(existingOrder);
     const loadedInstallers = (installersResponse.data || []) as Installer[];
     const selectableInstallers = loadedInstallers.filter(
       (installer) => installer.active || installer.id === existingOrder?.installer_id
@@ -1407,8 +1431,9 @@ export default function SalePage() {
         selectableInstallers.find((installer) => installer.active)?.id ||
         ""
     );
-    setInstallationDate(existingOrder?.installation_date || "");
-    setInstallationTime(existingOrder?.installation_time?.slice(0, 5) || "");
+    const withdrawn = existingOrder?.schedule.installation_sms_reminder_cancelled_at && !existingOrder.schedule.installation_at;
+    setInstallationDate(withdrawn ? "" : existingOrder?.schedule.installation_date || existingOrder?.installation_date || "");
+    setInstallationTime(withdrawn ? "" : (existingOrder?.schedule.installation_time || existingOrder?.installation_time)?.slice(0, 5) || "");
     setInstallationSupplySources(
       normalizeInstallationSupplySources(existingOrder?.supply_sources)
     );
@@ -1421,6 +1446,58 @@ export default function SalePage() {
     }
 
     setLoadingInstallationOrder(false);
+  }
+
+  async function refreshInstallationSchedule(id: string) {
+    const { data: order, error } = await readInstallationOrder(id);
+    if (error || !order) {
+      setScheduleMessage("Dane zapisano, ale nie udało się odświeżyć terminu. Otwórz zlecenie ponownie.");
+      return;
+    }
+    setSavedOrder(order);
+    setSale((current) => current?.id === id ? { ...current, ...order.schedule } : current);
+  }
+
+  async function changeInstallationSchedule(action: ScheduleAction) {
+    if (!sale || !savedOrder || savingSchedule || generatingInstallationOrder) return;
+    setSavingSchedule(true);
+    setInstallationOrderStatus("");
+    setInstallationGenerationProgress(null);
+    setScheduleMessage("Zapisuję zmiany…");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sesja wygasła. Zaloguj się ponownie.");
+      const response = await fetch(`/api/sales/${sale.id}/installation-schedule`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action, version: savedOrder.updated_at, date: installationDate, time: installationTime,
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error || "Nie udało się zapisać zmian. Otwórz zlecenie ponownie.");
+      }
+      if (action === "clear_date") {
+        setInstallationDate("");
+        setInstallationTime("");
+      }
+      const messages = {
+        reschedule: "Zapisano nowy termin. Potwierdzenie SMS do klienta możesz wysłać osobno.",
+        cancel_reminder: "Anulowano przypomnienie SMS. Termin pozostaje bez zmian.",
+        resume_reminder: "Przywrócono automatyczne przypomnienie dla zapisanego terminu.",
+        clear_date: "Odwołano termin i wyłączono przypomnienie. Nie wysłano SMS-a.",
+      };
+      setScheduleMessage(messages[action]);
+      await refreshInstallationSchedule(sale.id);
+    } catch (error) {
+      setScheduleMessage(error instanceof Error ? error.message : "Sprawdź połączenie i otwórz zlecenie ponownie.");
+    } finally {
+      setSavingSchedule(false);
+    }
   }
 
   async function generateInstallationOrder() {
@@ -1439,6 +1516,7 @@ export default function SalePage() {
     }
 
     setGeneratingInstallationOrder(true);
+    setScheduleMessage("");
     setInstallationOrderStatus("Generowanie kompletnego zlecenia montażu...");
     setInstallationGenerationProgress({
       progress: 2,
@@ -1496,6 +1574,7 @@ export default function SalePage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          version: savedOrder?.updated_at ?? null,
           installerId: selectedInstallerId,
           installationDate,
           installationTime,
@@ -1541,16 +1620,7 @@ export default function SalePage() {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 30_000);
       setInstallationOrderStatus("Zlecenie montażu zostało wygenerowane.");
-      setSale((current) =>
-        current
-          ? {
-              ...current,
-              installation_date: installationDate,
-              installation_time: installationTime,
-              installation_installer_id: selectedInstallerId,
-            }
-          : current
-      );
+      await refreshInstallationSchedule(sale.id);
     } catch (error) {
       console.error("Błąd generowania zlecenia montażu", error);
       setInstallationOrderStatus("Wystąpił błąd podczas generowania PDF.");
@@ -2766,6 +2836,7 @@ export default function SalePage() {
 
               {activeTab === "sms" && hasSmsAccess ? (
                 <SaleSmsPanel
+                  key={[sale.id, sale.installation_date, sale.installation_time, sale.installation_installer_id].join(":")}
                   saleId={sale.id}
                   isAdmin={currentUserRole === "admin"}
                 />
@@ -2791,7 +2862,7 @@ export default function SalePage() {
               <button
                 type="button"
                 onClick={() => setShowInstallationOrderModal(false)}
-                disabled={generatingInstallationOrder}
+                disabled={generatingInstallationOrder || savingSchedule || loadingInstallationOrder}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
               >
                 Zamknij
@@ -2804,39 +2875,21 @@ export default function SalePage() {
                   Ładowanie instalatorów i danych zlecenia...
                 </div>
               ) : (
-                <>
-                  <div>
-                    <label className="mb-2 block text-sm font-bold text-slate-700">
-                      Data montażu *
-                    </label>
-                    <input
-                      type="date"
-                      value={installationDate}
-                      onChange={(event) => setInstallationDate(event.target.value)}
-                      required
-                      className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-950 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-                    />
-                    <p className="mt-1 text-xs text-slate-500">
-                      Data zostanie zapisana w CRM i umieszczona w wygenerowanym PDF.
+                <fieldset disabled={savingSchedule || generatingInstallationOrder} className="min-w-0 space-y-5">
+                  <InstallationSchedule
+                    schedule={savedOrder?.schedule}
+                    date={installationDate}
+                    time={installationTime}
+                    setDate={(value) => { setInstallationDate(value); setScheduleMessage(""); }}
+                    setTime={(value) => { setInstallationTime(value); setScheduleMessage(""); }}
+                    busy={savingSchedule || generatingInstallationOrder}
+                    onChange={changeInstallationSchedule}
+                  />
+                  {scheduleMessage && (
+                    <p role="status" className="rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-900">
+                      {scheduleMessage}
                     </p>
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-bold text-slate-700">
-                      Godzina montażu *
-                    </label>
-                    <input
-                      type="time"
-                      value={installationTime}
-                      onChange={(event) => setInstallationTime(event.target.value)}
-                      required
-                      className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-950 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-                    />
-                    <p className="mt-1 text-xs text-slate-500">
-                      Godzina zostanie zapisana w CRM i użyta w potwierdzeniu SMS.
-                    </p>
-                  </div>
-
+                  )}
                   <div>
                     <label className="mb-2 block text-sm font-bold text-slate-700">
                       Instalator
@@ -2941,7 +2994,7 @@ export default function SalePage() {
                       })()}
                     </div>
                   ) : null}
-                </>
+                </fieldset>
               )}
 
               {installationOrderStatus ? (
@@ -2999,7 +3052,7 @@ export default function SalePage() {
                 <button
                   type="button"
                   onClick={() => setShowInstallationOrderModal(false)}
-                  disabled={generatingInstallationOrder}
+                  disabled={generatingInstallationOrder || savingSchedule || loadingInstallationOrder}
                   className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   Anuluj
@@ -3010,6 +3063,7 @@ export default function SalePage() {
                   disabled={
                     loadingInstallationOrder ||
                     generatingInstallationOrder ||
+                    savingSchedule ||
                     !selectedInstallerId ||
                     !installationDate ||
                     !installationTime

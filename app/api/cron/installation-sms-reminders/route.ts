@@ -108,62 +108,53 @@ async function sendInstallationAutomation(sale: SaleRow, automation: SmsAutomati
       })
     );
     const sender = await getConfiguredSmsSender();
-    const { data: smsLog, error: smsLogError } = await supabaseAdmin
-      .from("sms_messages")
-      .insert({
-        client_id: sale.client_id,
-        sale_id: sale.id,
-        recipient_phone: recipientPhone,
-        sender,
-        message,
-        status: "pending",
-        provider: "smsapi",
-        message_type: automation.message_type,
-        deduplication_key: `${automation.message_type}:${sale.id}:${sale.installation_at}`,
-      })
-      .select("id")
-      .single();
-
-    if (smsLogError?.code === "23505") {
-      return { ok: true, skipped: true, reason: "Wiadomość została już obsłużona." };
+    const { data: claim, error: claimError } = await supabaseAdmin.rpc(
+      "claim_installation_reminder",
+      {
+        p_sale_id: sale.id,
+        p_at: sale.installation_at,
+        p_installer_id: sale.installation_installer_id,
+        p_automation_id: automation.id,
+        p_type: automation.message_type,
+        p_key: `${automation.message_type}:${sale.id}:${sale.installation_at}`,
+        p_phone: recipientPhone,
+        p_sender: sender,
+        p_message: message,
+      }
+    );
+    if (claimError) throw claimError;
+    if (!claim) {
+      return { ok: true, skipped: true, reason: "Przypomnienie nieaktualne lub już obsłużone." };
     }
-    if (smsLogError) throw smsLogError;
-    smsMessageId = smsLog.id;
-
-    await supabaseAdmin
-      .from("sales")
-      .update({
-        installation_sms_reminder_attempted_at: new Date().toISOString(),
-        installation_sms_reminder_error: null,
-      })
-      .eq("id", sale.id);
+    smsMessageId = claim;
 
     const result = await sendSmsApiMessage({ to: recipientPhone, message, sender });
     const sentAt = new Date().toISOString();
 
-    await Promise.all([
-      supabaseAdmin
-        .from("sms_messages")
-        .update({
-          status: "sent",
-          provider_message_id: result.providerMessageId || null,
-          provider_response: {
-            response: result.raw,
-            testMode: result.testMode,
-            intendedRecipientPhone: result.intendedRecipientPhone,
-            actualRecipientPhone: result.actualRecipientPhone,
-          },
-          sent_at: sentAt,
-        })
-        .eq("id", smsMessageId),
-      supabaseAdmin
-        .from("sales")
-        .update({
-          installation_sms_reminder_sent_at: sentAt,
-          installation_sms_reminder_error: null,
-        })
-        .eq("id", sale.id),
-    ]);
+    // Keep the pending claim until a concurrent cancellation can see the sent flag.
+    await supabaseAdmin
+      .from("sales")
+      .update({
+        installation_sms_reminder_sent_at: sentAt,
+        installation_sms_reminder_error: null,
+      })
+      .eq("id", sale.id)
+      .eq("installation_at", sale.installation_at)
+      .is("installation_sms_reminder_cancelled_at", null);
+    await supabaseAdmin
+      .from("sms_messages")
+      .update({
+        status: "sent",
+        provider_message_id: result.providerMessageId || null,
+        provider_response: {
+          response: result.raw,
+          testMode: result.testMode,
+          intendedRecipientPhone: result.intendedRecipientPhone,
+          actualRecipientPhone: result.actualRecipientPhone,
+        },
+        sent_at: sentAt,
+      })
+      .eq("id", smsMessageId);
 
     if (sale.client_id) {
       const { error: activityError } = await supabaseAdmin.from("client_activities").insert({
@@ -187,7 +178,9 @@ async function sendInstallationAutomation(sale: SaleRow, automation: SmsAutomati
           installation_sms_reminder_attempted_at: new Date().toISOString(),
           installation_sms_reminder_error: message,
         })
-        .eq("id", sale.id),
+        .eq("id", sale.id)
+        .eq("installation_at", sale.installation_at)
+        .is("installation_sms_reminder_cancelled_at", null),
     ];
     if (smsMessageId) {
       updates.push(
@@ -213,15 +206,17 @@ async function processInstallationReminders(request: NextRequest) {
   const results: Array<Record<string, unknown>> = [];
 
   for (const automation of automations) {
-    await supabaseAdmin
-      .from("sms_messages")
-      .update({
-        status: "failed",
-        error_message: "Poprzednia próba nie została zakończona. Zaplanowano ponowienie.",
-      })
-      .eq("message_type", automation.message_type)
-      .eq("status", "pending")
-      .lt("created_at", new Date(Date.now() - 30 * 60_000).toISOString());
+    if (!dryRun) {
+      await supabaseAdmin
+        .from("sms_messages")
+        .update({
+          status: "failed",
+          error_message: "Poprzednia próba nie została zakończona. Zaplanowano ponowienie.",
+        })
+        .eq("message_type", automation.message_type)
+        .eq("status", "pending")
+        .lt("created_at", new Date(Date.now() - 30 * 60_000).toISOString());
+    }
 
     const window = getSmsAutomationWindow(automation.offset_minutes);
     const { data, error } = await supabaseAdmin
@@ -229,6 +224,7 @@ async function processInstallationReminders(request: NextRequest) {
       .select(
         "id,client_id,contract_number,customer_phone,customer_data,installation_at,installation_installer_id"
       )
+      .is("installation_sms_reminder_cancelled_at", null)
       .gte("installation_at", window.from)
       .lte("installation_at", window.to)
       .order("installation_at", { ascending: true })

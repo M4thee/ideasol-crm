@@ -7,6 +7,7 @@ import {
   type InstallationOrderIncludedItems,
   type InstallationSupplySources,
 } from "@/lib/installationOrderPdf";
+import { saveInstallationSchedule } from "@/lib/installationScheduleServer";
 import { getInstallationOrderScope } from "@/lib/installationOrderScope";
 import {
   isValidDateOnly,
@@ -513,7 +514,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
 
     const [{ data: profile }, { data: permission }] = await Promise.all([
-      supabaseAdmin.from("profiles").select("role").eq("id", user.id).maybeSingle(),
+      supabaseAdmin.from("profiles").select("role,is_active").eq("id", user.id).maybeSingle(),
       supabaseAdmin
         .from("user_permissions")
         .select("realization, incognito_sales")
@@ -523,7 +524,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const canGenerate =
       String(profile?.role || "") === "admin" || permission?.realization === true;
 
-    if (!canGenerate) {
+    if (!profile || profile.is_active === false || !canGenerate) {
       return NextResponse.json({ error: "Brak uprawnienia Realizacja." }, { status: 403 });
     }
 
@@ -700,59 +701,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
       phone: installer.phone,
       email: installer.email,
     };
-    const { error: orderError } = await supabaseAdmin.from("installation_orders").upsert(
-      {
-        sale_id: saleId,
-        installer_id: installer.id,
-        installation_date: installationDate,
-        installation_time: installationTime,
-        installation_at: installationAt,
-        installer_snapshot: installerSnapshot,
-        supply_sources: supplySources,
-        generated_by: user.id,
-        generated_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "sale_id" }
-    );
-
-    if (orderError) {
-      console.error("Błąd zapisu zlecenia montażu", orderError);
-      if (progressContext) {
-        await updateGenerationProgress(progressContext, 100, "Generowanie nie powiodło się", {
-          completed: true,
-          error: "Nie udało się zapisać danych zlecenia montażu.",
-        });
-      }
-      return NextResponse.json(
-        { error: "Nie udało się zapisać danych zlecenia montażu." },
-        { status: 500 }
-      );
-    }
-
-    const { error: saleScheduleError } = await supabaseAdmin
-      .from("sales")
-      .update({
-        installation_date: installationDate,
-        installation_time: installationTime,
-        installation_at: installationAt,
-        installation_installer_id: installer.id,
-        installation_sms_reminder_attempted_at: null,
-        installation_sms_reminder_sent_at: null,
-        installation_sms_reminder_error: null,
-      })
-      .eq("id", saleId);
-
-    if (saleScheduleError) {
-      console.error("Błąd zapisu terminu montażu na sprzedaży", saleScheduleError);
-      return NextResponse.json(
-        { error: "Zlecenie zapisano, ale nie udało się zapisać terminu montażu na sprzedaży." },
-        { status: 500 }
-      );
-    }
-
     if (progressContext) {
-      await updateGenerationProgress(progressContext, 32, "Zapisywanie parametrów zlecenia w CRM");
+      await updateGenerationProgress(progressContext, 32, "Przygotowanie zlecenia montażu");
     }
 
     const saleNumber = sale.sale_public_id
@@ -874,6 +824,26 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
 
     const pdfBytes = await pdfDoc.save();
+
+    // Commit the order and calendar together, only once the PDF is ready.
+    const schedule = await saveInstallationSchedule({
+      action: "pdf",
+      saleId,
+      version: cleanText(body.version) || null,
+      at: installationAt,
+      installerId: installer.id,
+      snapshot: installerSnapshot,
+      sources: supplySources,
+      actor: user.id,
+    });
+    if (schedule.error) {
+      if (progressContext) {
+        await updateGenerationProgress(progressContext, 100, "Nie zapisano zlecenia", {
+          completed: true, error: schedule.error,
+        });
+      }
+      return NextResponse.json({ error: schedule.error }, { status: schedule.status });
+    }
 
     if (progressContext) {
       await updateGenerationProgress(progressContext, 100, "Zlecenie montażu jest gotowe", {
